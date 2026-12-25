@@ -643,7 +643,7 @@ export function DownloadsPage() {
           {showProgress && (job.status === 'downloading' || studioTelemetry) && (
             <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">
               {pct}%
-              {job.status === 'downloading' && job.speed_bps > 0
+              {studioTelemetry && job.status === 'downloading' && job.speed_bps > 0
                 ? ` · ${formatSpeed(job.speed_bps)}`
                 : ''}
             </span>
@@ -770,7 +770,9 @@ export function DownloadsPage() {
           <p className="pd-body-sm pd-tabular mt-0.5 truncate text-[var(--pd-ink-2)]">
             {counts.active > 0
               ? `${counts.active} active${
-                  counts.totalSpeedBps > 0 ? ` · ${formatSpeed(counts.totalSpeedBps)}` : ''
+                  studioTelemetry && counts.totalSpeedBps > 0
+                    ? ` · ${formatSpeed(counts.totalSpeedBps)}`
+                    : ''
                 } · ${counts.done} completed`
               : counts.all > 0
                 ? `${counts.done} completed · ${counts.needs} needing attention`
@@ -856,7 +858,9 @@ export function DownloadsPage() {
             </div>
             <span className="pd-body-sm pd-tabular font-medium text-[var(--pd-ink-2)]">
               {Math.round(counts.aggregatePct)}%
-              {counts.totalSpeedBps > 0 ? ` · ${formatSpeed(counts.totalSpeedBps)}` : ''}
+              {studioTelemetry && counts.totalSpeedBps > 0
+                ? ` · ${formatSpeed(counts.totalSpeedBps)}`
+                : ''}
             </span>
           </div>
           <div
@@ -991,7 +995,9 @@ export function DownloadsPage() {
                       <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                         {groupSubtitlePrefix}
                         {grp.completedCount}/{grp.items.length} completed ({pct}%)
-                        {grp.totalSpeedBps > 0 ? ` · ${formatSpeed(grp.totalSpeedBps)}` : ''}
+                        {studioTelemetry && grp.totalSpeedBps > 0
+                          ? ` · ${formatSpeed(grp.totalSpeedBps)}`
+                          : ''}
                       </p>
                     </div>
                   </button>

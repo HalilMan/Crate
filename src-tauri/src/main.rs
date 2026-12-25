@@ -294,6 +294,7 @@ fn main() {
         remote_player: Arc::new(RwLock::new(
             crate::server::routes::player::RemotePlayerState::default(),
         )),
+        mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     };
 
     if is_headless {

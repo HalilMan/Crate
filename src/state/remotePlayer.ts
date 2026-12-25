@@ -10,6 +10,8 @@ export function getLocalConnectDevice(): ConnectDevice {
 
 interface RemotePlayerStore {
   remoteState: RemotePlayerState | null;
+  receivedAt: number;
+  serverElapsedAtReceipt: number;
   pendingCommand: RemotePlayerCommandEvent | null;
   setRemoteState: (state: RemotePlayerState | null) => void;
   receiveCommand: (cmd: RemotePlayerCommandEvent) => void;
@@ -18,8 +20,24 @@ interface RemotePlayerStore {
 
 export const useRemotePlayerStore = create<RemotePlayerStore>((set) => ({
   remoteState: null,
+  receivedAt: 0,
+  serverElapsedAtReceipt: 0,
   pendingCommand: null,
-  setRemoteState: (remoteState) => set({ remoteState }),
+  setRemoteState: (remoteState) => {
+    const now = Date.now();
+    const serverElapsedAtReceipt =
+      remoteState &&
+      typeof remoteState.server_now_ms === 'number' &&
+      remoteState.server_now_ms > 0 &&
+      remoteState.updated_at > 0
+        ? Math.max(0, Math.min(60_000, remoteState.server_now_ms - remoteState.updated_at))
+        : 0;
+    set({
+      remoteState,
+      receivedAt: remoteState ? now : 0,
+      serverElapsedAtReceipt,
+    });
+  },
   receiveCommand: (pendingCommand) => set({ pendingCommand }),
   clearPendingCommand: (issuedAt) =>
     set((s) => {

@@ -13,7 +13,7 @@
 
 ### Core Mobile Principles
 1. **Native Android 15/16 citizen:** Full edge-to-edge rendering under transparent status and gesture navigation bars, M3 Expressive navigation geometry, and hardware back-gesture integration.
-2. **Thumb-first ergonomics:** Every interactive control meets a strict `>= 44px` touch floor, primary actions stay within natural thumb reach, and crowded multi-button rows collapse into a single primary action + `more_vert` bottom sheet.
+2. **Thumb-first ergonomics:** Every interactive control meets a strict `>= 44px` touch floor, primary actions stay within natural thumb reach, and crowded multi-button rows collapse into a single primary inline action + **Long-Press** (`450ms`) action sheet (no `⋮` / `more_vert` overflow dots on track or download rows).
 3. **Opaque content & sheets, frosted floating chrome:** Main content and bottom sheets (`MobileSheet`) stay 100% opaque tonal surfaces (`--pd-surface-0`..`--pd-surface-2`) for 60fps Android WebView scrolling and instant legibility over artwork. `.pd-glass` frosted chrome is strictly reserved for the Bottom Navigation Bar and floating Mobile Mini Player.
 4. **Strict platform split:** Mobile shell mounts exclusively via `Capacitor.isNativePlatform()`. Desktop never collapses into P1A at narrow widths.
 
@@ -143,7 +143,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ---
 
-## 7. Opaque Bottom Sheets (`MobileSheet`) & `more_vert` Action Overflow
+## 7. Opaque Bottom Sheets (`MobileSheet`) & Long-Press Action Overflow
 
 ### 7.1 `MobileSheet` Surface & Geometry
 - **Viewport Portal:** `MobileSheet` portals to `document.body` via `createPortal` so ancestor view-transition transforms (`.pd-view-enter`) or `<main overflow-x-hidden>` never clip or trap bottom sheets.
@@ -161,11 +161,11 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
   - Release dismisses when `dragY > 110px` OR (`dragY > 36px` AND `velocity > 0.55 px/ms`); otherwise springs back (`220ms var(--pd-ease-decel)`).
   - Backdrop alpha interpolates smoothly with `dragY`.
 
-### 7.3 `more_vert` Action Overflow Pattern
-- **Ban Cramped 3–4 Button Rows:** Track rows, download rows, and library rows MUST NOT crowd 3–4 tiny inline buttons onto a `390px` row.
+### 7.3 Long-Press Action Overflow Pattern (No `⋮` Dots)
+- **Ban Cramped 3–4 Button Rows & `⋮` Dots:** Track rows, download rows, and library rows MUST NOT crowd 3–4 tiny inline buttons or render `⋮` (`more_vert`) overflow dots onto a `390px` row.
 - **Locked Row Action Budget:**
-  - Maximum **1 primary inline action** (`44×44px`, e.g., Play Preview, Grab, or Retry) **+ 1 `more_vert` overflow button** (`44×44px`).
-  - Tapping `more_vert` opens a `MobileSheet` action menu displaying the item's artwork/title header and full-width `48px`-tall action rows (`Material Symbols Rounded` `22px` icon + Sentence Case label, destructive actions in `var(--pd-err)` separated by a subtle hairline).
+  - Maximum **1 primary inline action** (`44×44px`, e.g., Play Preview, Grab, Approve, Inspect, or Retry) on the trailing edge.
+  - **Long-Press (`450ms`, plus right-click / context menu fallback)** anywhere on the row opens a `MobileSheet` action menu displaying the item's artwork/title header and full-width `48px`-tall action rows (`Material Symbols Rounded` `22px` icon + Sentence Case label, destructive actions in `var(--pd-err)` separated by a subtle hairline).
 
 ---
 
@@ -182,7 +182,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 3. **3-Layer Progressive Disclosure & `studioTelemetry`:**
    - `studioTelemetry` from `useUiPrefsStore` is wired cleanly across all mobile tabs and detail views.
    - **Layer 1 (Default):** Calm — only actionable states (`Upgrade`, `Suspect`, `Missing`) speak.
-   - **Layer 2 (1-Tap Inspect):** Tapping a status badge or choosing `Mastering Details` from `more_vert` opens `MobileCertSheet`.
+   - **Layer 2 (1-Tap Inspect):** Tapping a status badge or choosing `Mastering Details` from the long-press action sheet opens `MobileCertSheet`.
    - **Layer 3 (`studioTelemetry: true`):** Reveals inline `tabular-nums` audio specs (`24/96`, `16/44.1`, `320k`) and live peer transfer speeds in `Downloads`.
 4. **Sane Haptics Policy (Zero Regression):**
    - Trigger light/medium haptics **ONLY** on:
@@ -195,5 +195,5 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ## 9. Verification & Sandbox Reference
 
-- The live dev sandbox (`src/dev/DesignSystemSandbox.tsx`) includes a **`Desktop | Phone (390×844)`** switcher rendering an interactive `390×844` S23 FE preview of every locked P1A primitive (`56px` page-title top bar, `16px` gutters, concentric `Card` grid, `44px+` rows with `1` primary action + `more_vert`, `60px` `.pd-glass` Mini Player, Android 16 `64×32px` pill-indicator bottom nav, and opaque `28px`-top `MobileSheet`).
+- The live dev sandbox (`src/dev/DesignSystemSandbox.tsx`) includes a **`Desktop | Phone (390×844)`** switcher rendering an interactive `390×844` S23 FE preview of every locked P1A primitive (`56px` page-title top bar, `16px` gutters, concentric `Card` grid, `44px+` rows with `1` primary action + long-press action sheet, `60px` `.pd-glass` Mini Player, Android 16 `64×32px` pill-indicator bottom nav, and opaque `28px`-top `MobileSheet`).
 - Every P1A change must pass `pnpm typecheck` and `pnpm build` before release.

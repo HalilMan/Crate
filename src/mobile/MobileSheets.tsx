@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
 import { sanitizeSoulseekQuery } from '../components/CandidatePickerModal';
-import { formatMediaCacheBytes } from '../lib/liveMedia';
+import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
 import { useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
@@ -384,6 +384,7 @@ export function MobileSettingsPage({
 }) {
   const qc = useQueryClient();
   const { serverBaseUrl, pcStatus, clearConnection, checkHealth } = useConnectionStore();
+  const effectiveReduceMotion = useEffectiveReduceMotion();
   const {
     theme,
     setTheme,
@@ -646,10 +647,11 @@ export function MobileSettingsPage({
 
       <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
         <div className="space-y-2">
-          <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Surface Theme</span>
+          <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Theme</span>
           <div className="grid grid-cols-2 gap-2">
             {SURFACE_THEMES.map((t) => {
               const active = theme === t.id;
+              const themeLabel = t.id === 'obsidian' ? 'Dark' : 'Light';
               return (
                 <button
                   key={t.id}
@@ -671,7 +673,7 @@ export function MobileSettingsPage({
                       style={{ backgroundColor: t.canvas }}
                     />
                     <span className="pd-body-sm whitespace-nowrap font-medium text-[var(--pd-ink-1)]">
-                      {t.label}
+                      {themeLabel}
                     </span>
                   </span>
                   {active && (
@@ -701,46 +703,48 @@ export function MobileSettingsPage({
             onChange={setDynamicColorMode}
             options={[
               { value: 'off', label: 'Off' },
-              { value: 'accent', label: 'Accent' },
+              { value: 'accent', label: 'Accent Only' },
               { value: 'full-tint', label: 'Full Tint' },
             ]}
           />
         </div>
 
-        <div className="space-y-2">
-          <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-            Accent Swatch
-          </span>
-          <div className="grid grid-cols-6 gap-2">
-            {CURATED_ACCENT_SWATCHES.map((sw) => {
-              const selected = accentSwatch === sw.id;
-              return (
-                <button
-                  key={sw.id}
-                  type="button"
-                  aria-label={sw.label}
-                  aria-pressed={selected}
-                  onClick={() => setAccentSwatch(sw.id)}
-                  className="pd-press flex h-11 w-full items-center justify-center rounded-full"
-                >
-                  <span
-                    style={{
-                      backgroundColor: sw.hex,
-                      boxShadow: selected
-                        ? `0 0 0 2px var(--pd-surface-1), 0 0 0 4px ${sw.hex}`
-                        : undefined,
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-full transition-transform"
+        {dynamicColorMode === 'off' && (
+          <div className="space-y-2">
+            <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+              Accent Swatch
+            </span>
+            <div className="grid grid-cols-6 gap-2">
+              {CURATED_ACCENT_SWATCHES.map((sw) => {
+                const selected = accentSwatch === sw.id;
+                return (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    aria-label={sw.label}
+                    aria-pressed={selected}
+                    onClick={() => setAccentSwatch(sw.id)}
+                    className="pd-press flex h-11 w-full items-center justify-center rounded-full"
                   >
-                    {selected && (
-                      <Icon name="check" size={16} className="text-white" />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
+                    <span
+                      style={{
+                        backgroundColor: sw.hex,
+                        boxShadow: selected
+                          ? `0 0 0 2px var(--pd-surface-1), 0 0 0 4px ${sw.hex}`
+                          : undefined,
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-full transition-transform"
+                    >
+                      {selected && (
+                        <Icon name="check" size={16} className="text-white" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -832,7 +836,7 @@ export function MobileSettingsPage({
               Live album covers, artist video banners &amp; media cache
             </p>
           </div>
-          {reduceMotion && <Badge tone="warn">Paused</Badge>}
+          {effectiveReduceMotion && <Badge tone="warn">Paused</Badge>}
         </div>
 
         <div className="space-y-1">
@@ -969,6 +973,8 @@ export function MobileSettingsPage({
               recent: { label: 'Recently Added', icon: 'album' },
               recommended: { label: 'Recommended For You', icon: 'explore' },
               finish: { label: 'Finish These Records', icon: 'library_add_check' },
+              drops: { label: 'New Drops', icon: 'podcasts' },
+              imports: { label: 'Recent Imports', icon: 'verified' },
             };
             const info = meta[id];
             const visible = !homeSectionHidden.includes(id);

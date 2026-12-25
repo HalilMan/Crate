@@ -244,8 +244,12 @@ export function wsUrl(): string | null {
     base = `${proto}//${window.location.host}/ws`;
   }
 
-  if (!authToken) return base;
-  return `${base}?token=${encodeURIComponent(authToken)}`;
+  const params = new URLSearchParams();
+  params.set('device', isNativeMobile() ? 'mobile' : 'desktop');
+  if (authToken) {
+    params.set('token', authToken);
+  }
+  return `${base}?${params.toString()}`;
 }
 
 export function getAuthHeaders(): Record<string, string> {

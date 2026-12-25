@@ -45,7 +45,7 @@ export function useLiveMedia(input: UseLiveMediaInput): LiveMediaResult {
   const reduceMotion = useEffectiveReduceMotion();
   const liveCoversInPlayer = useUiPrefsStore((s) => s.liveCoversInPlayer);
   const animatedArtistBanners = useUiPrefsStore((s) => s.animatedArtistBanners);
-  const pcOnline = useConnectionStore((s) => s.pcStatus !== 'offline');
+  const pcOnline = useConnectionStore((s) => s.pcStatus === 'online');
 
   const masterEnabled =
     input.kind === 'album' ? liveCoversInPlayer : animatedArtistBanners;

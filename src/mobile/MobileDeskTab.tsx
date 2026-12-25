@@ -225,7 +225,6 @@ export function MobileDeskTab({
   const syncing = useOfflineQueueStore((s) => s.syncing);
   const flushToPc = useOfflineQueueStore((s) => s.flushToPc);
   const androidUpdate = useUpdaterStore((s) => s.androidUpdate);
-  const checkAndroidUpdate = useUpdaterStore((s) => s.checkAndroid);
 
   const [grabbingRadarId, setGrabbingRadarId] = useState<string | null>(null);
   const [grabbingRecId, setGrabbingRecId] = useState<string | null>(null);
@@ -265,10 +264,6 @@ export function MobileDeskTab({
     },
   });
   const dropsRail = useElasticRail();
-
-  useEffect(() => {
-    void checkAndroidUpdate(false);
-  }, [checkAndroidUpdate]);
 
   const enqueueMut = useEnqueueDownloads();
 
@@ -337,8 +332,8 @@ export function MobileDeskTab({
       }
       return next;
     });
-    await checkHealth();
-    if (isOnline) {
+    const onlineNow = await checkHealth();
+    if (onlineNow) {
       await Promise.allSettled([
         refetchStats(),
         refetchSlskd(),
@@ -865,35 +860,49 @@ export function MobileDeskTab({
                           : 'grid grid-cols-2 gap-x-3 gap-y-4'
                       }
                     >
-                      {recentAlbums.slice(0, recentLimit).map((alb) => (
-                        <button
-                          key={alb.id}
-                          type="button"
-                          onClick={() => onOpenLocalAlbum(alb.id)}
-                          className="pd-press min-w-0 text-left"
-                        >
-                          <CoverImage
-                            src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                            alt={alb.title}
-                            radius="md"
-                            className="aspect-square w-full"
-                          />
-                          <p
-                            className={`mt-2 w-full truncate font-medium text-[var(--pd-ink-1)] ${
-                              isThreeCol ? 'text-[12.5px] leading-tight' : 'pd-body-sm'
-                            }`}
+                      {recentAlbums.slice(0, recentLimit).map((alb) => {
+                        const hasLossy = (alb.mp3_count ?? 0) > 0;
+                        const isHiRes = (alb.hires_count ?? 0) > 0;
+                        const specBadge = alb.quality_summary || alb.primary_codec?.toUpperCase();
+                        return (
+                          <button
+                            key={alb.id}
+                            type="button"
+                            onClick={() => onOpenLocalAlbum(alb.id)}
+                            className="pd-press min-w-0 text-left"
                           >
-                            {alb.title}
-                          </p>
-                          <p
-                            className={`w-full truncate text-[var(--pd-ink-2)] ${
-                              isThreeCol ? 'mt-0.5 text-[11px] leading-tight' : 'pd-caption'
-                            }`}
-                          >
-                            {alb.artist_name}
-                          </p>
-                        </button>
-                      ))}
+                            <CoverImage
+                              src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                              alt={alb.title}
+                              radius="md"
+                              className="aspect-square w-full"
+                            />
+                            <p
+                              className={`mt-2 w-full truncate font-medium text-[var(--pd-ink-1)] ${
+                                isThreeCol ? 'text-[12.5px] leading-tight' : 'pd-body-sm'
+                              }`}
+                            >
+                              {alb.title}
+                            </p>
+                            <p
+                              className={`w-full truncate text-[var(--pd-ink-2)] ${
+                                isThreeCol ? 'mt-0.5 text-[11px] leading-tight' : 'pd-caption'
+                              }`}
+                            >
+                              {alb.artist_name}
+                            </p>
+                            {hasLossy ? (
+                              <div className="mt-1">
+                                <Badge tone="warn">Upgrade</Badge>
+                              </div>
+                            ) : studioTelemetry && specBadge ? (
+                              <div className="mt-1">
+                                <Badge tone={isHiRes ? 'hires' : 'ok'}>{specBadge}</Badge>
+                              </div>
+                            ) : null}
+                          </button>
+                        );
+                      })}
                     </div>
                   </section>
                 );
@@ -1090,164 +1099,168 @@ export function MobileDeskTab({
                 );
               }
 
+              if (sectionId === 'drops') {
+                if (!radar || radar.releases.length === 0) return null;
+                return (
+                  <section key="drops" className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Icon name="podcasts" size={20} className="text-[var(--pd-accent)]" />
+                        <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                          New Drops ({radar.releases.length})
+                        </h2>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        icon="refresh"
+                        className="min-h-[44px]"
+                        loading={refreshRadarMut.isPending}
+                        onClick={() => refreshRadarMut.mutate()}
+                      >
+                        Refresh
+                      </Button>
+                    </div>
+                    <div
+                      ref={dropsRail.railRef}
+                      {...dropsRail.railHandlers}
+                      style={dropsRail.railStyle}
+                      className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
+                    >
+                      {radar.releases.map((rel) => (
+                        <div
+                          key={`${rel.provider}-${rel.id}`}
+                          className="relative w-[144px] shrink-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => dismissRadarMut.mutate(rel.id)}
+                            aria-label={`Dismiss ${rel.title}`}
+                            className="absolute right-0 top-0 z-10 flex h-11 w-11 items-start justify-end p-1.5"
+                          >
+                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white">
+                              <Icon name="close" size={16} />
+                            </span>
+                          </button>
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                              className="pd-press block w-full text-left"
+                            >
+                              <div className="relative aspect-square">
+                                <CoverImage
+                                  src={rel.cover_url}
+                                  alt={rel.title}
+                                  radius="md"
+                                  className="h-full w-full"
+                                />
+                                <span
+                                  style={{ borderRadius: 'var(--r-sm)' }}
+                                  className="pd-micro pd-tabular absolute bottom-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 text-[var(--pd-accent)]"
+                                >
+                                  {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d`}
+                                </span>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Grab ${rel.title}`}
+                              disabled={grabbingRadarId === rel.id}
+                              onClick={() => void grabRadarDrop(rel)}
+                              className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
+                            >
+                              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
+                                <Icon
+                                  name={grabbingRadarId === rel.id ? 'progress_activity' : 'download'}
+                                  size={19}
+                                  className={grabbingRadarId === rel.id ? 'animate-spin' : ''}
+                                />
+                              </span>
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                            className="mt-2 block w-full text-left"
+                          >
+                            <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                              {rel.title}
+                            </p>
+                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                              {rel.artist_name}
+                            </p>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                );
+              }
+
+              if (sectionId === 'imports') {
+                if (completedImports.length === 0) return null;
+                return (
+                  <section key="imports" className="space-y-2">
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>
+                    <div className="divide-y divide-[var(--pd-hairline)]">
+                      {completedImports.map((j) => {
+                        let report: ForensicsReport | null = null;
+                        try {
+                          report = j.forensics_json
+                            ? (JSON.parse(j.forensics_json) as ForensicsReport)
+                            : null;
+                        } catch {
+                          report = null;
+                        }
+                        if (!report) return null;
+                        const isHiRes =
+                          (report.bit_depth ?? 16) >= 24 && (report.sample_rate ?? 44100) > 44100;
+                        const specText = studioTelemetry
+                          ? `${report.codec.toUpperCase()}${report.bit_depth ? ` ${report.bit_depth}` : ''}${
+                              report.sample_rate ? `/${(report.sample_rate / 1000).toFixed(1)}` : ''
+                            }`
+                          : isHiRes
+                            ? 'Hi-Res'
+                            : 'Lossless';
+
+                        return (
+                          <button
+                            key={j.id}
+                            type="button"
+                            onClick={() =>
+                              onOpenCert({
+                                title: j.target_track,
+                                artist: j.target_artist,
+                                album: j.target_album,
+                                peerSource: j.chosen_peer,
+                                report: report!,
+                              })
+                            }
+                            className="pd-press flex min-h-[54px] w-full items-center justify-between gap-3 py-2.5 text-left"
+                          >
+                            <div className="min-w-0">
+                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                                {j.target_track}
+                              </p>
+                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                {j.target_artist}
+                                {studioTelemetry && j.chosen_peer ? ` · ${j.chosen_peer}` : ''}
+                              </p>
+                            </div>
+                            <Badge tone={isHiRes ? 'hires' : 'ok'} icon="verified">
+                              {specText}
+                            </Badge>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              }
+
               return null;
             })}
-
-          {/* New Drops Horizontal Rail (when followed artists have recent drops) */}
-          {radar && radar.releases.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Icon name="podcasts" size={20} className="text-[var(--pd-accent)]" />
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                    New Drops ({radar.releases.length})
-                  </h2>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="md"
-                  icon="refresh"
-                  className="min-h-[44px]"
-                  loading={refreshRadarMut.isPending}
-                  onClick={() => refreshRadarMut.mutate()}
-                >
-                  Refresh
-                </Button>
-              </div>
-              <div
-                ref={dropsRail.railRef}
-                {...dropsRail.railHandlers}
-                style={dropsRail.railStyle}
-                className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
-              >
-                {radar.releases.map((rel) => (
-                  <div
-                    key={`${rel.provider}-${rel.id}`}
-                    className="relative w-[144px] shrink-0"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => dismissRadarMut.mutate(rel.id)}
-                      aria-label={`Dismiss ${rel.title}`}
-                      className="absolute right-0 top-0 z-10 flex h-11 w-11 items-start justify-end p-1.5"
-                    >
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white">
-                        <Icon name="close" size={16} />
-                      </span>
-                    </button>
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                        className="pd-press block w-full text-left"
-                      >
-                        <div className="relative aspect-square">
-                          <CoverImage
-                            src={rel.cover_url}
-                            alt={rel.title}
-                            radius="md"
-                            className="h-full w-full"
-                          />
-                          <span
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className="pd-micro pd-tabular absolute bottom-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 text-[var(--pd-accent)]"
-                          >
-                            {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d`}
-                          </span>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Grab ${rel.title}`}
-                        disabled={grabbingRadarId === rel.id}
-                        onClick={() => void grabRadarDrop(rel)}
-                        className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-                      >
-                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                          <Icon
-                            name={grabbingRadarId === rel.id ? 'progress_activity' : 'download'}
-                            size={19}
-                            className={grabbingRadarId === rel.id ? 'animate-spin' : ''}
-                          />
-                        </span>
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                      className="mt-2 block w-full text-left"
-                    >
-                      <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                        {rel.title}
-                      </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {rel.artist_name}
-                      </p>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Recent Verified Imports (borderless rows with subtle hairline dividers) */}
-          {completedImports.length > 0 && (
-            <section className="space-y-2">
-              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>
-              <div className="divide-y divide-[var(--pd-hairline)]">
-                {completedImports.map((j) => {
-                  let report: ForensicsReport | null = null;
-                  try {
-                    report = j.forensics_json
-                      ? (JSON.parse(j.forensics_json) as ForensicsReport)
-                      : null;
-                  } catch {
-                    report = null;
-                  }
-                  if (!report) return null;
-                  const isHiRes =
-                    (report.bit_depth ?? 16) >= 24 && (report.sample_rate ?? 44100) > 44100;
-                  const specText = studioTelemetry
-                    ? `${report.codec.toUpperCase()}${report.bit_depth ? ` ${report.bit_depth}` : ''}${
-                        report.sample_rate ? `/${(report.sample_rate / 1000).toFixed(1)}` : ''
-                      }`
-                    : isHiRes
-                      ? 'Hi-Res'
-                      : 'Lossless';
-
-                  return (
-                    <button
-                      key={j.id}
-                      type="button"
-                      onClick={() =>
-                        onOpenCert({
-                          title: j.target_track,
-                          artist: j.target_artist,
-                          album: j.target_album,
-                          peerSource: j.chosen_peer,
-                          report: report!,
-                        })
-                      }
-                      className="pd-press flex min-h-[54px] w-full items-center justify-between gap-3 py-2.5 text-left"
-                    >
-                      <div className="min-w-0">
-                        <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                          {j.target_track}
-                        </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {j.target_artist}
-                          {studioTelemetry && j.chosen_peer ? ` · ${j.chosen_peer}` : ''}
-                        </p>
-                      </div>
-                      <Badge tone={isHiRes ? 'hires' : 'ok'} icon="verified">
-                        {specText}
-                      </Badge>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
         </>
       )}
     </div>

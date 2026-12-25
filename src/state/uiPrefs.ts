@@ -41,6 +41,8 @@ export const DEFAULT_HOME_SECTION_ORDER = [
   'recent',
   'recommended',
   'finish',
+  'drops',
+  'imports',
 ] as const;
 export type HomeSectionId = (typeof DEFAULT_HOME_SECTION_ORDER)[number];
 export type HomeRecentCols = 'standard' | 'three-col' | 'compact';

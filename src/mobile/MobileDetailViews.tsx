@@ -8,7 +8,7 @@ import type {
   LocalAlbum,
   LocalTrack,
 } from '../api/types';
-import { usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
@@ -212,8 +212,10 @@ export function MobileAlbumView({
   const isOnline = pcStatus === 'online' && mode !== 'offline';
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const playTrack = usePlayerStore((s) => s.playTrack);
-  const currentTrackUrl = usePlayerStore((s) => s.current?.srcUrl ?? null);
-  const isPlayerPlaying = usePlayerStore((s) => s.playing);
+  const { current: effectiveTrack, playing: isPlayerPlaying } = useEffectivePlayback({
+    tickProgress: false,
+  });
+  const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const enqueueMut = useEnqueueDownloads();
   const enqueueOffline = useOfflineQueueStore((s) => s.enqueueOffline);
@@ -1004,7 +1006,7 @@ export function MobileAlbumView({
                         aria-label={`Inspect mastering details for ${t.title}`}
                       >
                         {isSuspect ? (
-                          <Badge tone="err" icon="warning">
+                          <Badge tone="warn" icon="warning">
                             Suspect
                           </Badge>
                         ) : isLossy ? (
@@ -1167,7 +1169,7 @@ export function MobileAlbumView({
                       aria-label={`Inspect mastering details for ${t.title}`}
                     >
                       {isSuspect ? (
-                        <Badge tone="err" icon="warning">
+                        <Badge tone="warn" icon="warning">
                           Suspect
                         </Badge>
                       ) : isLossy ? (

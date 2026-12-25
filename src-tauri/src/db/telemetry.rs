@@ -103,6 +103,42 @@ pub fn record_play_event(
     };
     let played_at = input.played_at.unwrap_or(now_ts);
 
+    // Dedupe rapid duplicate reports for the same track (e.g. Connect handoff races)
+    let dedupe_window_sec: i64 = if source == "preview" { 25 } else { 60 };
+    let existing_dup: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT id, duration_listened_ms
+             FROM play_events
+             WHERE artist_key = ?1
+               AND LOWER(TRIM(track_title)) = LOWER(?2)
+               AND ABS(played_at - ?3) <= ?4
+             ORDER BY played_at DESC
+             LIMIT 1",
+            params![artist_key, track_title, played_at, dedupe_window_sec],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    if let Some((existing_id, prev_dur)) = existing_dup {
+        if duration_ms > prev_dur {
+            let delta = duration_ms - prev_dur;
+            conn.execute(
+                "UPDATE play_events SET duration_listened_ms = ?1 WHERE id = ?2",
+                params![duration_ms, existing_id],
+            )?;
+            conn.execute(
+                "UPDATE artist_affinity SET total_ms = total_ms + ?1, updated_at = ?2 WHERE artist_key = ?3",
+                params![delta, now_ts, artist_key],
+            )?;
+            if !album_key.is_empty() {
+                conn.execute(
+                    "UPDATE album_affinity SET total_ms = total_ms + ?1, updated_at = ?2 WHERE album_key = ?3",
+                    params![delta, now_ts, album_key],
+                )?;
+            }
+        }
+        return Ok(Some(existing_id));
+    }
+
     conn.execute(
         "INSERT INTO play_events (
             track_title, artist_name, artist_key, album_title, album_key,
@@ -507,5 +543,72 @@ mod tests {
             Ok(())
         })
         .expect("affinity scoring test");
+    }
+
+    #[test]
+    fn play_events_dedupe_rapid_handoff_duplicates() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+        let now = 1_750_000_000i64;
+
+        db.with_conn(|conn| {
+            let first = record_play_event(
+                conn,
+                &PlayEventInput {
+                    track_title: "Midnight City".to_string(),
+                    artist_name: "M83".to_string(),
+                    album_title: Some("Hurry Up, We're Dreaming".to_string()),
+                    local_track_id: Some(42),
+                    local_album_id: Some(7),
+                    local_artist_id: Some(3),
+                    catalog_provider: None,
+                    catalog_album_id: None,
+                    catalog_artist_id: None,
+                    duration_listened_ms: 21_000,
+                    track_duration_ms: Some(243_000),
+                    source: Some("local".to_string()),
+                    played_at: Some(now),
+                },
+                now,
+            )?;
+            let second = record_play_event(
+                conn,
+                &PlayEventInput {
+                    track_title: "Midnight City".to_string(),
+                    artist_name: "M83".to_string(),
+                    album_title: Some("Hurry Up, We're Dreaming".to_string()),
+                    local_track_id: Some(42),
+                    local_album_id: Some(7),
+                    local_artist_id: Some(3),
+                    catalog_provider: None,
+                    catalog_album_id: None,
+                    catalog_artist_id: None,
+                    duration_listened_ms: 48_000,
+                    track_duration_ms: Some(243_000),
+                    source: Some("local".to_string()),
+                    played_at: Some(now + 25),
+                },
+                now + 25,
+            )?;
+
+            assert_eq!(first, second);
+
+            let (cnt, dur): (i64, i64) = conn.query_row(
+                "SELECT COUNT(*), MAX(duration_listened_ms) FROM play_events WHERE artist_key = 'm83'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(cnt, 1);
+            assert_eq!(dur, 48_000);
+
+            let (aff_plays, aff_ms): (i64, i64) = conn.query_row(
+                "SELECT play_count, total_ms FROM artist_affinity WHERE artist_key = 'm83'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(aff_plays, 1);
+            assert_eq!(aff_ms, 48_000);
+            Ok(())
+        })
+        .expect("dedupe test");
     }
 }

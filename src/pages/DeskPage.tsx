@@ -440,27 +440,35 @@ export function DeskPage({
       artist: rel.artist_name,
       album: rel.title,
     });
-    const detail = await api.getCatalogAlbum(rel.provider, rel.id);
-    const missingTracks = detail.tracks.filter((t) => !t.local_track_id);
-    const targets = missingTracks.length > 0 ? missingTracks : detail.tracks;
-    if (!targets.length) return;
-    enqueueMut.mutate({
-      items: targets.map((t) => ({
-        target_artist: t.artist_name || rel.artist_name,
-        target_album: detail.album.title,
-        target_track: t.title,
-        target_track_number: t.track_number,
-        target_disc_number: t.disc_number,
-        target_duration_ms: t.duration_ms,
-        target_isrc: t.isrc,
-        catalog_album_id: detail.album.id,
-        catalog_track_id: t.id,
-        cover_url: detail.album.cover_url ?? rel.cover_url,
-      })),
-      albumKey: albKey,
-      toastTitle: `Grabbing ${targets.length} tracks`,
-      toastSubtitle: `${rel.artist_name} · ${rel.title}`,
-    });
+    try {
+      const detail = await api.getCatalogAlbum(rel.provider, rel.id);
+      const missingTracks = detail.tracks.filter((t) => !t.local_track_id);
+      const targets = missingTracks.length > 0 ? missingTracks : detail.tracks;
+      if (!targets.length) return;
+      enqueueMut.mutate({
+        items: targets.map((t) => ({
+          target_artist: t.artist_name || rel.artist_name,
+          target_album: detail.album.title,
+          target_track: t.title,
+          target_track_number: t.track_number,
+          target_disc_number: t.disc_number,
+          target_duration_ms: t.duration_ms,
+          target_isrc: t.isrc,
+          catalog_album_id: detail.album.id,
+          catalog_track_id: t.id,
+          cover_url: detail.album.cover_url ?? rel.cover_url,
+        })),
+        albumKey: albKey,
+        toastTitle: `Grabbing ${targets.length} tracks`,
+        toastSubtitle: `${rel.artist_name} · ${rel.title}`,
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Could not queue release',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    }
   };
 
   const grabPack = (group: MissingAlbumGroup) => {

@@ -2,7 +2,13 @@ import { useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
-import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
+import {
+  albumOptimisticKey,
+  findJobsForAlbum,
+  useDownloadsUiStore,
+  useEnqueueDownloads,
+  useLiveDownloadJobs,
+} from '../state/downloadsUi';
 import { Button, CoverImage, EmptyState, Icon, Skeleton } from '../ui';
 import { hapticMedium } from './mobileNative';
 import { useElasticRail } from './useElasticRail';
@@ -14,15 +20,19 @@ export function MobileExploreView({
   onOpenCatalogArtist,
   onOpenLocalArtist,
   onOpenSearch,
+  onOpenDownloads,
 }: {
   scrollRef?: RefObject<HTMLElement | null>;
   onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
   onOpenCatalogArtist: (provider: string, id: string) => void;
   onOpenLocalArtist: (id: number) => void;
   onOpenSearch: () => void;
+  onOpenDownloads?: () => void;
 }) {
   const qc = useQueryClient();
+  const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
 
@@ -74,6 +84,11 @@ export function MobileExploreView({
         return;
       }
       hapticMedium();
+      const albKey = albumOptimisticKey({
+        catalogAlbumId: item.id,
+        artist: item.artist_name,
+        album: item.title,
+      });
       enqueueMut.mutate({
         items: missingTracks.map((t) => ({
           target_artist: t.artist_name || detail.album.artist_name,
@@ -87,6 +102,9 @@ export function MobileExploreView({
           catalog_track_id: t.id,
           cover_url: t.cover_url ?? detail.album.cover_url,
         })),
+        albumKey: albKey,
+        toastTitle: `Grabbing ${missingTracks.length} track${missingTracks.length === 1 ? '' : 's'}`,
+        toastSubtitle: `${item.artist_name} · ${item.title}`,
       });
     } catch (err) {
       pushToast({
@@ -107,61 +125,100 @@ export function MobileExploreView({
     }
   };
 
-  const renderAlbumCard = (item: HomeRecommendationItem, compactWidth = false) => (
-    <div
-      key={`${item.provider}-${item.id}`}
-      className={compactWidth ? 'w-[144px] shrink-0' : 'min-w-0'}
-    >
-      <div className="relative">
+  const renderAlbumCard = (item: HomeRecommendationItem, compactWidth = false) => {
+    const albumJobs = findJobsForAlbum(jobs, {
+      catalogAlbumId: item.id,
+      artist: item.artist_name,
+      album: item.title,
+    });
+    const albKey = albumOptimisticKey({
+      catalogAlbumId: item.id,
+      artist: item.artist_name,
+      album: item.title,
+    });
+    const isQueued =
+      Boolean(optimisticKeys[albKey]) ||
+      albumJobs.some(
+        (j) =>
+          j.status === 'queued' ||
+          j.status === 'searching' ||
+          j.status === 'downloading' ||
+          j.status === 'verifying' ||
+          j.status === 'importing',
+      );
+    const isGrabbing = grabbingId === item.id;
+
+    return (
+      <div
+        key={`${item.provider}-${item.id}`}
+        className={compactWidth ? 'w-[144px] shrink-0' : 'min-w-0'}
+      >
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+            className="pd-press block w-full text-left"
+          >
+            <CoverImage
+              src={item.cover_url}
+              alt={item.title}
+              radius="md"
+              className="aspect-square w-full"
+            />
+          </button>
+          {item.release_date && (
+            <span
+              style={{ borderRadius: 'var(--r-pill)' }}
+              className="pd-micro pd-tabular pointer-events-none absolute left-1.5 top-1.5 bg-black/70 px-1.5 py-0.5 text-white"
+            >
+              {item.release_date.slice(0, 4)}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label={isQueued ? `View ${item.title} in Downloads` : `Grab ${item.title}`}
+            disabled={isGrabbing}
+            onClick={() => {
+              if (isQueued && onOpenDownloads) {
+                onOpenDownloads();
+              } else if (!isQueued) {
+                void grabRelease(item);
+              }
+            }}
+            className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
+          >
+            <span
+              style={
+                isQueued
+                  ? { backgroundColor: 'var(--pd-accent)', color: 'var(--pd-accent-ink)' }
+                  : undefined
+              }
+              className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-xs ring-1 ring-white/15 ${
+                isQueued ? '' : 'bg-black/70 text-white'
+              }`}
+            >
+              <Icon
+                name={isGrabbing ? 'progress_activity' : isQueued ? 'downloading' : 'download'}
+                size={19}
+                className={isGrabbing ? 'animate-spin' : ''}
+              />
+            </span>
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-          className="pd-press block w-full text-left"
+          className="mt-2 block w-full text-left"
         >
-          <CoverImage
-            src={item.cover_url}
-            alt={item.title}
-            radius="md"
-            className="aspect-square w-full"
-          />
-        </button>
-        {item.release_date && (
-          <span
-            style={{ borderRadius: 'var(--r-pill)' }}
-            className="pd-micro pd-tabular pointer-events-none absolute left-1.5 top-1.5 bg-black/70 px-1.5 py-0.5 text-white"
-          >
-            {item.release_date.slice(0, 4)}
-          </span>
-        )}
-        <button
-          type="button"
-          aria-label={`Grab ${item.title}`}
-          disabled={grabbingId === item.id}
-          onClick={() => void grabRelease(item)}
-          className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-        >
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-            <Icon
-              name={grabbingId === item.id ? 'progress_activity' : 'download'}
-              size={19}
-              className={grabbingId === item.id ? 'animate-spin' : ''}
-            />
-          </span>
+          <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
+            {item.title}
+          </p>
+          <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">{item.artist_name}</p>
+          <p className="pd-micro mt-0.5 w-full truncate text-[var(--pd-ink-3)]">{item.reason}</p>
         </button>
       </div>
-      <button
-        type="button"
-        onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-        className="mt-2 block w-full text-left"
-      >
-        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
-          {item.title}
-        </p>
-        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">{item.artist_name}</p>
-        <p className="pd-micro mt-0.5 w-full truncate text-[var(--pd-ink-3)]">{item.reason}</p>
-      </button>
-    </div>
-  );
+    );
+  };
 
   const hasAnyContent = Boolean(
     explore &&

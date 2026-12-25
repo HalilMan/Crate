@@ -9,7 +9,11 @@ import {
   MasteringCertificateModal,
   useCertificateModalStore,
 } from './components/MasteringCertificateModal';
-import { MiniPlayerBar, useHasActivePlayer, usePlayerStore } from './components/MiniPlayerBar';
+import {
+  MiniPlayerBar,
+  useEffectivePlayback,
+  useHasActivePlayer,
+} from './components/MiniPlayerBar';
 import { QuickTourOverlay } from './components/QuickTourOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -536,6 +540,10 @@ function Shell() {
     [commitNav],
   );
 
+  const effectivePlayback = useEffectivePlayback({ tickProgress: false });
+  const effectivePlaybackRef = useRef(effectivePlayback);
+  effectivePlaybackRef.current = effectivePlayback;
+
   const openSettingsPage = useCallback(
     (section?: SettingsTab) => {
       if (section) setSettingsTab(section);
@@ -739,7 +747,7 @@ function Shell() {
         return;
       }
       if (e.key === ' ') {
-        const player = usePlayerStore.getState();
+        const player = effectivePlaybackRef.current;
         if (player.current) {
           e.preventDefault();
           player.togglePlay();

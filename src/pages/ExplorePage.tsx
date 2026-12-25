@@ -82,6 +82,11 @@ export function ExplorePage({
         });
         return;
       }
+      const albKey = albumOptimisticKey({
+        catalogAlbumId: item.id,
+        artist: item.artist_name,
+        album: item.title,
+      });
       enqueueMut.mutate({
         items: missingTracks.map((t) => ({
           target_artist: t.artist_name || detail.album.artist_name,
@@ -95,6 +100,9 @@ export function ExplorePage({
           catalog_track_id: t.id,
           cover_url: t.cover_url ?? detail.album.cover_url,
         })),
+        albumKey: albKey,
+        toastTitle: `Grabbing ${missingTracks.length} track${missingTracks.length === 1 ? '' : 's'}`,
+        toastSubtitle: `${item.artist_name} · ${item.title}`,
       });
     } catch (err) {
       pushToast({

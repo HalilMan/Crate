@@ -208,6 +208,7 @@ function MobilePlaylistImportSheet({
 }) {
   const [url, setUrl] = useState('');
   const [result, setResult] = useState<PlaylistImportResponse | null>(null);
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const enqueueMut = useEnqueueDownloads();
 
   const importMut = useMutation({
@@ -319,26 +320,40 @@ function MobilePlaylistImportSheet({
             </Card>
 
             <div className="divide-y divide-[var(--pd-hairline)]">
-              {result.tracks.map((tr) => (
-                <div key={tr.index} className="flex min-h-[48px] items-center gap-3 py-2">
-                  <span className="pd-caption pd-tabular w-6 shrink-0 text-right text-[var(--pd-ink-3)]">
-                    {tr.index}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                      {tr.title}
-                    </p>
-                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                      {tr.artist_name}
-                    </p>
+              {result.tracks.map((tr) => {
+                const isLossyOwned =
+                  Boolean(tr.local_track_id) &&
+                  (tr.local_quality_tier === 'lossy_upgradeable' ||
+                    tr.local_codec?.toLowerCase() === 'mp3');
+                return (
+                  <div key={tr.index} className="flex min-h-[48px] items-center gap-3 py-2">
+                    <span className="pd-caption pd-tabular w-6 shrink-0 text-right text-[var(--pd-ink-3)]">
+                      {tr.index}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                        {tr.title}
+                      </p>
+                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                        {tr.artist_name}
+                      </p>
+                    </div>
+                    {tr.local_track_id ? (
+                      isLossyOwned ? (
+                        <Badge tone="warn">Upgrade</Badge>
+                      ) : studioTelemetry ? (
+                        <Badge tone={tr.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                          {tr.local_codec?.toUpperCase() || 'FLAC'}
+                        </Badge>
+                      ) : (
+                        <Badge tone="ok">Owned</Badge>
+                      )
+                    ) : (
+                      <Badge tone="accent">Missing</Badge>
+                    )}
                   </div>
-                  {tr.local_track_id ? (
-                    <Badge tone="ok">Owned</Badge>
-                  ) : (
-                    <Badge tone="accent">Missing</Badge>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -453,9 +468,8 @@ export function MobileDigTab({
     if (!trimmed) return;
     setInput(trimmed);
     setSubmitted(trimmed);
-    if (targetMode === 'catalog') {
-      recordRecentSearch(trimmed);
-    } else {
+    recordRecentSearch(trimmed);
+    if (targetMode !== 'catalog') {
       peerSearchMut.mutate(trimmed);
     }
   };
@@ -502,6 +516,7 @@ export function MobileDigTab({
           target_artist: dirName,
           target_album: dirName,
           target_track: baseName,
+          target_duration_ms: c.duration_sec ? c.duration_sec * 1000 : null,
           preferred_peer: c.username,
           preferred_remote_path: c.filename,
         },
@@ -580,7 +595,9 @@ export function MobileDigTab({
     const kept = raw.filter((c) => {
       if (peerOpenOnly && !c.has_free_slot) return false;
       const codec = c.codec.toLowerCase();
-      if (peerCodec === 'flac') return codec === 'flac' || codec === 'alac' || codec === 'wav';
+      if (peerCodec === 'flac') {
+        return codec === 'flac' || codec === 'alac' || codec === 'wav' || codec === 'aiff';
+      }
       if (peerCodec === 'hires') return (c.bit_depth ?? 16) >= 24 || (c.sample_rate ?? 44100) > 48000;
       if (peerCodec === 'lossy') return codec === 'mp3' || codec === 'aac' || codec === 'ogg' || codec === 'm4a';
       return true;
@@ -1380,11 +1397,6 @@ export function MobileDigTab({
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                             {tr.artist_name} · {tr.album_title}
                           </p>
-                          {studioTelemetry && tr.local_track_id && tr.local_codec && (
-                            <p className="pd-micro pd-tabular text-[var(--pd-ok)]">
-                              {tr.local_codec.toUpperCase()}
-                            </p>
-                          )}
                         </div>
 
                         {/* Long-press row for overflow options; single calm primary action */}
@@ -1394,9 +1406,27 @@ export function MobileDigTab({
                           className="flex shrink-0 items-center"
                         >
                           {tr.local_track_id && isOnline ? (
-                            <Badge tone="ok" icon="check_circle">
-                              Owned
-                            </Badge>
+                            tr.local_quality_tier === 'lossy_upgradeable' ||
+                            tr.local_codec?.toLowerCase() === 'mp3' ? (
+                              <button
+                                type="button"
+                                onClick={() => void grabTrack(tr, false)}
+                                className="pd-press inline-flex min-h-[44px] items-center"
+                                aria-label={`Upgrade ${tr.title} to lossless`}
+                              >
+                                <Badge tone="warn">Upgrade</Badge>
+                              </button>
+                            ) : studioTelemetry ? (
+                              <Badge
+                                tone={tr.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                              >
+                                {tr.local_codec?.toUpperCase() || 'FLAC'}
+                              </Badge>
+                            ) : (
+                              <Badge tone="ok" icon="check_circle">
+                                Owned
+                              </Badge>
+                            )
                           ) : active && job ? (
                             <Button
                               variant="secondary"

@@ -1202,9 +1202,11 @@ export function DigPage({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Badge tone="hires" icon="graphic_eq">
-                    Ceiling: {peerResult.swarm_ceiling_label}
-                  </Badge>
+                  {studioTelemetry && (
+                    <Badge tone="hires" icon="graphic_eq">
+                      Ceiling: {peerResult.swarm_ceiling_label}
+                    </Badge>
+                  )}
                   <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
                     Showing {filteredCandidates.length} of {peerResult.total_results} results
                   </span>
@@ -1286,18 +1288,20 @@ export function DigPage({
                             <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                               <span className="selectable">{c.username}</span> ·{' '}
                               {c.codec.toUpperCase()}
-                              {c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
-                              {c.sample_rate ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz` : ''}
-                              {c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''} · {fmtBytes(c.size)}{' '}
-                              ·{' '}
+                              {studioTelemetry && c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
+                              {studioTelemetry && c.sample_rate
+                                ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz`
+                                : ''}
+                              {studioTelemetry && c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''}
+                              {studioTelemetry ? ` · ${fmtBytes(c.size)}` : ''} ·{' '}
                               <span
                                 style={{
                                   color: c.has_free_slot ? 'var(--pd-ok)' : 'var(--pd-warn)',
                                 }}
                               >
                                 {c.has_free_slot ? 'Free slot' : `Queue ${c.queue_length}`}
-                              </span>{' '}
-                              · {fmtSpeed(c.upload_speed_bps)}
+                              </span>
+                              {studioTelemetry ? ` · ${fmtSpeed(c.upload_speed_bps)}` : ''}
                             </p>
                           </div>
                           <InlineTrackAction

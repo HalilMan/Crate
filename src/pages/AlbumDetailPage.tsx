@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
-import { usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
@@ -96,7 +96,8 @@ export function AlbumDetailPage({
   const [coverBroken, setCoverBroken] = useState(false);
   const [coverBust, setCoverBust] = useState(0);
   const playTrack = usePlayerStore((s) => s.playTrack);
-  const currentTrackUrl = usePlayerStore((s) => s.current?.srcUrl ?? null);
+  const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
+  const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);

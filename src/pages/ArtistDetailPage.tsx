@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { CatalogAlbumResult, LocalAlbum, LocalTrack } from '../api/types';
 import { InlineAlbumAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
-import { usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
@@ -139,7 +139,8 @@ export function ArtistDetailPage({
   const artistLayout = useUiPrefsStore((s) => s.artistLayout);
   const setArtistLayout = useUiPrefsStore((s) => s.setArtistLayout);
   const playTrack = usePlayerStore((s) => s.playTrack);
-  const currentTrackUrl = usePlayerStore((s) => s.current?.srcUrl ?? null);
+  const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
+  const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();

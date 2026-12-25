@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { api } from '../api/client';
 import { CHANGELOG_RELEASES } from '../data/changelog';
-import { formatMediaCacheBytes } from '../lib/liveMedia';
+import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
 import { formatSpeed } from '../state/downloadsUi';
 import {
   CURATED_ACCENT_SWATCHES,
@@ -73,6 +73,8 @@ const HOME_SECTION_LABELS: Record<HomeSectionId, { label: string; icon: string; 
   recent: { label: 'Recently Added', icon: 'album', desc: 'Your newest albums on disk' },
   recommended: { label: 'Recommended For You', icon: 'explore', desc: 'Personalized discovery from your listening & library' },
   finish: { label: 'Finish These Records', icon: 'library_add_check', desc: 'Incomplete albums and discography gaps to complete' },
+  drops: { label: 'New Drops', icon: 'podcasts', desc: 'Recent releases from followed artists' },
+  imports: { label: 'Recent Imports', icon: 'verified', desc: 'Latest verified downloads' },
 };
 
 type CanonicalSection =
@@ -111,6 +113,7 @@ function renderTemplatePreview(tpl: string): string {
 
 export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
   const qc = useQueryClient();
+  const effectiveReduceMotion = useEffectiveReduceMotion();
   const {
     settingsOpen,
     settingsTab,
@@ -954,7 +957,9 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                 </div>
 
                 <div className="divide-y divide-[var(--pd-hairline)]">
-                  {homeSectionOrder.map((id, idx) => {
+                  {homeSectionOrder
+                    .filter((id) => id !== 'drops' && id !== 'imports')
+                    .map((id, idx, list) => {
                     const info = HOME_SECTION_LABELS[id];
                     const visible = !homeSectionHidden.includes(id);
                     return (
@@ -994,7 +999,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                             variant="ghost"
                             icon="arrow_downward"
                             label={`Move ${info.label} down`}
-                            disabled={idx === homeSectionOrder.length - 1}
+                            disabled={idx === list.length - 1}
                             onClick={() => moveHomeSection(id, 1)}
                           />
                           <Toggle
@@ -1897,7 +1902,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                       Looping album covers, artist hero banners, and local media caching.
                     </p>
                   </div>
-                  {reduceMotion && (
+                  {effectiveReduceMotion && (
                     <Badge tone="warn">Paused by Reduce Motion</Badge>
                   )}
                 </div>

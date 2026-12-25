@@ -2,37 +2,99 @@ pub mod routes;
 pub mod state;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use chrono::Utc;
 use rust_embed::RustEmbed;
 use state::AppState;
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer, ExposeHeaders};
 
 #[derive(RustEmbed)]
 #[folder = "../dist"]
 struct FrontendAssets;
 
-async fn ws_handler(ws: WebSocketUpgrade, State(st): State<AppState>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws(socket, st))
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Query(params): Query<HashMap<String, String>>,
+    State(st): State<AppState>,
+) -> impl IntoResponse {
+    let is_mobile = params
+        .get("device")
+        .map(|d| d.eq_ignore_ascii_case("mobile"))
+        .unwrap_or(false);
+    ws.on_upgrade(move |socket| handle_ws(socket, st, is_mobile))
 }
 
-async fn handle_ws(mut socket: WebSocket, st: AppState) {
+async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
+    if is_mobile {
+        let prev = st.mobile_ws_count.fetch_add(1, Ordering::SeqCst);
+        if prev == 0 {
+            let snapshot = {
+                let mut guard = st.remote_player.write().unwrap();
+                guard.mobile_connected = true;
+                guard.server_now_ms = Utc::now().timestamp_millis();
+                guard.clone()
+            };
+            let _ = st.events.send(serde_json::json!({
+                "type": "remote_player_state",
+                "data": snapshot,
+            }));
+        }
+    }
+
     let mut rx = st.events.subscribe();
-    let mut send_task = tokio::spawn(async move {
-        while let Ok(val) = rx.recv().await {
-            if let Ok(txt) = serde_json::to_string(&val) {
-                if socket.send(Message::Text(txt.into())).await.is_err() {
-                    break;
+    loop {
+        tokio::select! {
+            recv = rx.recv() => {
+                match recv {
+                    Ok(val) => {
+                        if let Ok(txt) = serde_json::to_string(&val) {
+                            if socket.send(Message::Text(txt.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(_)) => break,
+                    Some(Ok(Message::Ping(payload))) => {
+                        if socket.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(_)) => {}
                 }
             }
         }
-    });
-    let _ = (&mut send_task).await;
+    }
+
+    if is_mobile {
+        let prev = st.mobile_ws_count.fetch_sub(1, Ordering::SeqCst);
+        if prev <= 1 {
+            let snapshot = {
+                let mut guard = st.remote_player.write().unwrap();
+                guard.mobile_connected = false;
+                guard.server_now_ms = Utc::now().timestamp_millis();
+                guard.clone()
+            };
+            let _ = st.events.send(serde_json::json!({
+                "type": "remote_player_state",
+                "data": snapshot,
+            }));
+        }
+    }
 }
 
 async fn static_handler(uri: Uri) -> impl IntoResponse {
@@ -468,6 +530,7 @@ mod tests {
             remote_player: Arc::new(RwLock::new(
                 routes::player::RemotePlayerState::default(),
             )),
+            mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 

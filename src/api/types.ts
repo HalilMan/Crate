@@ -609,6 +609,8 @@ export interface RemotePlayerState {
   playing: boolean;
   active_device: RemoteDeviceKind | null;
   updated_at: number;
+  server_now_ms?: number;
+  mobile_connected?: boolean;
 }
 
 export interface RemotePlayerReportPayload {

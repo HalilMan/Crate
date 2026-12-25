@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
 import { useConnectionStore } from '../state/connection';
-import { formatSpeed, useLiveDownloadJobs } from '../state/downloadsUi';
+import { formatSpeed, useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import {
@@ -311,7 +311,8 @@ export function MobileDeckTab({
 
   const [filter, setFilter] = useState<DeckFilter>('active');
   const [search, setSearch] = useState('');
-  const [groupByAlbum, setGroupByAlbum] = useState(false);
+  const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
+  const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
   const [collapsedAlbums, setCollapsedAlbums] = useState<Record<string, boolean>>({});
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
@@ -324,53 +325,66 @@ export function MobileDeckTab({
     await refetchJobs();
   });
 
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
+
+  const invalidateAllAfterImportChange = () => {
+    qc.invalidateQueries({ queryKey: ['downloads'] });
+    qc.invalidateQueries({ queryKey: ['library'] });
+    qc.invalidateQueries({ queryKey: ['catalog'] });
+    qc.invalidateQueries({ queryKey: ['missing'] });
+    qc.invalidateQueries({ queryKey: ['audit'] });
+  };
+
   const retryMut = useMutation({
     mutationFn: (id: string) => api.retryJob(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Retry failed', subtitle: err.message, tone: 'error' }),
   });
   const nextPeerMut = useMutation({
     mutationFn: (id: string) => api.selectJobCandidate(id, { next_best: true }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Could not switch peer', subtitle: err.message, tone: 'error' }),
   });
   const approveMut = useMutation({
     mutationFn: (id: string) => api.approveSuspectJob(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['downloads'] });
-      qc.invalidateQueries({ queryKey: ['library'] });
-      qc.invalidateQueries({ queryKey: ['catalog'] });
-      qc.invalidateQueries({ queryKey: ['missing'] });
-      qc.invalidateQueries({ queryKey: ['audit'] });
-    },
+    onSuccess: invalidateAllAfterImportChange,
+    onError: (err: Error) =>
+      pushToast({ title: 'Approve failed', subtitle: err.message, tone: 'error' }),
   });
   const approveAllSuspectMut = useMutation({
     mutationFn: () => api.approveAllSuspectJobs(),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['downloads'] });
-      qc.invalidateQueries({ queryKey: ['library'] });
-      qc.invalidateQueries({ queryKey: ['catalog'] });
-      qc.invalidateQueries({ queryKey: ['missing'] });
-      qc.invalidateQueries({ queryKey: ['audit'] });
-    },
+    onSuccess: invalidateAllAfterImportChange,
+    onError: (err: Error) =>
+      pushToast({ title: 'Approve all failed', subtitle: err.message, tone: 'error' }),
   });
   const trashRepickMut = useMutation({
     mutationFn: (id: string) => api.trashAndRepickJob(id),
     onSuccess: (updated) => {
-      qc.invalidateQueries({ queryKey: ['downloads'] });
-      qc.invalidateQueries({ queryKey: ['library'] });
+      invalidateAllAfterImportChange();
       onOpenPicker(updated);
     },
+    onError: (err: Error) =>
+      pushToast({ title: 'Trash & repick failed', subtitle: err.message, tone: 'error' }),
   });
   const cancelMut = useMutation({
     mutationFn: (id: string) => api.cancelJob(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Cancel failed', subtitle: err.message, tone: 'error' }),
   });
   const retryFailedMut = useMutation({
     mutationFn: () => api.retryFailedJobs(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Retry failed', subtitle: err.message, tone: 'error' }),
   });
   const clearDoneMut = useMutation({
     mutationFn: () => api.clearCompletedJobs(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Clear completed failed', subtitle: err.message, tone: 'error' }),
   });
 
   const counts = useMemo(() => {
@@ -520,12 +534,12 @@ export function MobileDeckTab({
             }),
         });
       }
-      actions.push({
-        label: 'Pick Soulseek Source',
-        icon: 'tune',
-        onSelect: () => onOpenPicker(j),
-      });
       if (j.status !== 'completed') {
+        actions.push({
+          label: 'Pick Soulseek Source',
+          icon: 'tune',
+          onSelect: () => onOpenPicker(j),
+        });
         actions.push({
           label: 'Try Next Peer',
           icon: 'skip_next',
@@ -629,6 +643,17 @@ export function MobileDeckTab({
             })
           }
           label="Inspect mastering certificate"
+        />
+      );
+    } else if (j.status === 'completed') {
+      primaryAction = (
+        <IconButton
+          icon="swap_horiz"
+          size="lg"
+          variant="secondary"
+          pill
+          onClick={openJobMenu}
+          label={`Actions for ${j.target_track}`}
         />
       );
     } else {
@@ -837,7 +862,7 @@ export function MobileDeckTab({
               type="button"
               aria-label="Group by album"
               aria-pressed={groupByAlbum}
-              onClick={() => setGroupByAlbum((v) => !v)}
+              onClick={() => setGroupByAlbum(!groupByAlbum)}
               style={{
                 backgroundColor: groupByAlbum ? 'var(--pd-accent-soft)' : 'transparent',
                 color: groupByAlbum ? 'var(--pd-accent)' : 'var(--pd-ink-2)',

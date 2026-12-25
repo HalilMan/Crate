@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { LocalAlbumSummary, LocalArtist } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
-import { useEnqueueDownloads } from '../state/downloadsUi';
+import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
 import {
   loadOfflineShelfSnapshot,
   saveOfflineShelfSnapshot,
@@ -90,6 +90,7 @@ export function MobileShelfTab({
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const libraryLayout = useUiPrefsStore((s) => s.libraryLayout);
   const setLibraryLayout = useUiPrefsStore((s) => s.setLibraryLayout);
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const enqueueMut = useEnqueueDownloads();
 
   const [filter, setFilter] = useState('');
@@ -483,6 +484,13 @@ export function MobileShelfTab({
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {(alb.mp3_count ?? 0) > 0 ? (
+                      <Badge tone="warn">Upgrade</Badge>
+                    ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
+                      <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
+                        {alb.quality_summary || alb.primary_codec.toUpperCase()}
+                      </Badge>
+                    ) : null}
                     {incomplete ? (
                       <Badge tone="accent">
                         {alb.effective_owned_tracks}/{total}
@@ -541,10 +549,24 @@ export function MobileShelfTab({
                       </span>
                     </div>
                   ) : (
-                    <p className="pd-micro pd-tabular mt-0.5 text-[var(--pd-ink-3)]">
-                      {alb.effective_owned_tracks}{' '}
-                      {alb.effective_owned_tracks === 1 ? 'track' : 'tracks'}
-                    </p>
+                    <div className="mt-0.5 flex items-center justify-between gap-1.5">
+                      <p className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
+                        {alb.effective_owned_tracks}{' '}
+                        {alb.effective_owned_tracks === 1 ? 'track' : 'tracks'}
+                      </p>
+                      {(alb.mp3_count ?? 0) > 0 ? (
+                        <Badge tone="warn">Upgrade</Badge>
+                      ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
+                        <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
+                          {alb.quality_summary || alb.primary_codec.toUpperCase()}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  )}
+                  {incomplete && (alb.mp3_count ?? 0) > 0 && (
+                    <div className="mt-1">
+                      <Badge tone="warn">Upgrade</Badge>
+                    </div>
                   )}
                 </button>
               );
@@ -732,13 +754,21 @@ export function MobileShelfTab({
                   <button
                     type="button"
                     onClick={async () => {
-                      const res = await api.auditLocalTrack(t.id);
-                      onOpenCert({
-                        title: t.title,
-                        artist: t.artist_name,
-                        album: t.album_title,
-                        report: res.report,
-                      });
+                      try {
+                        const res = await api.auditLocalTrack(t.id);
+                        onOpenCert({
+                          title: t.title,
+                          artist: t.artist_name,
+                          album: t.album_title,
+                          report: res.report,
+                        });
+                      } catch (err) {
+                        pushToast({
+                          title: 'Mastering audit failed',
+                          subtitle: (err as Error).message || 'Could not inspect audio file',
+                          tone: 'error',
+                        });
+                      }
                     }}
                     className="min-w-0 flex-1 text-left"
                   >

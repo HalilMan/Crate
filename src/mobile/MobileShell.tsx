@@ -159,6 +159,8 @@ export function MobileShell() {
   const [headerAction, setHeaderAction] = useState<MobileHeaderActionConfig | null>(null);
   const autoCheckUpdates = useUiPrefsStore((s) => s.autoCheckUpdates);
   const openWhatsNew = useUiPrefsStore((s) => s.openWhatsNew);
+  const settingsOpen = useUiPrefsStore((s) => s.settingsOpen);
+  const closeSettings = useUiPrefsStore((s) => s.closeSettings);
   const checkAndroid = useUpdaterStore((s) => s.checkAndroid);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -350,6 +352,13 @@ export function MobileShell() {
     if (cur?.tab === 'settings') return;
     pushView({ tab: 'settings' });
   }, [pushView]);
+
+  // Honor global openSettings() triggers (e.g. WhatsNewModal "Explore Appearance")
+  useEffect(() => {
+    if (!settingsOpen) return;
+    closeSettings();
+    openSettings();
+  }, [settingsOpen, closeSettings, openSettings]);
 
   const goBack = useCallback(() => {
     saveCurrentScroll();
@@ -682,6 +691,7 @@ export function MobileShell() {
                 }
                 onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
                 onOpenSearch={() => switchRootTab('dig')}
+                onOpenDownloads={() => switchRootTab('deck')}
               />
             )}
             {currentView.tab === 'dig' && (

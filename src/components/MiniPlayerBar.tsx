@@ -5,6 +5,7 @@ import type { RemotePlayerCommandName, RemotePlayerTrack } from '../api/types';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
+import { useDownloadsUiStore } from '../state/downloadsUi';
 import {
   getLocalConnectDevice,
   useRemotePlayerStore,
@@ -66,6 +67,7 @@ export interface PlayerTrack {
 let activeAudioSeekHandler: ((seconds: number) => void) | null = null;
 let pendingHandoffSeekSec: number | null = null;
 let suppressNextStopReport = false;
+let suppressNextTelemetryFlush = false;
 let lastLocalTakeoverAt = 0;
 
 export function seekPlayer(seconds: number): void {
@@ -210,6 +212,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   stop: () => set({ current: null, playing: false, progress: 0, duration: 0 }),
   stopLocalSilent: () => {
     suppressNextStopReport = true;
+    suppressNextTelemetryFlush = true;
     set({ current: null, queue: [], queueIndex: -1, playing: false, progress: 0, duration: 0 });
   },
 }));
@@ -218,12 +221,13 @@ function computeInterpolatedRemoteSec(
   positionMs: number,
   durationMs: number,
   playing: boolean,
-  updatedAt: number,
+  receivedAt: number,
+  serverElapsedAtReceipt: number,
 ): number {
   let ms = Math.max(0, positionMs || 0);
-  if (playing && updatedAt > 0) {
-    const elapsed = Math.max(0, Date.now() - updatedAt);
-    ms += Math.min(elapsed, 60_000);
+  if (playing && receivedAt > 0) {
+    const localElapsed = Math.max(0, Date.now() - receivedAt);
+    ms += Math.min(Math.max(0, serverElapsedAtReceipt) + localElapsed, 60_000);
   }
   if (durationMs > 0) {
     ms = Math.min(ms, durationMs);
@@ -243,25 +247,28 @@ export async function handoffPlayback(target: ConnectDevice): Promise<void> {
     if (!track) return;
     const queue = remoteState.queue.length > 0 ? remoteState.queue : [track];
     const queueIndex = remoteState.queue_index >= 0 ? remoteState.queue_index : 0;
+    const preservePlaying = Boolean(remoteState.playing);
     const posSec = computeInterpolatedRemoteSec(
       remoteState.position_ms,
       remoteState.duration_ms,
-      remoteState.playing,
-      remoteState.updated_at,
+      preservePlaying,
+      remoteStore.receivedAt,
+      remoteStore.serverElapsedAtReceipt,
     );
     const posMs = Math.round(posSec * 1000);
     const durMs = Math.max(0, remoteState.duration_ms || 0);
 
-    localState.loadTrackAtPosition(track, queue, queueIndex, posSec, true);
+    localState.loadTrackAtPosition(track, queue, queueIndex, posSec, preservePlaying);
     remoteStore.setRemoteState({
       track,
       queue,
       queue_index: queueIndex,
       position_ms: posMs,
       duration_ms: durMs,
-      playing: true,
+      playing: preservePlaying,
       active_device: localDevice,
       updated_at: Date.now(),
+      mobile_connected: remoteState.mobile_connected,
     });
     await api
       .sendRemotePlayerCommand({
@@ -273,15 +280,28 @@ export async function handoffPlayback(target: ConnectDevice): Promise<void> {
         queue_index: queueIndex,
         position_ms: posMs,
         duration_ms: durMs,
-        playing: true,
+        playing: preservePlaying,
       })
       .catch(() => {});
+    return;
+  }
+
+  // Never strand Desktop playback when Phone is not connected
+  if (localDevice === 'desktop' && target === 'mobile' && !remoteState?.mobile_connected) {
+    useDownloadsUiStore.getState().pushToast({
+      title: 'Phone is offline',
+      subtitle: 'Open Crate on your phone to hand off playback.',
+      tone: 'default',
+    });
     return;
   }
 
   // Hand off from localDevice -> target
   const track = localState.current ?? remoteState?.track ?? null;
   if (!track) return;
+  const preservePlaying = localState.current
+    ? localState.playing
+    : Boolean(remoteState?.playing);
   const queue = localState.current
     ? localState.queue.length > 0
       ? localState.queue
@@ -298,8 +318,9 @@ export async function handoffPlayback(target: ConnectDevice): Promise<void> {
         computeInterpolatedRemoteSec(
           remoteState?.position_ms ?? 0,
           remoteState?.duration_ms ?? 0,
-          remoteState?.playing ?? false,
-          remoteState?.updated_at ?? 0,
+          Boolean(remoteState?.playing),
+          remoteStore.receivedAt,
+          remoteStore.serverElapsedAtReceipt,
         ) * 1000,
       );
   const durMs = localState.current
@@ -316,9 +337,10 @@ export async function handoffPlayback(target: ConnectDevice): Promise<void> {
     queue_index: queueIndex,
     position_ms: posMs,
     duration_ms: durMs,
-    playing: true,
+    playing: preservePlaying,
     active_device: target,
     updated_at: Date.now(),
+    mobile_connected: remoteState?.mobile_connected,
   });
 
   await api
@@ -331,7 +353,7 @@ export async function handoffPlayback(target: ConnectDevice): Promise<void> {
       queue_index: queueIndex,
       position_ms: posMs,
       duration_ms: durMs,
-      playing: true,
+      playing: preservePlaying,
     })
     .catch(() => {});
 }
@@ -348,9 +370,12 @@ export function useHasActivePlayer(): boolean {
   return hasLocal || hasRemote;
 }
 
-export function useEffectivePlayback() {
+export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
+  const tickProgress = opts?.tickProgress ?? true;
   const local = usePlayerStore();
   const remoteState = useRemotePlayerStore((s) => s.remoteState);
+  const remoteReceivedAt = useRemotePlayerStore((s) => s.receivedAt);
+  const remoteServerElapsed = useRemotePlayerStore((s) => s.serverElapsedAtReceipt);
   const localDevice = getLocalConnectDevice();
   const isRemoteControl = Boolean(
     !local.current &&
@@ -361,10 +386,10 @@ export function useEffectivePlayback() {
 
   const [remoteTick, setRemoteTick] = useState(0);
   useEffect(() => {
-    if (!isRemoteControl || !remoteState?.playing) return;
+    if (!tickProgress || !isRemoteControl || !remoteState?.playing) return;
     const id = window.setInterval(() => setRemoteTick((t) => t + 1), 500);
     return () => window.clearInterval(id);
-  }, [isRemoteControl, remoteState?.playing]);
+  }, [tickProgress, isRemoteControl, remoteState?.playing]);
 
   // Reference remoteTick so interpolated progress recomputes smoothly
   void remoteTick;
@@ -381,7 +406,8 @@ export function useEffectivePlayback() {
         remoteState?.position_ms ?? 0,
         remoteState?.duration_ms ?? 0,
         Boolean(remoteState?.playing),
-        remoteState?.updated_at ?? 0,
+        remoteReceivedAt,
+        remoteServerElapsed,
       )
     : local.progress;
   const activeDevice: ConnectDevice = isRemoteControl
@@ -572,8 +598,11 @@ export function MiniPlayerBar({
 
   const pcOnline = useConnectionStore((s) => s.pcStatus === 'online');
   const remoteState = useRemotePlayerStore((s) => s.remoteState);
+  const remoteReceivedAt = useRemotePlayerStore((s) => s.receivedAt);
+  const remoteServerElapsed = useRemotePlayerStore((s) => s.serverElapsedAtReceipt);
   const pendingCommand = useRemotePlayerStore((s) => s.pendingCommand);
   const clearPendingCommand = useRemotePlayerStore((s) => s.clearPendingCommand);
+  const phoneConnected = Boolean(remoteState?.mobile_connected);
 
   if (current) {
     lastTrackRef.current = current;
@@ -799,18 +828,19 @@ export function MiniPlayerBar({
     }
   }, [pendingCommand, clearPendingCommand, localDevice]);
 
-  // Prevent double audio if the other device takes over playback
+  // Prevent double audio if the other device takes over playback (clock-skew safe)
   useEffect(() => {
-    if (!remoteState || !localCurrent) return;
+    if (!remoteState || !localCurrent || remoteReceivedAt <= 0) return;
+    const effectiveLocalUpdatedAt = remoteReceivedAt - remoteServerElapsed;
     if (
       remoteState.active_device &&
       remoteState.active_device !== localDevice &&
       remoteState.playing &&
-      remoteState.updated_at > lastLocalTakeoverAt + 500
+      effectiveLocalUpdatedAt > lastLocalTakeoverAt + 500
     ) {
       usePlayerStore.getState().stopLocalSilent();
     }
-  }, [remoteState, localCurrent, localDevice]);
+  }, [remoteState, remoteReceivedAt, remoteServerElapsed, localCurrent, localDevice]);
 
   // Flush listening telemetry (non-blocking, failure-safe) once per play session
   const flushPlaySession = (force = false) => {
@@ -851,8 +881,14 @@ export function MiniPlayerBar({
   useEffect(() => {
     const prev = playSessionRef.current;
     if (prev && (!localCurrent || prev.srcUrl !== localCurrent.srcUrl)) {
-      flushPlaySession(true);
+      if (suppressNextTelemetryFlush) {
+        suppressNextTelemetryFlush = false;
+      } else {
+        flushPlaySession(true);
+      }
       playSessionRef.current = null;
+    } else if (!localCurrent && suppressNextTelemetryFlush) {
+      suppressNextTelemetryFlush = false;
     }
     if (
       localCurrent &&
@@ -930,7 +966,7 @@ export function MiniPlayerBar({
   // Wheel-scrollable volume zone (±5% steps anywhere over Mute + Slider)
   useEffect(() => {
     const el = volumeZoneRef.current;
-    if (!el) return;
+    if (!el || isRemoteControl) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const state = usePlayerStore.getState();
@@ -940,7 +976,7 @@ export function MiniPlayerBar({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [mounted, hidden, compact]);
+  }, [mounted, hidden, compact, isRemoteControl]);
 
   // Keep <audio> mounted at a fixed root position across hidden/mounted/compact changes
   // so opening or swiping down MobilePlayerSheet NEVER unmounts or pauses playback.
@@ -948,12 +984,27 @@ export function MiniPlayerBar({
     <audio
       ref={audioRef}
       className="hidden"
-      onPlay={() => {
+      onPlay={(e) => {
         switchingSrcRef.current = false;
-        if (playSessionRef.current && playSessionRef.current.lastTickAt === null) {
+        const st = usePlayerStore.getState();
+        if (
+          st.current &&
+          (!playSessionRef.current ||
+            playSessionRef.current.srcUrl !== st.current.srcUrl ||
+            (playSessionRef.current.reported && e.currentTarget.currentTime < 2))
+        ) {
+          const dur = e.currentTarget.duration;
+          playSessionRef.current = {
+            srcUrl: st.current.srcUrl,
+            track: st.current,
+            listenedMs: 0,
+            lastTickAt: Date.now(),
+            durationMs: Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : null,
+            reported: false,
+          };
+        } else if (playSessionRef.current && playSessionRef.current.lastTickAt === null) {
           playSessionRef.current.lastTickAt = Date.now();
         }
-        const st = usePlayerStore.getState();
         if (st.current && !st.playing) {
           st.setPlaying(true);
         }
@@ -1013,6 +1064,7 @@ export function MiniPlayerBar({
       }}
       onEnded={() => {
         flushPlaySession(true);
+        playSessionRef.current = null;
         const st = usePlayerStore.getState();
         if (st.queue.length > 1 && st.queueIndex >= 0 && st.queueIndex < st.queue.length - 1) {
           st.nextTrack();
@@ -1563,29 +1615,49 @@ export function MiniPlayerBar({
               <button
                 type="button"
                 role="menuitem"
+                disabled={activeDevice !== 'mobile' && !phoneConnected}
                 onClick={() => {
+                  if (activeDevice !== 'mobile' && !phoneConnected) return;
                   setDeviceMenuOpen(false);
                   void handoffPlayback('mobile');
                 }}
                 style={{ borderRadius: 'var(--r-sm)' }}
-                className="pd-glass-row flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer"
+                className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors ${
+                  activeDevice !== 'mobile' && !phoneConnected
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'pd-glass-row cursor-pointer'
+                }`}
               >
-                <Icon
-                  name="smartphone"
-                  size={20}
-                  filled={activeDevice === 'mobile'}
-                  className={
-                    activeDevice === 'mobile'
-                      ? 'text-[var(--pd-accent)]'
-                      : 'text-[var(--pd-ink-2)]'
-                  }
-                />
+                <div className="relative shrink-0">
+                  <Icon
+                    name="smartphone"
+                    size={20}
+                    filled={activeDevice === 'mobile'}
+                    className={
+                      activeDevice === 'mobile'
+                        ? 'text-[var(--pd-accent)]'
+                        : 'text-[var(--pd-ink-2)]'
+                    }
+                  />
+                  <span
+                    style={{
+                      backgroundColor: phoneConnected
+                        ? 'var(--pd-ok)'
+                        : 'var(--pd-ink-3)',
+                    }}
+                    className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--pd-surface-2)]"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
                   <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
                     Phone (Mobile)
                   </p>
                   <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                    {activeDevice === 'mobile' ? 'Active output' : 'Hand off to phone'}
+                    {activeDevice === 'mobile'
+                      ? 'Active output'
+                      : phoneConnected
+                        ? 'Connected · Hand off to phone'
+                        : 'Phone offline'}
                   </p>
                 </div>
                 {activeDevice === 'mobile' && (
@@ -1599,15 +1671,28 @@ export function MiniPlayerBar({
         {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider) */}
         <div
           ref={volumeZoneRef}
-          title={`Volume ${volPct}% — scroll mouse wheel to adjust`}
-          className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 -my-1.5 transition-colors hover:bg-[var(--pd-glass-hover)]"
+          title={
+            isRemoteControl
+              ? 'Volume is controlled on Phone'
+              : `Volume ${volPct}% — scroll mouse wheel to adjust`
+          }
+          className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 -my-1.5 transition-colors ${
+            isRemoteControl
+              ? 'opacity-40 cursor-not-allowed'
+              : 'hover:bg-[var(--pd-glass-hover)]'
+          }`}
         >
           <button
             type="button"
-            aria-label={muted ? 'Unmute' : 'Mute'}
-            title={muted ? 'Unmute' : 'Mute'}
+            disabled={isRemoteControl}
+            aria-label={isRemoteControl ? 'Volume controlled on Phone' : muted ? 'Unmute' : 'Mute'}
+            title={isRemoteControl ? 'Volume is controlled on Phone' : muted ? 'Unmute' : 'Mute'}
             onClick={toggleMute}
-            className="pd-press inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)] cursor-pointer transition-colors"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
+              isRemoteControl
+                ? 'cursor-not-allowed'
+                : 'pd-press hover:text-[var(--pd-ink-1)] cursor-pointer'
+            }`}
           >
             <Icon name={volumeIconName} size={18} />
           </button>
@@ -1617,6 +1702,7 @@ export function MiniPlayerBar({
             max={100}
             step={1}
             value={volPct}
+            disabled={isRemoteControl}
             onChange={(v) => setVolume(v / 100)}
             className="w-20"
           />

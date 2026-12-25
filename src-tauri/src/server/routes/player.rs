@@ -5,6 +5,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RemotePlayerTrack {
@@ -44,6 +45,10 @@ pub struct RemotePlayerState {
     pub playing: bool,
     pub active_device: Option<String>,
     pub updated_at: i64,
+    #[serde(default)]
+    pub server_now_ms: i64,
+    #[serde(default)]
+    pub mobile_connected: bool,
 }
 
 impl Default for RemotePlayerState {
@@ -57,6 +62,8 @@ impl Default for RemotePlayerState {
             playing: false,
             active_device: None,
             updated_at: 0,
+            server_now_ms: 0,
+            mobile_connected: false,
         }
     }
 }
@@ -121,7 +128,9 @@ fn is_valid_command(cmd: &str) -> bool {
 }
 
 pub async fn get_remote_player(State(st): State<AppState>) -> Json<RemotePlayerState> {
-    let snapshot = st.remote_player.read().unwrap().clone();
+    let mut snapshot = st.remote_player.read().unwrap().clone();
+    snapshot.server_now_ms = Utc::now().timestamp_millis();
+    snapshot.mobile_connected = st.mobile_ws_count.load(Ordering::SeqCst) > 0;
     Json(snapshot)
 }
 
@@ -179,6 +188,8 @@ pub async fn report_remote_player(
             guard.updated_at = now_ms;
             changed = true;
         }
+        guard.server_now_ms = now_ms;
+        guard.mobile_connected = st.mobile_ws_count.load(Ordering::SeqCst) > 0;
         guard.clone()
     };
 
@@ -261,7 +272,7 @@ pub async fn send_remote_command(
                     body.duration_ms = Some(guard.duration_ms);
                 }
 
-                let next_playing = body.playing.unwrap_or(true);
+                let next_playing = body.playing.unwrap_or(guard.playing);
                 body.playing = Some(next_playing);
                 guard.playing = next_playing;
                 guard.active_device = Some(target);
@@ -348,6 +359,8 @@ pub async fn send_remote_command(
             _ => {}
         }
 
+        guard.server_now_ms = now_ms;
+        guard.mobile_connected = st.mobile_ws_count.load(Ordering::SeqCst) > 0;
         guard.clone()
     };
 
