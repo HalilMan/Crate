@@ -18,7 +18,7 @@ import {
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
-import { Badge, Button, Card, CoverImage, Icon, IconButton } from '../ui';
+import { Badge, Button, Card, CoverImage, Icon, IconButton, Segmented } from '../ui';
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
@@ -60,6 +60,7 @@ function MobileHighlightCard({
     gradient: string;
     accentDot: string;
     coverUrl: string | null;
+    coverFallback?: string | null;
     ctaLabel: string;
     ctaIcon: string;
     onAction: () => void;
@@ -101,6 +102,7 @@ function MobileHighlightCard({
         >
           <CoverImage
             src={card.coverUrl}
+            fallbackSrc={card.coverFallback}
             alt=""
             radius="none"
             ratio="none"
@@ -138,6 +140,7 @@ function MobileHighlightCard({
             >
               <CoverImage
                 src={card.coverUrl}
+                fallbackSrc={card.coverFallback}
                 alt={card.title}
                 radius="md"
                 className="h-full w-full object-cover"
@@ -229,6 +232,7 @@ export function MobileDeskTab({
   const [grabbingRadarId, setGrabbingRadarId] = useState<string | null>(null);
   const [grabbingRecId, setGrabbingRecId] = useState<string | null>(null);
   const [refreshingRecs, setRefreshingRecs] = useState(false);
+  const [finishMode, setFinishMode] = useState<'incomplete' | 'discographies'>('incomplete');
   const [rotationSeed, setRotationSeed] = useState<number>(() => getSessionRotationSeed());
 
   const qc = useQueryClient();
@@ -484,6 +488,56 @@ export function MobileDeskTab({
     }
   };
 
+  const upgradeLossyHighlight = async (albumId?: number | null) => {
+    try {
+      let targets: Array<{
+        id: number;
+        artist_name: string;
+        album_title: string;
+        title: string;
+        track_number: number | null;
+        disc_number: number | null;
+        duration_ms: number | null;
+        isrc: string | null;
+      }> = [];
+      if (albumId) {
+        const detail = await api.getAlbumDetail(albumId);
+        targets = detail.tracks.filter(
+          (t) => t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3',
+        );
+      }
+      if (targets.length === 0) {
+        const audit = await api.getAuditSummary();
+        targets = (audit.lossy_tracks ?? audit.mp3_tracks ?? []).slice(0, 20);
+      }
+      if (targets.length === 0) {
+        onSwitchTab('shelf', 'lab');
+        return;
+      }
+      hapticMedium();
+      enqueueMut.mutate({
+        items: targets.map((t) => ({
+          target_artist: t.artist_name,
+          target_album: t.album_title,
+          target_track: t.title,
+          target_track_number: t.track_number,
+          target_disc_number: t.disc_number,
+          target_duration_ms: t.duration_ms,
+          target_isrc: t.isrc,
+          replace_local_track_id: t.id,
+        })),
+        toastTitle: `Upgrading ${targets.length} track${targets.length === 1 ? '' : 's'} to lossless`,
+        toastSubtitle: targets[0]?.album_title ?? 'Mastering Upgrade',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Could not queue lossless upgrade',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    }
+  };
+
   const highlights = useMemo(() => {
     const cards: Array<{
       key: string;
@@ -493,11 +547,14 @@ export function MobileDeskTab({
       gradient: string;
       accentDot: string;
       coverUrl: string | null;
+      coverFallback?: string | null;
       ctaLabel: string;
       ctaIcon: string;
       onAction: () => void;
       onOpen: () => void;
     }> = [];
+
+    const usedLocalIds = new Set<number>();
 
     const topDrops = (radar?.releases ?? []).slice(0, 4);
     const leadDrop = topDrops.length > 0 ? topDrops[rotationSeed % topDrops.length] : null;
@@ -527,6 +584,7 @@ export function MobileDeskTab({
         ? almostCandidates[rotationSeed % almostCandidates.length]
         : null;
     if (leadMissing) {
+      if (leadMissing.local_album_id) usedLocalIds.add(leadMissing.local_album_id);
       cards.push({
         key: `missing-${leadMissing.catalog_album_id}`,
         eyebrow: 'Almost Complete',
@@ -535,7 +593,10 @@ export function MobileDeskTab({
         gradient:
           'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 36%, #18181f) 0%, #14141a 100%)',
         accentDot: 'var(--pd-hires)',
-        coverUrl: leadMissing.cover_url,
+        coverUrl: leadMissing.local_album_id
+          ? mediaUrl(`/api/v1/artwork/album/${leadMissing.local_album_id}?size=320`)
+          : leadMissing.cover_url,
+        coverFallback: leadMissing.cover_url,
         ctaLabel: 'Complete Record',
         ctaIcon: 'download',
         onAction: () => grabMissingGroup(leadMissing),
@@ -551,6 +612,7 @@ export function MobileDeskTab({
       const sample =
         upgradePool.length > 0 ? upgradePool[rotationSeed % upgradePool.length] : null;
       usedUpgradeAlbumId = sample?.id ?? null;
+      if (sample) usedLocalIds.add(sample.id);
       cards.push({
         key: `mastering-upgrades-${sample?.id ?? 'all'}`,
         eyebrow: 'Lossless Upgrade',
@@ -563,18 +625,27 @@ export function MobileDeskTab({
           'linear-gradient(145deg, color-mix(in srgb, var(--pd-warn) 34%, #18181f) 0%, #14141a 100%)',
         accentDot: 'var(--pd-warn)',
         coverUrl: sample ? mediaUrl(`/api/v1/artwork/album/${sample.id}?size=320`) : null,
-        ctaLabel: 'Open Mastering',
-        ctaIcon: 'equalizer',
-        onAction: () => onSwitchTab('shelf', 'lab'),
-        onOpen: () => onSwitchTab('shelf', 'lab'),
+        coverFallback: sample?.cover_url ?? null,
+        ctaLabel: 'Upgrade to Lossless',
+        ctaIcon: 'upgrade',
+        onAction: () => void upgradeLossyHighlight(sample && sample.mp3_count > 0 ? sample.id : null),
+        onOpen: () =>
+          sample && sample.mp3_count > 0
+            ? onOpenLocalAlbum(sample.id)
+            : onSwitchTab('shelf', 'lab'),
       });
     }
 
     // Cycle among Verified Master / lossless vault albums, avoiding duplicating the upgrade card
     const verifiedMasters = recentAlbums.filter(
-      (a) => (a.hires_count > 0 || (a.flac_count > 0 && a.mp3_count === 0)) && a.id !== usedUpgradeAlbumId,
+      (a) =>
+        (a.hires_count > 0 || (a.flac_count > 0 && a.mp3_count === 0)) &&
+        a.id !== usedUpgradeAlbumId &&
+        !usedLocalIds.has(a.id),
     );
-    const fallbackVault = recentAlbums.filter((a) => a.id !== usedUpgradeAlbumId);
+    const fallbackVault = recentAlbums.filter(
+      (a) => a.id !== usedUpgradeAlbumId && !usedLocalIds.has(a.id),
+    );
     const masterPool =
       verifiedMasters.length > 0
         ? verifiedMasters
@@ -584,6 +655,7 @@ export function MobileDeskTab({
     const vaultAlbum =
       masterPool.length > 0 ? masterPool[(rotationSeed + 1) % masterPool.length] : null;
     if (vaultAlbum) {
+      usedLocalIds.add(vaultAlbum.id);
       const isHiResMaster = vaultAlbum.hires_count > 0;
       cards.push({
         key: `vault-${vaultAlbum.id}`,
@@ -596,11 +668,40 @@ export function MobileDeskTab({
           'linear-gradient(145deg, color-mix(in srgb, var(--pd-ok) 30%, #18181f) 0%, #14141a 100%)',
         accentDot: 'var(--pd-ok)',
         coverUrl: mediaUrl(`/api/v1/artwork/album/${vaultAlbum.id}?size=320`),
+        coverFallback: vaultAlbum.cover_url,
         ctaLabel: 'Open Record',
         ctaIcon: 'album',
         onAction: () => onOpenLocalAlbum(vaultAlbum.id),
         onOpen: () => onOpenLocalAlbum(vaultAlbum.id),
       });
+    }
+
+    // 4-card Highlight fallback: fill remaining slots with rotated vault records so the rail stays rich
+    if (cards.length < 4 && recentAlbums.length > 0) {
+      const remaining = rotateArray(
+        recentAlbums.filter((a) => !usedLocalIds.has(a.id)),
+        rotationSeed,
+      );
+      for (const alb of remaining) {
+        if (cards.length >= 4) break;
+        usedLocalIds.add(alb.id);
+        const isHiRes = alb.hires_count > 0;
+        cards.push({
+          key: `vault-fill-${alb.id}`,
+          eyebrow: isHiRes ? 'Hi-Res Spotlight' : 'From Your Vault',
+          title: alb.title,
+          subtitle: `${alb.artist_name} · ${alb.effective_owned_tracks} tracks`,
+          gradient:
+            'linear-gradient(145deg, color-mix(in srgb, var(--pd-accent) 26%, #18181f) 0%, #14141a 100%)',
+          accentDot: isHiRes ? 'var(--pd-hires)' : 'var(--pd-accent)',
+          coverUrl: mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`),
+          coverFallback: alb.cover_url,
+          ctaLabel: 'Open Record',
+          ctaIcon: 'album',
+          onAction: () => onOpenLocalAlbum(alb.id),
+          onOpen: () => onOpenLocalAlbum(alb.id),
+        });
+      }
     }
 
     return cards;
@@ -873,6 +974,7 @@ export function MobileDeskTab({
                           >
                             <CoverImage
                               src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                              fallbackSrc={alb.cover_url}
                               alt={alb.title}
                               radius="md"
                               className="aspect-square w-full"
@@ -1036,65 +1138,147 @@ export function MobileDeskTab({
               }
 
               if (sectionId === 'finish') {
-                if (!missing || missing.groups.length === 0) return null;
+                const incompleteGroups = missing?.groups ?? [];
+                const discographyGaps = recommendations?.discography_gaps ?? [];
+                if (incompleteGroups.length === 0 && discographyGaps.length === 0) return null;
+                const activeFinishMode =
+                  incompleteGroups.length === 0
+                    ? 'discographies'
+                    : discographyGaps.length === 0
+                      ? 'incomplete'
+                      : finishMode;
                 return (
-                  <section key="finish" className="space-y-2">
+                  <section key="finish" className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                        Finish These Records
+                        {activeFinishMode === 'discographies'
+                          ? 'Complete Your Discographies'
+                          : 'Finish These Records'}
                       </h2>
-                      <Button
-                        variant="ghost"
-                        size="md"
-                        iconRight="arrow_forward"
-                        className="-mr-2 min-h-[44px]"
-                        onClick={() => onSwitchTab('shelf', 'wanted')}
-                      >
-                        All
-                      </Button>
-                    </div>
-                    <div className="divide-y divide-[var(--pd-hairline)]">
-                      {missing.groups.slice(0, 4).map((g) => (
-                        <div
-                          key={g.catalog_album_id}
-                          className="flex min-h-[60px] items-center gap-3 py-2.5"
+                      {activeFinishMode === 'incomplete' && (
+                        <Button
+                          variant="ghost"
+                          size="md"
+                          iconRight="arrow_forward"
+                          className="-mr-2 min-h-[44px]"
+                          onClick={() => onSwitchTab('shelf', 'wanted')}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id)
-                            }
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                          >
-                            <CoverImage
-                              src={g.cover_url}
-                              alt={g.album_title}
-                              radius="sm"
-                              className="h-12 w-12 shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                {g.album_title}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {g.artist_name}
-                              </p>
-                              <p className="pd-micro pd-tabular text-[var(--pd-accent)]">
-                                {g.owned_count}/{g.total_count} · {g.tracks.length} missing
-                              </p>
-                            </div>
-                          </button>
-                          <IconButton
-                            icon="download"
-                            size="lg"
-                            variant="secondary"
-                            pill
-                            label={`Grab missing tracks for ${g.album_title}`}
-                            onClick={() => grabMissingGroup(g)}
-                          />
-                        </div>
-                      ))}
+                          All
+                        </Button>
+                      )}
                     </div>
+
+                    {incompleteGroups.length > 0 && discographyGaps.length > 0 && (
+                      <Segmented<'incomplete' | 'discographies'>
+                        size="lg"
+                        fullWidth
+                        value={activeFinishMode}
+                        onChange={setFinishMode}
+                        options={[
+                          { value: 'incomplete', label: `Incomplete (${incompleteGroups.length})` },
+                          {
+                            value: 'discographies',
+                            label: `Discographies (${discographyGaps.length})`,
+                          },
+                        ]}
+                      />
+                    )}
+
+                    {activeFinishMode === 'incomplete' ? (
+                      <div className="divide-y divide-[var(--pd-hairline)]">
+                        {incompleteGroups.slice(0, 4).map((g) => (
+                          <div
+                            key={g.catalog_album_id}
+                            className="flex min-h-[60px] items-center gap-3 py-2.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id)
+                              }
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              <CoverImage
+                                src={
+                                  g.local_album_id
+                                    ? mediaUrl(`/api/v1/artwork/album/${g.local_album_id}?size=160`)
+                                    : g.cover_url
+                                }
+                                fallbackSrc={g.cover_url}
+                                alt={g.album_title}
+                                radius="sm"
+                                className="h-12 w-12 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                  {g.album_title}
+                                </p>
+                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                  {g.artist_name}
+                                </p>
+                                <p className="pd-micro pd-tabular text-[var(--pd-accent)]">
+                                  {g.owned_count}/{g.total_count} · {g.tracks.length} missing
+                                </p>
+                              </div>
+                            </button>
+                            <IconButton
+                              icon="download"
+                              size="lg"
+                              variant="secondary"
+                              pill
+                              label={`Grab missing tracks for ${g.album_title}`}
+                              onClick={() => grabMissingGroup(g)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[var(--pd-hairline)]">
+                        {discographyGaps.slice(0, 6).map((item) => (
+                          <div
+                            key={`${item.provider}-${item.id}`}
+                            className="flex min-h-[60px] items-center gap-3 py-2.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              <CoverImage
+                                src={item.cover_url}
+                                alt={item.title}
+                                radius="sm"
+                                className="h-12 w-12 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                  {item.title}
+                                </p>
+                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                  {item.artist_name}
+                                  {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
+                                </p>
+                                {item.reason && (
+                                  <p className="pd-micro truncate text-[var(--pd-accent)]">
+                                    {item.reason}
+                                  </p>
+                                )}
+                              </div>
+                            </button>
+                            <IconButton
+                              icon={grabbingRecId === item.id ? 'progress_activity' : 'download'}
+                              iconClassName={grabbingRecId === item.id ? 'animate-spin' : undefined}
+                              size="lg"
+                              variant="secondary"
+                              pill
+                              disabled={grabbingRecId === item.id}
+                              label={`Grab ${item.title}`}
+                              onClick={() => void grabRecommendation(item)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
                 );
               }

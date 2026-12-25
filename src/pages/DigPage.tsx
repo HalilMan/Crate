@@ -61,6 +61,10 @@ function fmtSpeed(bps: number): string {
 type CodecFilter = 'all' | 'lossless' | 'flac' | 'wav' | 'lossy';
 type BitDepthFilter = 'any' | '24' | '16';
 type MinSpeedFilter = '0' | '100' | '500' | '1024' | '2048';
+type CatalogSectionFilter = 'all' | 'artists' | 'albums' | 'tracks';
+type CatalogReleaseFilter = 'all' | 'album' | 'single_ep';
+type CatalogSort = 'relevance' | 'newest' | 'title';
+type PeerSort = 'best' | 'speed' | 'size';
 
 const RECENT_SEARCHES_KEY = 'crate.recentSearches.v1';
 const MAX_RECENT_SEARCHES = 10;
@@ -144,6 +148,11 @@ export function DigPage({
     saveRecentSearches([]);
   };
 
+  // Catalog Filters
+  const [catalogSection, setCatalogSection] = useState<CatalogSectionFilter>('all');
+  const [catalogReleaseType, setCatalogReleaseType] = useState<CatalogReleaseFilter>('all');
+  const [catalogSort, setCatalogSort] = useState<CatalogSort>('relevance');
+
   // Soulseek Pro Filters
   const [proFiltersOpen, setProFiltersOpen] = useState(false);
   const [codecFilter, setCodecFilter] = useState<CodecFilter>('all');
@@ -151,6 +160,7 @@ export function DigPage({
   const [minSpeedFilter, setMinSpeedFilter] = useState<MinSpeedFilter>('0');
   const [freeSlotsOnly, setFreeSlotsOnly] = useState(false);
   const [folderMatch, setFolderMatch] = useState('');
+  const [peerSort, setPeerSort] = useState<PeerSort>('best');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -164,6 +174,7 @@ export function DigPage({
   const playTrack = usePlayerStore((s) => s.playTrack);
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const cardSize = useUiPrefsStore((s) => s.cardSize);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const { data: jobs = [] } = useLiveDownloadJobs();
@@ -330,18 +341,76 @@ export function DigPage({
     runQuery(input);
   };
 
+  const openArtistFromSearch = (
+    provider: string,
+    artistId?: string | null,
+    artistName?: string | null,
+  ) => {
+    if (artistId) {
+      onOpenCatalogArtist(provider, artistId);
+      return;
+    }
+    const clean = (artistName ?? '').trim();
+    if (!clean) return;
+    void api
+      .resolveCatalogArtistByName(clean)
+      .then((match) => {
+        if (match?.local_artist_id && onOpenLocalArtist) {
+          onOpenLocalArtist(match.local_artist_id);
+        } else if (match) {
+          onOpenCatalogArtist(match.provider, match.id);
+        } else {
+          pushToast({ title: 'Artist not found', subtitle: clean, tone: 'error' });
+        }
+      })
+      .catch(() => {
+        pushToast({ title: 'Could not open artist', subtitle: clean, tone: 'error' });
+      });
+  };
+
+  const filteredCatalogAlbums = useMemo(() => {
+    const raw = catalogData?.albums ?? [];
+    const byType = raw.filter((al) => {
+      if (catalogReleaseType === 'all') return true;
+      const rt = (al.release_type ?? '').toLowerCase();
+      if (catalogReleaseType === 'single_ep') return rt === 'single' || rt === 'ep';
+      return rt !== 'single' && rt !== 'ep';
+    });
+    if (catalogSort === 'relevance') return byType;
+    const sorted = [...byType];
+    sorted.sort((a, b) => {
+      if (catalogSort === 'title') {
+        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      }
+      const ya = Number.parseInt(a.release_date?.slice(0, 4) ?? '0', 10) || 0;
+      const yb = Number.parseInt(b.release_date?.slice(0, 4) ?? '0', 10) || 0;
+      if (yb !== ya) return yb - ya;
+      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+    });
+    return sorted;
+  }, [catalogData?.albums, catalogReleaseType, catalogSort]);
+
+  const filteredCatalogTracks = useMemo(() => {
+    const raw = catalogData?.tracks ?? [];
+    if (catalogSort !== 'title') return raw;
+    return [...raw].sort((a, b) =>
+      a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
+    );
+  }, [catalogData?.tracks, catalogSort]);
+
   const activeProFilterCount =
     (codecFilter !== 'all' ? 1 : 0) +
     (bitDepthFilter !== 'any' ? 1 : 0) +
     (minSpeedFilter !== '0' ? 1 : 0) +
     (freeSlotsOnly ? 1 : 0) +
-    (folderMatch.trim() ? 1 : 0);
+    (folderMatch.trim() ? 1 : 0) +
+    (peerSort !== 'best' ? 1 : 0);
 
   const filteredCandidates = useMemo(() => {
     if (!peerResult) return [];
     const folderQ = folderMatch.trim().toLowerCase();
     const minSpeedBps = Number(minSpeedFilter) * 1024;
-    return peerResult.candidates.filter((c) => {
+    const kept = peerResult.candidates.filter((c) => {
       const codec = c.codec.toLowerCase();
       if (codecFilter === 'lossless' && codec !== 'flac' && codec !== 'wav' && codec !== 'aiff') {
         return false;
@@ -360,7 +429,14 @@ export function DigPage({
       }
       return true;
     });
-  }, [peerResult, codecFilter, bitDepthFilter, minSpeedFilter, freeSlotsOnly, folderMatch]);
+    if (peerSort === 'best') return kept;
+    const sorted = [...kept];
+    sorted.sort((a, b) => {
+      if (peerSort === 'speed') return (b.upload_speed_bps ?? 0) - (a.upload_speed_bps ?? 0);
+      return (b.size ?? 0) - (a.size ?? 0);
+    });
+    return sorted;
+  }, [peerResult, codecFilter, bitDepthFilter, minSpeedFilter, freeSlotsOnly, folderMatch, peerSort]);
 
   const resetProFilters = () => {
     setCodecFilter('all');
@@ -368,6 +444,7 @@ export function DigPage({
     setMinSpeedFilter('0');
     setFreeSlotsOnly(false);
     setFolderMatch('');
+    setPeerSort('best');
   };
 
   const isBusy = sourceMode === 'catalog' ? catalogFetching : peerSearchMut.isPending;
@@ -516,6 +593,17 @@ export function DigPage({
                     { value: '500', label: '500+ KB/s' },
                     { value: '1024', label: '1+ MB/s' },
                     { value: '2048', label: '2+ MB/s' },
+                  ]}
+                />
+                <Select<PeerSort>
+                  size="sm"
+                  value={peerSort}
+                  onChange={setPeerSort}
+                  aria-label="Sort Soulseek peers"
+                  options={[
+                    { value: 'best', label: 'Best Match' },
+                    { value: 'speed', label: 'Fastest Speed' },
+                    { value: 'size', label: 'Largest File' },
                   ]}
                 />
                 <div className="min-w-[180px] flex-1">
@@ -765,8 +853,70 @@ export function DigPage({
           )}
 
           {catalogData && (
-            <div className="space-y-8">
-              {catalogData.artists.length > 0 && (
+            <div className="space-y-6">
+              {catalogData.corrected_query && (
+                <Card
+                  radius="lg"
+                  padding="sm"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--pd-warn) 10%, var(--pd-surface-2))',
+                  }}
+                  className="pd-body-sm flex items-center gap-2 px-4 py-2.5 text-[var(--pd-ink-1)]"
+                >
+                  <Icon name="spellcheck" size={18} style={{ color: 'var(--pd-warn)' }} />
+                  <span>
+                    Showing results for{' '}
+                    <span className="font-semibold text-[var(--pd-warn)]">
+                      {catalogData.corrected_query}
+                    </span>
+                  </span>
+                </Card>
+              )}
+
+              {/* Catalog section, release-type, and sort filters */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <Segmented<CatalogSectionFilter>
+                  size="sm"
+                  value={catalogSection}
+                  onChange={setCatalogSection}
+                  aria-label="Filter catalog section"
+                  options={[
+                    { value: 'all', label: 'All' },
+                    { value: 'artists', label: 'Artists', badge: catalogData.artists.length },
+                    { value: 'albums', label: 'Releases', badge: filteredCatalogAlbums.length },
+                    { value: 'tracks', label: 'Tracks', badge: filteredCatalogTracks.length },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {(catalogSection === 'all' || catalogSection === 'albums') && (
+                    <Select<CatalogReleaseFilter>
+                      size="sm"
+                      value={catalogReleaseType}
+                      onChange={setCatalogReleaseType}
+                      aria-label="Filter release type"
+                      options={[
+                        { value: 'all', label: 'All Releases' },
+                        { value: 'album', label: 'Albums' },
+                        { value: 'single_ep', label: 'Singles & EPs' },
+                      ]}
+                    />
+                  )}
+                  <Select<CatalogSort>
+                    size="sm"
+                    value={catalogSort}
+                    onChange={setCatalogSort}
+                    aria-label="Sort catalog results"
+                    options={[
+                      { value: 'relevance', label: 'Relevance' },
+                      { value: 'newest', label: 'Newest' },
+                      { value: 'title', label: 'Title (A–Z)' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {(catalogSection === 'all' || catalogSection === 'artists') &&
+                catalogData.artists.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h2>
                   <div className={`grid gap-4 ${gridClass}`}>
@@ -818,11 +968,12 @@ export function DigPage({
                 </section>
               )}
 
-              {catalogData.albums.length > 0 && (
+              {(catalogSection === 'all' || catalogSection === 'albums') &&
+                filteredCatalogAlbums.length > 0 && (
                 <section className="space-y-3">
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Albums & Releases</h2>
+                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Albums &amp; Releases</h2>
                   <div className={`grid gap-4 ${gridClass}`}>
-                    {catalogData.albums.map((alb: CatalogAlbumResult) => {
+                    {filteredCatalogAlbums.map((alb: CatalogAlbumResult) => {
                       const total = alb.track_count ?? 0;
                       const complete = total > 0 && alb.owned_tracks >= total;
                       const albumJobs = findJobsForAlbum(jobs, {
@@ -857,6 +1008,20 @@ export function DigPage({
                                     onSelect: () =>
                                       onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id),
                                   },
+                                  ...(alb.artist_id || alb.artist_name
+                                    ? [
+                                        {
+                                          label: 'Open Artist',
+                                          icon: 'person',
+                                          onSelect: () =>
+                                            openArtistFromSearch(
+                                              alb.provider,
+                                              alb.artist_id,
+                                              alb.artist_name,
+                                            ),
+                                        },
+                                      ]
+                                    : []),
                                   ...(!complete
                                     ? [
                                         {
@@ -940,12 +1105,13 @@ export function DigPage({
                 </section>
               )}
 
-              {catalogData.tracks.length > 0 && (
+              {(catalogSection === 'all' || catalogSection === 'tracks') &&
+                filteredCatalogTracks.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Tracks</h2>
                   <Card radius="xl" padding="none" className="overflow-hidden">
                     <div className="divide-y divide-[var(--pd-hairline)]">
-                      {catalogData.tracks.map((tr: CatalogTrackResult) => {
+                      {filteredCatalogTracks.map((tr: CatalogTrackResult) => {
                         const job = findJobForTrack(jobs, {
                           catalogTrackId: tr.id,
                           artist: tr.artist_name,
@@ -1027,6 +1193,26 @@ export function DigPage({
                                           onSelect: () => enqueueTrack(tr, true),
                                         },
                                       ]),
+                                  ...(tr.album_id
+                                    ? [
+                                        {
+                                          label: 'Open Album',
+                                          icon: 'album',
+                                          onSelect: () =>
+                                            onOpenCatalogAlbum(tr.provider, tr.album_id),
+                                        },
+                                      ]
+                                    : []),
+                                  ...(tr.artist_name
+                                    ? [
+                                        {
+                                          label: 'Open Artist',
+                                          icon: 'person',
+                                          onSelect: () =>
+                                            openArtistFromSearch(tr.provider, null, tr.artist_name),
+                                        },
+                                      ]
+                                    : []),
                                   { type: 'separator' },
                                   {
                                     label: 'Copy Track Title',

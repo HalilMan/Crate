@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
+import { humanizeJobError } from '../lib/jobError';
 import { useConnectionStore } from '../state/connection';
 import { formatSpeed, useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
@@ -19,6 +20,7 @@ import {
   Segmented,
 } from '../ui';
 import { hapticMedium } from './mobileNative';
+import { MobileSheet } from './MobileSheet';
 import {
   MobileActionSheet,
   type MobileActionSheetItem,
@@ -66,87 +68,6 @@ function formatJobStatus(status: DownloadJob['status'], pct: number): string {
     default:
       return 'Active';
   }
-}
-
-function deduplicateClauses(text: string): string {
-  const parts = text
-    .split(/\s*(?:·|;|\||\n)\s*/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of parts) {
-    const norm = part.toLowerCase().replace(/\s+/g, ' ');
-    if (!seen.has(norm)) {
-      seen.add(norm);
-      out.push(part);
-    }
-  }
-  return out.join(' · ');
-}
-
-function formatCalmJobError(
-  msg: string,
-  peer: string | null | undefined,
-  studioTelemetry: boolean,
-): string {
-  let cleaned = msg.replace(/\s*[—–]\s*/g, ', ').replace(/\s{2,}/g, ' ').trim();
-  cleaned = deduplicateClauses(cleaned);
-
-  if (studioTelemetry) return cleaned;
-
-  if (/peer\s+\S+\s+stalled|stalled,\s*switching\s+peer/i.test(cleaned)) {
-    return 'Stalled, switching peer';
-  }
-  if (/peer\s+\S+\s+queued\s+too\s+long/i.test(cleaned)) {
-    return 'Queued too long, switching peer';
-  }
-  if (/peer\s+\S+\s+stuck\s+at\s+0\s+bytes/i.test(cleaned)) {
-    return 'No response, switching peer';
-  }
-  if (/peer\s+\S+\s+too\s+slow/i.test(cleaned)) {
-    return 'Too slow, switching peer';
-  }
-
-  cleaned = cleaned
-    .replace(/\bpeer\s*:\s*\S+/gi, '')
-    .replace(/\bpeer\s+([a-z0-9._-]+)\b/gi, (_match, name: string) => {
-      const lower = name.toLowerCase();
-      if (
-        [
-          'stalled',
-          'queued',
-          'rejected',
-          'disconnected',
-          'timed',
-          'timeout',
-          'failed',
-          'offline',
-          'unavailable',
-          'busy',
-          'selection',
-          'source',
-        ].includes(lower)
-      ) {
-        return `Peer ${name}`;
-      }
-      return 'Peer';
-    });
-
-  if (peer && peer.trim().length > 0) {
-    const escaped = peer.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    cleaned = cleaned
-      .replace(new RegExp(`\\bpeer\\s*[:\\s]+${escaped}\\b`, 'gi'), 'Peer')
-      .replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '');
-  }
-
-  cleaned = cleaned
-    .replace(/^\s*[,·:-]+\s*/, '')
-    .replace(/\s*[,·:-]+\s*$/, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-
-  return deduplicateClauses(cleaned) || 'Transfer interrupted, retrying';
 }
 
 function SwipeableDeckRow({
@@ -314,6 +235,10 @@ export function MobileDeckTab({
   const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
   const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
   const [collapsedAlbums, setCollapsedAlbums] = useState<Record<string, boolean>>({});
+  const [expandedErrors, setExpandedErrors] = useState<Record<string, boolean>>({});
+  const [confirmAction, setConfirmAction] = useState<
+    null | 'clear_done' | 'clear_failed' | 'approve_suspect'
+  >(null);
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
     subtitle?: string;
@@ -386,19 +311,27 @@ export function MobileDeckTab({
     onError: (err: Error) =>
       pushToast({ title: 'Clear completed failed', subtitle: err.message, tone: 'error' }),
   });
+  const clearFailedMut = useMutation({
+    mutationFn: () => api.clearFailedJobs(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Clear failed jobs error', subtitle: err.message, tone: 'error' }),
+  });
 
   const counts = useMemo(() => {
     let active = 0;
     let action = 0;
     let done = 0;
     let suspect = 0;
+    let failed = 0;
     for (const j of jobs) {
       if (isActiveStatus(j.status)) active++;
       else if (isActionStatus(j.status)) action++;
       else if (j.status === 'completed') done++;
       if (j.status === 'needs_review') suspect++;
+      if (j.status === 'failed') failed++;
     }
-    return { all: jobs.length, active, action, done, suspect };
+    return { all: jobs.length, active, action, done, suspect, failed };
   }, [jobs]);
 
   const filtered = useMemo(() => {
@@ -471,7 +404,8 @@ export function MobileDeckTab({
     return Array.from(map.entries());
   }, [filtered, groupByAlbum]);
 
-  const hasBulkActions = isOnline && (counts.suspect > 0 || counts.action > 0 || counts.done > 0);
+  const hasBulkActions =
+    isOnline && (counts.suspect > 0 || counts.action > 0 || counts.failed > 0 || counts.done > 0);
 
   const openBulkMenu = () => {
     const actions: MobileActionSheetItem[] = [];
@@ -479,7 +413,7 @@ export function MobileDeckTab({
       actions.push({
         label: `Approve Suspect (${counts.suspect})`,
         icon: 'check_circle',
-        onSelect: () => approveAllSuspectMut.mutate(),
+        onSelect: () => setConfirmAction('approve_suspect'),
       });
     }
     if (counts.action > 0) {
@@ -489,12 +423,20 @@ export function MobileDeckTab({
         onSelect: () => retryFailedMut.mutate(),
       });
     }
+    if (counts.failed > 0) {
+      actions.push({
+        label: `Clear Failed (${counts.failed})`,
+        icon: 'delete',
+        destructive: true,
+        onSelect: () => setConfirmAction('clear_failed'),
+      });
+    }
     if (counts.done > 0) {
       actions.push({
-        label: `Clear Completed (${counts.done})`,
+        label: `Clear Done (${counts.done})`,
         icon: 'delete_sweep',
         destructive: true,
-        onSelect: () => clearDoneMut.mutate(),
+        onSelect: () => setConfirmAction('clear_done'),
       });
     }
     setMenuTarget({
@@ -670,13 +612,11 @@ export function MobileDeckTab({
     }
 
     const statusLabel = formatJobStatus(j.status, pct);
-    const rawDisplayError = j.error_msg
-      ? formatCalmJobError(j.error_msg, j.chosen_peer, studioTelemetry)
-      : null;
-    const displayError =
-      rawDisplayError && rawDisplayError.toLowerCase() !== statusLabel.toLowerCase()
-        ? rawDisplayError
-        : null;
+    const errInfo = j.error_msg ? humanizeJobError(j.error_msg, j.status) : null;
+    const isErrExpanded = !!expandedErrors[j.id];
+    const isSuspect = j.status === 'needs_review';
+    const showErrSummary =
+      errInfo && errInfo.summary.toLowerCase() !== statusLabel.toLowerCase() ? errInfo : null;
 
     return (
       <SwipeableDeckRow
@@ -706,8 +646,8 @@ export function MobileDeckTab({
               </p>
               {studioTelemetry &&
                 j.chosen_peer &&
-                (!displayError ||
-                  !displayError.toLowerCase().includes(j.chosen_peer.toLowerCase())) && (
+                (!showErrSummary ||
+                  !showErrSummary.summary.toLowerCase().includes(j.chosen_peer.toLowerCase())) && (
                   <p className="pd-micro pd-tabular truncate text-[var(--pd-ink-3)]">
                     Peer: {j.chosen_peer}
                   </p>
@@ -753,8 +693,47 @@ export function MobileDeckTab({
             </div>
           )}
 
-          {displayError && (
-            <p className="pd-caption line-clamp-2 text-[var(--pd-warn)]">{displayError}</p>
+          {showErrSummary && (
+            <div
+              data-longpress-ignore="true"
+              onClick={(e) => e.stopPropagation()}
+              className="space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Icon
+                  name={isSuspect ? 'warning' : 'error'}
+                  size={15}
+                  className={
+                    isSuspect
+                      ? 'shrink-0 text-[var(--pd-warn)]'
+                      : 'shrink-0 text-[var(--pd-err)]'
+                  }
+                />
+                <span className="pd-caption text-[var(--pd-ink-2)]">{showErrSummary.summary}</span>
+                {showErrSummary.showDetails && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedErrors((prev) => ({ ...prev, [j.id]: !prev[j.id] }))
+                    }
+                    className="pd-caption -my-1 inline-flex min-h-[32px] items-center px-1 font-medium text-[var(--pd-ink-3)] underline decoration-[var(--pd-hairline-strong)] underline-offset-2 active:text-[var(--pd-ink-1)]"
+                  >
+                    {isErrExpanded ? 'Hide details' : 'Details'}
+                  </button>
+                )}
+              </div>
+              {showErrSummary.showDetails && isErrExpanded && (
+                <p
+                  style={{
+                    backgroundColor: 'var(--pd-surface-2)',
+                    borderRadius: 'var(--r-sm)',
+                  }}
+                  className="selectable break-all px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--pd-ink-2)]"
+                >
+                  {showErrSummary.raw}
+                </p>
+              )}
+            </div>
           )}
         </LongPressDeckCard>
       </SwipeableDeckRow>
@@ -1024,6 +1003,67 @@ export function MobileDeckTab({
         coverUrl={menuTarget?.coverUrl}
         actions={menuTarget?.actions ?? []}
       />
+
+      <MobileSheet
+        open={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        title={
+          confirmAction === 'clear_done'
+            ? `Clear ${counts.done} completed ${counts.done === 1 ? 'job' : 'jobs'}?`
+            : confirmAction === 'clear_failed'
+              ? `Clear ${counts.failed} failed ${counts.failed === 1 ? 'job' : 'jobs'}?`
+              : `Approve ${counts.suspect} suspect ${counts.suspect === 1 ? 'file' : 'files'}?`
+        }
+        subtitle={
+          confirmAction === 'approve_suspect'
+            ? 'Spectral verification flagged these files'
+            : 'This removes them from the Downloads queue'
+        }
+      >
+        <div className="space-y-4">
+          <p className="pd-body-sm text-[var(--pd-ink-2)]">
+            {confirmAction === 'clear_done'
+              ? 'This removes completed jobs from your Downloads list. Your imported audio files stay safely in your library.'
+              : confirmAction === 'clear_failed'
+                ? 'This removes all failed jobs from your Downloads list so you can start with a clean queue.'
+                : 'These downloads failed spectral verification and may be upsampled or transcoded. Importing them anyway will add them to your library.'}
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button
+              variant="secondary"
+              size="lg"
+              fullWidth
+              onClick={() => setConfirmAction(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={confirmAction === 'approve_suspect' ? 'primary' : 'danger'}
+              size="lg"
+              fullWidth
+              loading={
+                clearDoneMut.isPending ||
+                clearFailedMut.isPending ||
+                approveAllSuspectMut.isPending
+              }
+              onClick={() => {
+                hapticMedium();
+                const action = confirmAction;
+                setConfirmAction(null);
+                if (action === 'clear_done') clearDoneMut.mutate();
+                else if (action === 'clear_failed') clearFailedMut.mutate();
+                else if (action === 'approve_suspect') approveAllSuspectMut.mutate();
+              }}
+            >
+              {confirmAction === 'clear_done'
+                ? 'Clear Done'
+                : confirmAction === 'clear_failed'
+                  ? 'Clear Failed'
+                  : 'Approve & Import'}
+            </Button>
+          </div>
+        </div>
+      </MobileSheet>
     </div>
   );
 }

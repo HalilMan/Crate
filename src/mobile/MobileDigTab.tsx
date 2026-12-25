@@ -396,6 +396,8 @@ export function MobileDigTab({
   const [catalogSort, setCatalogSort] = useState<CatalogSort>('relevance');
   const [peerCodec, setPeerCodec] = useState<PeerCodecFilter>('all');
   const [peerOpenOnly, setPeerOpenOnly] = useState(false);
+  const [peerMinSpeedKbps, setPeerMinSpeedKbps] = useState<0 | 500 | 1000 | 5000>(0);
+  const [peerFolderMatch, setPeerFolderMatch] = useState('');
   const [peerSort, setPeerSort] = useState<PeerSort>('best');
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
@@ -534,6 +536,34 @@ export function MobileDigTab({
     }
   };
 
+  const openArtistFromSearch = (
+    provider: string,
+    artistId?: string | null,
+    artistName?: string | null,
+  ) => {
+    if (!isOnline) return;
+    if (artistId) {
+      onOpenCatalogArtist(provider, artistId);
+      return;
+    }
+    const clean = (artistName ?? '').trim();
+    if (!clean) return;
+    void api
+      .resolveCatalogArtistByName(clean)
+      .then((match) => {
+        if (match?.local_artist_id && onOpenLocalArtist) {
+          onOpenLocalArtist(match.local_artist_id);
+        } else if (match) {
+          onOpenCatalogArtist(match.provider, match.id);
+        } else {
+          pushToast({ title: 'Artist not found', subtitle: clean, tone: 'error' });
+        }
+      })
+      .catch(() => {
+        pushToast({ title: 'Could not open artist', subtitle: clean, tone: 'error' });
+      });
+  };
+
   const playCatalogTrack = (tr: CatalogTrackResult) => {
     if (tr.local_track_id && isOnline) {
       playTrack({
@@ -592,8 +622,17 @@ export function MobileDigTab({
 
   const filteredCandidates = useMemo(() => {
     const raw = peerSearchMut.data?.candidates ?? [];
+    const folderQ = peerFolderMatch.trim().toLowerCase();
+    const minSpeedBps = peerMinSpeedKbps * 1024;
     const kept = raw.filter((c) => {
       if (peerOpenOnly && !c.has_free_slot) return false;
+      if (minSpeedBps > 0 && (c.upload_speed_bps ?? 0) < minSpeedBps) return false;
+      if (
+        folderQ &&
+        !`${c.directory ?? ''} ${c.filename ?? ''}`.toLowerCase().includes(folderQ)
+      ) {
+        return false;
+      }
       const codec = c.codec.toLowerCase();
       if (peerCodec === 'flac') {
         return codec === 'flac' || codec === 'alac' || codec === 'wav' || codec === 'aiff';
@@ -609,14 +648,26 @@ export function MobileDigTab({
       return (b.size ?? 0) - (a.size ?? 0);
     });
     return sorted;
-  }, [peerSearchMut.data?.candidates, peerCodec, peerOpenOnly, peerSort]);
+  }, [
+    peerSearchMut.data?.candidates,
+    peerCodec,
+    peerOpenOnly,
+    peerMinSpeedKbps,
+    peerFolderMatch,
+    peerSort,
+  ]);
 
   const hasActiveFilter =
     effectiveMode === 'catalog'
       ? catalogSection !== 'all' || catalogReleaseType !== 'all' || catalogSort !== 'relevance'
-      : peerCodec !== 'all' || peerOpenOnly || peerSort !== 'best';
+      : peerCodec !== 'all' ||
+        peerOpenOnly ||
+        peerMinSpeedKbps > 0 ||
+        peerFolderMatch.trim().length > 0 ||
+        peerSort !== 'best';
 
   const batchResetKey = `${submitted.trim().toLowerCase()}|${catalogSection}|${catalogReleaseType}|${catalogSort}|${digLayout}`;
+  const peerBatchResetKey = `${submitted.trim().toLowerCase()}|${peerCodec}|${peerOpenOnly}|${peerMinSpeedKbps}|${peerFolderMatch.trim().toLowerCase()}|${peerSort}`;
   const artistsBatch = useInfiniteBatch(
     data?.artists.length ?? 0,
     20,
@@ -638,6 +689,13 @@ export function MobileDigTab({
     catalogSection === 'tracks',
     batchResetKey,
   );
+  const peersBatch = useInfiniteBatch(
+    filteredCandidates.length,
+    30,
+    30,
+    effectiveMode === 'peers',
+    peerBatchResetKey,
+  );
 
   const resetFilters = () => {
     if (effectiveMode === 'catalog') {
@@ -647,6 +705,8 @@ export function MobileDigTab({
     } else {
       setPeerCodec('all');
       setPeerOpenOnly(false);
+      setPeerMinSpeedKbps(0);
+      setPeerFolderMatch('');
       setPeerSort('best');
     }
   };
@@ -1216,11 +1276,33 @@ export function MobileDigTab({
                   {digLayout === 'list' ? (
                     <div className="divide-y divide-[var(--pd-hairline)]">
                       {visibleAlbums.map((al) => (
-                        <button
+                        <DigLongPressRow
                           key={`${al.provider}-${al.id}`}
-                          type="button"
-                          onClick={() => openAlbum(al)}
-                          className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
+                          onTap={() => openAlbum(al)}
+                          onLongPress={() => {
+                            const actions: MobileActionSheetItem[] = [
+                              {
+                                label: 'Open Album',
+                                icon: 'album',
+                                onSelect: () => openAlbum(al),
+                              },
+                            ];
+                            if (isOnline && (al.artist_id || al.artist_name)) {
+                              actions.push({
+                                label: 'Open Artist',
+                                icon: 'person',
+                                onSelect: () =>
+                                  openArtistFromSearch(al.provider, al.artist_id, al.artist_name),
+                              });
+                            }
+                            setMenuTarget({
+                              title: al.title,
+                              subtitle: al.artist_name,
+                              coverUrl: al.cover_url,
+                              actions,
+                            });
+                          }}
+                          className="pd-press flex min-h-[60px] w-full cursor-pointer items-center gap-3 py-2.5 text-left"
                         >
                           <CoverImage
                             src={al.cover_url}
@@ -1248,17 +1330,39 @@ export function MobileDigTab({
                             </p>
                           </div>
                           <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
-                        </button>
+                        </DigLongPressRow>
                       ))}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-x-3 gap-y-4">
                       {visibleAlbums.map((al) => (
-                        <button
+                        <DigLongPressRow
                           key={`${al.provider}-${al.id}`}
-                          type="button"
-                          onClick={() => openAlbum(al)}
-                          className="pd-press min-w-0 text-left"
+                          onTap={() => openAlbum(al)}
+                          onLongPress={() => {
+                            const actions: MobileActionSheetItem[] = [
+                              {
+                                label: 'Open Album',
+                                icon: 'album',
+                                onSelect: () => openAlbum(al),
+                              },
+                            ];
+                            if (isOnline && (al.artist_id || al.artist_name)) {
+                              actions.push({
+                                label: 'Open Artist',
+                                icon: 'person',
+                                onSelect: () =>
+                                  openArtistFromSearch(al.provider, al.artist_id, al.artist_name),
+                              });
+                            }
+                            setMenuTarget({
+                              title: al.title,
+                              subtitle: al.artist_name,
+                              coverUrl: al.cover_url,
+                              actions,
+                            });
+                          }}
+                          className="pd-press min-w-0 cursor-pointer text-left"
                         >
                           <CoverImage
                             src={al.cover_url}
@@ -1270,7 +1374,7 @@ export function MobileDigTab({
                             {al.title}
                           </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">{al.artist_name}</p>
-                        </button>
+                        </DigLongPressRow>
                       ))}
                     </div>
                   )}
@@ -1355,6 +1459,14 @@ export function MobileDigTab({
                             isOnline
                               ? onOpenCatalogAlbum(tr.provider, tr.album_id)
                               : onOpenOfflineAlbum(tr.provider, tr.album_id),
+                        });
+                      }
+                      if (isOnline && tr.artist_name) {
+                        actions.push({
+                          label: 'Open Artist',
+                          icon: 'person',
+                          onSelect: () =>
+                            openArtistFromSearch(tr.provider, null, tr.artist_name),
                         });
                       }
                       setMenuTarget({
@@ -1483,7 +1595,7 @@ export function MobileDigTab({
             </p>
           )}
           <div className="divide-y divide-[var(--pd-hairline)]">
-            {filteredCandidates.map((c, idx) => {
+            {filteredCandidates.slice(0, peersBatch.visibleCount).map((c, idx) => {
               const fileName = c.filename.split(/[/\\]/).pop() ?? c.filename;
               const speedLabel =
                 c.upload_speed_bps >= 1048576
@@ -1542,6 +1654,11 @@ export function MobileDigTab({
               );
             })}
           </div>
+          {peersBatch.hasMore && (
+            <div ref={peersBatch.sentinelRef} className="flex justify-center pt-2">
+              <span className="pd-caption text-[var(--pd-ink-3)]">Loading more results…</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -1654,6 +1771,39 @@ export function MobileDigTab({
                     onClick={() => setPeerOpenOnly(true)}
                   />
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Min Speed</p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { value: 0, label: 'Any Speed' },
+                      { value: 500, label: '500 KB/s+' },
+                      { value: 1000, label: '1 MB/s+' },
+                      { value: 5000, label: '5 MB/s+' },
+                    ] as const
+                  ).map((opt) => (
+                    <DigFilterChip
+                      key={opt.value}
+                      active={peerMinSpeedKbps === opt.value}
+                      label={opt.label}
+                      onClick={() => setPeerMinSpeedKbps(opt.value)}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Folder Match</p>
+                <Input
+                  size="lg"
+                  value={peerFolderMatch}
+                  onChange={(e) => setPeerFolderMatch(e.target.value)}
+                  placeholder="Filter folder or filename (e.g. vinyl, 24bit)…"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
               </div>
 
               <div className="space-y-2">

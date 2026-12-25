@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
 import type {
+  ForensicsReport,
   HomeRecommendationItem,
   LocalAlbumSummary,
   MissingAlbumGroup,
   RadarRelease,
 } from '../api/types';
+import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
@@ -31,6 +33,29 @@ import {
   openCrateContextMenu,
   type ContextMenuEntry,
 } from '../ui';
+
+const HOME_ROTATION_KEY = 'crate.home.rotation.v1';
+
+let sessionRotationSeed: number | null = null;
+
+function getSessionRotationSeed(): number {
+  if (sessionRotationSeed !== null) return sessionRotationSeed;
+  try {
+    const prev = Number.parseInt(localStorage.getItem(HOME_ROTATION_KEY) ?? '0', 10);
+    const next = Number.isFinite(prev) ? (prev + 1) % 10000 : 1;
+    localStorage.setItem(HOME_ROTATION_KEY, String(next));
+    sessionRotationSeed = next;
+  } catch {
+    sessionRotationSeed = Math.floor(Date.now() / 1000) % 10000;
+  }
+  return sessionRotationSeed;
+}
+
+function rotateArray<T>(items: readonly T[], seed: number): T[] {
+  if (items.length <= 1) return [...items];
+  const shift = ((seed % items.length) + items.length) % items.length;
+  return [...items.slice(shift), ...items.slice(0, shift)];
+}
 
 interface HighlightItem {
   id: string;
@@ -312,8 +337,23 @@ export function DeskPage({
   const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
   const isLight = theme === 'linen';
   const { data: jobs = [] } = useLiveDownloadJobs();
+  const openFromReport = useCertificateModalStore((s) => s.openFromReport);
   const enqueueMut = useEnqueueDownloads();
   const [finishView, setFinishView] = useState<'incomplete' | 'discographies'>('incomplete');
+  const [rotationSeed, setRotationSeed] = useState<number>(() => getSessionRotationSeed());
+
+  const bumpRotationSeed = useCallback(() => {
+    setRotationSeed((n) => {
+      const next = (n + 1) % 10000;
+      sessionRotationSeed = next;
+      try {
+        localStorage.setItem(HOME_ROTATION_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['library', 'stats'],
@@ -366,6 +406,7 @@ export function DeskPage({
     mutationFn: () => api.getHomeRecommendations(true),
     onSuccess: (res) => {
       qc.setQueryData(['catalog', 'recommendations'], res);
+      bumpRotationSeed();
       pushToast({ title: 'Refreshed recommendations' });
     },
   });
@@ -388,8 +429,16 @@ export function DeskPage({
   const incompleteGroups = missing?.groups ?? [];
   const upgradeTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
   const radarReleases = radar?.releases ?? [];
-  const recommendedAlbums = recommendations?.recommended ?? [];
+  const recommendedAlbums = useMemo(() => {
+    const raw = recommendations?.recommended ?? [];
+    if (raw.length <= 1) return raw;
+    return rotateArray(raw, rotationSeed);
+  }, [recommendations?.recommended, rotationSeed]);
   const discographyGaps = recommendations?.discography_gaps ?? [];
+  const completedImports = useMemo(
+    () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
+    [jobs],
+  );
   const effectiveFinishView: 'incomplete' | 'discographies' =
     incompleteGroups.length === 0 && discographyGaps.length > 0
       ? 'discographies'
@@ -497,19 +546,22 @@ export function DeskPage({
     });
   };
 
-  // Pick deterministic fallback shelf covers when a highlight slot has no pending item
+  // Pick rotated fallback shelf covers when a highlight slot has no pending item
   const fallbackShelfCovers = useMemo(() => {
+    const rotated = rotateArray(recentAlbums, rotationSeed);
     const pick = (idx: number): LocalAlbumSummary | undefined =>
-      recentAlbums.length > 0 ? recentAlbums[idx % recentAlbums.length] : undefined;
+      rotated.length > 0 ? rotated[idx % rotated.length] : undefined;
     return [pick(0), pick(1), pick(2), pick(3)];
-  }, [recentAlbums]);
+  }, [recentAlbums, rotationSeed]);
 
-  // Build the 4 Crate Highlights Hero Cards
+  // Build the 4 Crate Highlights Hero Cards (rotating on session & manual refresh)
   const highlights = useMemo<HighlightItem[]>(() => {
     const items: HighlightItem[] = [];
 
     // 1. New Drop Spotlight
-    const topDrop = radarReleases[0];
+    const topDropPool = radarReleases.slice(0, 4);
+    const topDrop =
+      topDropPool.length > 0 ? topDropPool[rotationSeed % topDropPool.length] : undefined;
     if (topDrop) {
       items.push({
         id: `drop-${topDrop.id}`,
@@ -582,8 +634,11 @@ export function DeskPage({
     }
 
     // 2. Almost Complete Record
+    const almostPool = [...incompleteGroups]
+      .sort((a, b) => a.tracks.length - b.tracks.length)
+      .slice(0, 5);
     const almostGroup =
-      [...incompleteGroups].sort((a, b) => a.tracks.length - b.tracks.length)[0] ?? null;
+      almostPool.length > 0 ? almostPool[rotationSeed % almostPool.length] : null;
     if (almostGroup) {
       const left = almostGroup.tracks.length;
       items.push({
@@ -657,7 +712,9 @@ export function DeskPage({
     }
 
     // 3. Lossless Upgrade Spotlight
-    const topUpgrade = upgradeTracks[0];
+    const upgradePool = upgradeTracks.slice(0, 8);
+    const topUpgrade =
+      upgradePool.length > 0 ? upgradePool[rotationSeed % upgradePool.length] : undefined;
     if (topUpgrade) {
       const matchedAlbum = recentAlbums.find((a) => a.title === topUpgrade.album_title);
       items.push({
@@ -746,11 +803,18 @@ export function DeskPage({
     }
 
     // 4. Vault / Verified Master Pick
+    const hiresMasters = recentAlbums.filter((a) => a.hires_count > 0 && a.mp3_count === 0);
+    const losslessMasters = recentAlbums.filter((a) => a.flac_count > 0 && a.mp3_count === 0);
+    const masterPool =
+      hiresMasters.length > 0
+        ? hiresMasters
+        : losslessMasters.length > 0
+          ? losslessMasters
+          : recentAlbums;
     const masterPick =
-      recentAlbums.find((a) => a.hires_count > 0 && a.mp3_count === 0) ??
-      recentAlbums.find((a) => a.flac_count > 0 && a.mp3_count === 0) ??
-      fallbackShelfCovers[3] ??
-      recentAlbums[0];
+      masterPool.length > 0
+        ? masterPool[(rotationSeed + 1) % masterPool.length]
+        : fallbackShelfCovers[3];
     if (masterPick) {
       items.push({
         id: `vault-${masterPick.id}`,
@@ -821,6 +885,7 @@ export function DeskPage({
     onOpenShelfTab,
     onOpenLocalAlbum,
     pushToast,
+    rotationSeed,
   ]);
 
   if (statsLoading && albumsLoading) {
@@ -864,9 +929,18 @@ export function DeskPage({
                 Fresh drops, records close to completion, and picks from your vault.
               </p>
             </div>
-            <Button variant="ghost" size="md" icon="search" onClick={onOpenDig}>
-              Find music
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <IconButton
+                size="md"
+                variant="ghost"
+                icon="refresh"
+                label="Rotate highlights"
+                onClick={bumpRotationSeed}
+              />
+              <Button variant="ghost" size="md" icon="search" onClick={onOpenDig}>
+                Find music
+              </Button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -1482,6 +1556,191 @@ export function DeskPage({
               </button>
             </HorizontalRail>
           )}
+        </section>
+      );
+    }
+
+    if (sectionId === 'drops') {
+      if (radarReleases.length === 0) return null;
+      return (
+        <section key="drops" className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Icon name="podcasts" size={20} style={{ color: 'var(--pd-accent)' }} />
+              <div>
+                <h2 className="pd-heading-sm pd-tabular text-[var(--pd-ink-1)]">
+                  New Drops ({radarReleases.length})
+                </h2>
+                <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                  Recent releases from artists you follow.
+                </p>
+              </div>
+            </div>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              label="Refresh New Drops"
+              disabled={refreshRadarMut.isPending}
+              iconClassName={refreshRadarMut.isPending ? 'animate-spin' : undefined}
+              onClick={() => refreshRadarMut.mutate()}
+            />
+          </div>
+
+          <HorizontalRail itemCount={radarReleases.length}>
+            {radarReleases.map((rel) => (
+              <Card
+                key={`${rel.provider}-${rel.id}`}
+                radius="lg"
+                padding="sm"
+                onContextMenu={(e) =>
+                  openCrateContextMenu(
+                    e,
+                    [
+                      {
+                        label: 'Open Release',
+                        icon: 'album',
+                        onSelect: () => onOpenCatalogAlbum(rel.provider, rel.id),
+                      },
+                      {
+                        label: 'Grab Release',
+                        icon: 'download',
+                        onSelect: () => void grabRadarRelease(rel),
+                      },
+                      { type: 'separator' },
+                      {
+                        label: 'Dismiss Drop',
+                        icon: 'close',
+                        danger: true,
+                        onSelect: () => dismissRadarMut.mutate(rel.id),
+                      },
+                    ],
+                    rel.title,
+                  )
+                }
+                className="group relative flex w-[188px] shrink-0 flex-col justify-between gap-2.5 p-2.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                  className="flex cursor-pointer flex-col text-left"
+                >
+                  <div
+                    style={{ borderRadius: 'var(--r-md)' }}
+                    className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-3)]"
+                  >
+                    <CoverImage
+                      src={rel.cover_url}
+                      alt={rel.title}
+                      radius="md"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <span
+                      style={{ borderRadius: 'var(--r-pill)' }}
+                      className="pd-micro pd-tabular absolute left-2 top-2 bg-black/70 px-2 py-0.5 text-white"
+                    >
+                      {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
+                    </span>
+                  </div>
+                  <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
+                    {rel.title}
+                  </p>
+                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">{rel.artist_name}</p>
+                </button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  icon="download"
+                  onClick={() => void grabRadarRelease(rel)}
+                >
+                  Grab
+                </Button>
+              </Card>
+            ))}
+          </HorizontalRail>
+        </section>
+      );
+    }
+
+    if (sectionId === 'imports') {
+      if (completedImports.length === 0) return null;
+      return (
+        <section key="imports" className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>
+              <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                Verified tracks recently added to your library.
+              </p>
+            </div>
+            {onOpenDownloads && (
+              <Button variant="ghost" size="sm" iconRight="arrow_forward" onClick={onOpenDownloads}>
+                Downloads
+              </Button>
+            )}
+          </div>
+          <Card radius="xl" padding="none" className="overflow-hidden">
+            <div className="divide-y divide-[var(--pd-hairline)]">
+              {completedImports.map((j) => {
+                let report: ForensicsReport | null = null;
+                try {
+                  report = j.forensics_json
+                    ? (JSON.parse(j.forensics_json) as ForensicsReport)
+                    : null;
+                } catch {
+                  report = null;
+                }
+                if (!report) return null;
+                const isHiRes =
+                  (report.bit_depth ?? 16) >= 24 && (report.sample_rate ?? 44100) > 44100;
+                const specText = studioTelemetry
+                  ? `${report.codec.toUpperCase()}${report.bit_depth ? ` ${report.bit_depth}` : ''}${
+                      report.sample_rate ? `/${(report.sample_rate / 1000).toFixed(1)}` : ''
+                    }`
+                  : isHiRes
+                    ? 'Hi-Res'
+                    : 'Lossless';
+                return (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() =>
+                      openFromReport({
+                        title: j.target_track,
+                        artist: j.target_artist,
+                        album: j.target_album,
+                        peerSource: j.chosen_peer,
+                        report: report!,
+                      })
+                    }
+                    className="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/50"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <CoverImage
+                        src={j.cover_url}
+                        alt={j.target_album || j.target_track}
+                        radius="sm"
+                        className="h-9 w-9 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                          {j.target_track}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {j.target_artist}
+                          {j.target_album ? ` · ${j.target_album}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <Badge tone={isHiRes ? 'hires' : 'ok'} icon="verified">
+                      {specText}
+                    </Badge>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
         </section>
       );
     }

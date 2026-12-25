@@ -864,6 +864,68 @@ export function MobileSettingsPage({
           className="space-y-1 pt-2.5"
         >
           <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
+            Audio &amp; DSP Preferences {isOnline ? '' : '(PC offline)'}
+          </p>
+          <ToggleRow
+            title="Prefer 24-Bit Hi-Res"
+            description="Rank verified 24-bit FLAC above 16-bit CD rips"
+            icon="high_quality"
+            disabled={!isOnline}
+            checked={pcSettings?.prefer_hires_24bit ?? true}
+            onChange={(v) => patchSettingsMut.mutate({ prefer_hires_24bit: v })}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <ToggleRow
+            title="Allow Lossy Fallback"
+            description="Fall back to 320k MP3 only when zero lossless peers exist"
+            icon="music_note"
+            disabled={!isOnline}
+            checked={pcSettings?.allow_lossy_fallback ?? false}
+            onChange={(v) => patchSettingsMut.mutate({ allow_lossy_fallback: v })}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <ToggleRow
+            title="Manual Source Selection"
+            description="Always open the Soulseek picker before downloading"
+            icon="tune"
+            disabled={!isOnline}
+            checked={pcSettings?.manual_source_selection ?? false}
+            onChange={(v) => patchSettingsMut.mutate({ manual_source_selection: v })}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <div className="space-y-2 px-1.5 pt-2">
+            <div>
+              <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
+                FFT Forensics Strictness
+              </p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Smart allows warm vintage masters; Strict flags any shelf below 19 kHz
+              </p>
+            </div>
+            <Segmented<'smart' | 'strict'>
+              size="lg"
+              fullWidth
+              value={pcSettings?.forensics_mode ?? 'smart'}
+              onChange={(v) => {
+                if (!isOnline) return;
+                patchSettingsMut.mutate({ forensics_mode: v });
+              }}
+              options={[
+                { value: 'smart', label: 'Smart' },
+                { value: 'strict', label: 'Strict' },
+              ]}
+            />
+          </div>
+        </div>
+
+        <div
+          style={{ borderTop: '1px solid var(--pd-hairline)' }}
+          className="space-y-1 pt-2.5"
+        >
+          <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
             Media Sources {isOnline ? '' : '(PC offline)'}
           </p>
           <ToggleRow

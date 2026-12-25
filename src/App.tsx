@@ -4,6 +4,7 @@ import { api } from './api/client';
 import { useBackendWebSocket } from './api/ws';
 import { CandidatePickerModal, useCandidatePickerStore } from './components/CandidatePickerModal';
 import { CommandPalette } from './components/CommandPalette';
+import { DesktopPlayerModal } from './components/DesktopPlayerModal';
 import { FirstRunWizardModal } from './components/FirstRunWizardModal';
 import {
   MasteringCertificateModal,
@@ -405,6 +406,7 @@ function Shell() {
   const [historyLen, setHistoryLen] = useState<number>(1);
   const [digFocusNonce, setDigFocusNonce] = useState(0);
   const [digPreset, setDigPreset] = useState<DigPreset | null>(null);
+  const [desktopPlayerOpen, setDesktopPlayerOpen] = useState(false);
 
   const drawerOpen = useDownloadsUiStore((s) => s.drawerOpen);
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
@@ -1110,6 +1112,9 @@ function Shell() {
                   mode="local"
                   localAlbumId={view.id}
                   onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                  onOpenCatalogArtist={(provider, id) =>
+                    pushView({ tab: 'artist_catalog', provider, id })
+                  }
                 />
               )}
               {view.tab === 'album_catalog' && (
@@ -1119,6 +1124,9 @@ function Shell() {
                   catalogProvider={view.provider}
                   catalogId={view.id}
                   onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                  onOpenCatalogArtist={(provider, id) =>
+                    pushView({ tab: 'artist_catalog', provider, id })
+                  }
                 />
               )}
             </div>
@@ -1127,6 +1135,57 @@ function Shell() {
 
         {/* Floating Frosted Mini Player Capsule (Centered over Right Content Pane) */}
         <MiniPlayerBar
+          onExpand={() => setDesktopPlayerOpen(true)}
+          onOpenAlbum={(track) => {
+            if (track.localAlbumId) {
+              pushView({ tab: 'album_local', id: track.localAlbumId });
+            } else if (track.catalogProvider && track.catalogId) {
+              pushView({
+                tab: 'album_catalog',
+                provider: track.catalogProvider,
+                id: track.catalogId,
+                localAlbumId: track.localAlbumId ?? null,
+              });
+            }
+          }}
+          onOpenArtist={(track) => {
+            if (track.localArtistId) {
+              pushView({ tab: 'artist_local', id: track.localArtistId });
+              return;
+            }
+            if (track.catalogArtistProvider && track.catalogArtistId) {
+              pushView({
+                tab: 'artist_catalog',
+                provider: track.catalogArtistProvider,
+                id: track.catalogArtistId,
+              });
+              return;
+            }
+            const name = track.artist.trim();
+            if (!name) return;
+            void api
+              .getArtists(name)
+              .then((artists) => {
+                const exact =
+                  artists.find(
+                    (a) => a.display_name.trim().toLowerCase() === name.toLowerCase(),
+                  ) ?? artists[0];
+                if (exact) {
+                  pushView({ tab: 'artist_local', id: exact.id });
+                } else {
+                  setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
+                  pushView({ tab: 'dig', mode: 'catalog', query: name });
+                }
+              })
+              .catch(() => {
+                setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
+                pushView({ tab: 'dig', mode: 'catalog', query: name });
+              });
+          }}
+        />
+        <DesktopPlayerModal
+          open={desktopPlayerOpen}
+          onClose={() => setDesktopPlayerOpen(false)}
           onOpenAlbum={(track) => {
             if (track.localAlbumId) {
               pushView({ tab: 'album_local', id: track.localAlbumId });

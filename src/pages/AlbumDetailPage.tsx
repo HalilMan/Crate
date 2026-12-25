@@ -83,17 +83,18 @@ export function AlbumDetailPage({
   catalogProvider,
   catalogId,
   onOpenLocalArtist,
+  onOpenCatalogArtist,
 }: {
   mode: 'local' | 'catalog';
   localAlbumId?: number;
   catalogProvider?: string;
   catalogId?: string;
   onOpenLocalArtist?: (artistId: number) => void;
+  onOpenCatalogArtist?: (provider: string, id: string) => void;
 }) {
   const qc = useQueryClient();
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [coverBroken, setCoverBroken] = useState(false);
   const [coverBust, setCoverBust] = useState(0);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
@@ -177,7 +178,6 @@ export function AlbumDetailPage({
   const fixCoverMut = useMutation({
     mutationFn: () => api.fixAlbumCover(effectiveLocalAlbumId!),
     onSuccess: () => {
-      setCoverBroken(false);
       setCoverBust((v) => v + 1);
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
@@ -192,6 +192,11 @@ export function AlbumDetailPage({
 
   const catTracks = catalogQuery.data?.tracks ?? [];
   const localTracks = localQuery.data?.tracks ?? [];
+  const localById = useMemo(() => {
+    const map = new Map<number, (typeof localTracks)[number]>();
+    for (const tr of localTracks) map.set(tr.id, tr);
+    return map;
+  }, [localTracks]);
   const missingTracks = catTracks.filter((t) => !t.local_track_id);
 
   const title = catAlbum?.title ?? localQuery.data?.album.title ?? 'Album';
@@ -209,8 +214,6 @@ export function AlbumDetailPage({
   const coverFallback = effectiveLocalAlbumId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
   const ambientRgb = useAmbientArtworkColor(coverSrc);
-  const needsCoverFix =
-    !!effectiveLocalAlbumId && (!localQuery.data?.album.cover_path || coverBroken);
 
   // Feed Dynamic Color seed while viewing this album (falls back to playing track on unmount)
   useEffect(() => {
@@ -347,7 +350,7 @@ export function AlbumDetailPage({
           },
         ]
       : []),
-    ...(needsCoverFix
+    ...(effectiveLocalAlbumId
       ? [
           {
             label: 'Fix Cover Art',
@@ -512,7 +515,6 @@ export function AlbumDetailPage({
               radius="md"
               loading="eager"
               fallbackIconSize={44}
-              onPrimaryErrorChange={setCoverBroken}
             />
           </button>
 
@@ -522,12 +524,19 @@ export function AlbumDetailPage({
               {title}
             </h1>
 
-            {/* Clickable artist name + single clean metadata line */}
+            {/* Clickable artist name (local or catalog-only) + single clean metadata line */}
             <p className="pd-body-sm pd-tabular mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[var(--pd-ink-2)]">
-              {localArtistId && onOpenLocalArtist ? (
+              {(localArtistId && onOpenLocalArtist) ||
+              (catAlbum?.provider && catAlbum?.artist_id && onOpenCatalogArtist) ? (
                 <button
                   type="button"
-                  onClick={() => onOpenLocalArtist(localArtistId)}
+                  onClick={() => {
+                    if (localArtistId && onOpenLocalArtist) {
+                      onOpenLocalArtist(localArtistId);
+                    } else if (catAlbum?.provider && catAlbum?.artist_id && onOpenCatalogArtist) {
+                      onOpenCatalogArtist(catAlbum.provider, catAlbum.artist_id);
+                    }
+                  }}
                   className="cursor-pointer font-semibold text-[var(--pd-ink-1)] hover:underline"
                 >
                   {artistName}
@@ -641,6 +650,7 @@ export function AlbumDetailPage({
         {catTracks.length > 0 ? (
           <div className="divide-y divide-[var(--pd-hairline)]">
             {catTracks.map((t) => {
+              const matchedLocal = t.local_track_id ? localById.get(t.local_track_id) : undefined;
               const job = findJobForTrack(jobs, {
                 catalogTrackId: t.id,
                 artist: t.artist_name,
@@ -803,6 +813,7 @@ export function AlbumDetailPage({
                                     title: t.title,
                                     artist: t.artist_name,
                                     album: title,
+                                    existingAuditJson: matchedLocal?.audit_json,
                                   })
                                 }
                                 className="pd-press cursor-pointer"
@@ -820,7 +831,12 @@ export function AlbumDetailPage({
                                       t.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'
                                     }
                                   >
-                                    {t.local_codec?.toUpperCase() || 'FLAC'}
+                                    {formatTelemetrySpec({
+                                      codec: matchedLocal?.codec ?? t.local_codec,
+                                      bitDepth: matchedLocal?.bit_depth,
+                                      sampleRate: matchedLocal?.sample_rate,
+                                      bitrateKbps: matchedLocal?.bitrate_kbps,
+                                    })}
                                   </Badge>
                                 )}
                               </button>

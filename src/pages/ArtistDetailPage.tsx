@@ -24,6 +24,7 @@ import {
   CoverImage,
   EmptyState,
   Icon,
+  IconButton,
   Segmented,
   Skeleton,
   TrackRow,
@@ -782,6 +783,53 @@ export function ArtistDetailPage({
     );
   }
 
+  const artistMenuEntries: ContextMenuEntry[] = [
+    ...(canFollow
+      ? [
+          {
+            label: isTracked ? 'Unfollow Artist' : 'Follow Artist',
+            icon: 'favorite',
+            onSelect: handleToggleFollow,
+          },
+        ]
+      : []),
+    ...(effectiveLocalId
+      ? [
+          {
+            label: isLocalOnly ? 'Show in Wanted' : 'Hide from Wanted',
+            icon: 'visibility_off',
+            onSelect: () => patchLocalMut.mutate({ is_local_only: !isLocalOnly }),
+          },
+        ]
+      : []),
+    ...(headerArtPrimary || headerArtFallback
+      ? [
+          {
+            label: 'View Artist Photo',
+            icon: 'zoom_in',
+            onSelect: () => setAvatarLightboxOpen(true),
+          },
+        ]
+      : []),
+    ...(resolvedProvider && resolvedCatalogId
+      ? [
+          {
+            label: 'Refresh Discography',
+            icon: 'refresh',
+            onSelect: () => {
+              void catalogQuery.refetch();
+            },
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    {
+      label: 'Copy Artist Name',
+      icon: 'content_copy',
+      onSelect: () => void copyTextWithToast(artistName, 'Copied artist name'),
+    },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Artist Hero Header with matching subtle ambient artwork wash */}
@@ -794,29 +842,7 @@ export function ArtistDetailPage({
             : `radial-gradient(ellipse 80% 110% at 14% 0%, var(--pd-accent-soft), transparent 68%)`,
         }}
         className="relative overflow-hidden"
-        onContextMenu={(e) =>
-          openCrateContextMenu(
-            e,
-            [
-              ...(canFollow
-                ? [
-                    {
-                      label: isTracked ? 'Unfollow Artist' : 'Follow Artist',
-                      icon: 'favorite',
-                      onSelect: handleToggleFollow,
-                    },
-                    { type: 'separator' as const },
-                  ]
-                : []),
-              {
-                label: 'Copy Artist Name',
-                icon: 'content_copy',
-                onSelect: () => void copyTextWithToast(artistName, 'Copied artist name'),
-              },
-            ],
-            artistName,
-          )
-        }
+        onContextMenu={(e) => openCrateContextMenu(e, artistMenuEntries, artistName)}
       >
         {showArtistBanner && artistBanner.url && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -910,6 +936,25 @@ export function ArtistDetailPage({
                     {isLocalOnly ? 'Hidden from Wanted' : 'Hide from Wanted'}
                   </Button>
                 )}
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="more_horiz"
+                  label="Artist actions"
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    openCrateContextMenu(
+                      {
+                        preventDefault: () => {},
+                        stopPropagation: () => {},
+                        clientX: rect.left,
+                        clientY: rect.bottom + 6,
+                      } as unknown as MouseEvent,
+                      artistMenuEntries,
+                      artistName,
+                    );
+                  }}
+                />
               </div>
             )}
           </div>
@@ -1214,7 +1259,7 @@ export function ArtistDetailPage({
         alt={artistName}
         title={artistName}
         subtitle="Artist"
-        shape="circle"
+        shape="square"
       />
     </div>
   );

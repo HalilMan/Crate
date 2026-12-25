@@ -1707,6 +1707,19 @@ export function MiniPlayerBar({
             className="w-20"
           />
         </div>
+
+        {/* Subtle Expand Now Playing button */}
+        {onExpand && (
+          <button
+            type="button"
+            aria-label="Expand Now Playing"
+            data-pd-tooltip="Expand Now Playing"
+            onClick={onExpand}
+            className="pd-press pd-glass-row inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
+          >
+            <Icon name="open_in_full" size={17} />
+          </button>
+        )}
       </div>
       </div>
     </>

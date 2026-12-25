@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { LocalAlbumSummary, LocalArtist } from '../api/types';
+import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
 import {
@@ -35,9 +35,44 @@ type ArtistSort = 'name' | 'albums' | 'tracks';
 type ArtistFilter = 'all' | 'following' | 'unfollowed';
 type WantedSort = 'fewest' | 'most' | 'title';
 type LabSort = 'artist' | 'title' | 'bitrate';
+type LabFilter = 'all' | 'suspect' | 'lossy';
 
 const EMPTY_ALBUMS: LocalAlbumSummary[] = [];
 const EMPTY_ARTISTS: LocalArtist[] = [];
+
+function ProgressiveSentinel({
+  hasMore,
+  remaining,
+  onLoadMore,
+}: {
+  hasMore: boolean;
+  remaining: number;
+  onLoadMore: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!hasMore) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) onLoadMore();
+      },
+      { rootMargin: '240px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, onLoadMore]);
+
+  if (!hasMore) return null;
+  return (
+    <div ref={ref} className="flex justify-center pt-2">
+      <Button variant="ghost" size="lg" onClick={onLoadMore}>
+        Show more ({remaining} left)
+      </Button>
+    </div>
+  );
+}
 
 function FilterChip({
   active,
@@ -75,6 +110,7 @@ export function MobileShelfTab({
   sub,
   onChangeSub,
   onOpenLocalAlbum,
+  onOpenCatalogAlbum,
   onOpenLocalArtist,
   onOpenCert,
 }: {
@@ -82,6 +118,7 @@ export function MobileShelfTab({
   sub: MobileShelfSub;
   onChangeSub: (sub: MobileShelfSub) => void;
   onOpenLocalAlbum: (id: number) => void;
+  onOpenCatalogAlbum?: (provider: string, id: string, localAlbumId?: number | null) => void;
   onOpenLocalArtist: (id: number) => void;
   onOpenCert: (cert: MobileCertPayload) => void;
 }) {
@@ -101,6 +138,10 @@ export function MobileShelfTab({
   const [artistFilter, setArtistFilter] = useState<ArtistFilter>('all');
   const [wantedSort, setWantedSort] = useState<WantedSort>('fewest');
   const [labSort, setLabSort] = useState<LabSort>('artist');
+  const [labFilter, setLabFilter] = useState<LabFilter | null>(null);
+  const [albumLimit, setAlbumLimit] = useState(60);
+  const [artistLimit, setArtistLimit] = useState(60);
+  const [labLimit, setLabLimit] = useState(40);
   const [offlineSnap, setOfflineSnap] = useState<OfflineShelfSnapshot | null>(null);
 
   useEffect(() => {
@@ -159,6 +200,20 @@ export function MobileShelfTab({
   const scanMissingMut = useMutation({
     mutationFn: () => api.scanMissing(true),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['missing'] }),
+  });
+
+  const batchAuditMut = useMutation({
+    mutationFn: () => api.auditBatchFlacs(30),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Mastering audit complete',
+        subtitle: 'Updated verified and suspect track counts',
+      });
+    },
+    onError: (err: Error) =>
+      pushToast({ title: 'Audit failed', subtitle: err.message, tone: 'error' }),
   });
 
   const handleRefresh = () => {
@@ -224,6 +279,9 @@ export function MobileShelfTab({
 
     const sorted = [...base];
     sorted.sort((a, b) => {
+      if (Boolean(a.track_discography) !== Boolean(b.track_discography)) {
+        return a.track_discography ? -1 : 1;
+      }
       if (artistSort === 'albums') {
         if (b.album_count !== a.album_count) return b.album_count - a.album_count;
       } else if (artistSort === 'tracks') {
@@ -254,15 +312,15 @@ export function MobileShelfTab({
     return sorted;
   }, [missing, q, wantedSort]);
 
-  const filteredMp3 = useMemo(() => {
-    const base = (audit?.lossy_tracks ?? audit?.mp3_tracks ?? []).filter(
+  const sortLabTracks = (list: LocalTrack[]) => {
+    const filtered = list.filter(
       (t) =>
         !q ||
         (t.title ?? '').toLowerCase().includes(q) ||
         (t.artist_name ?? '').toLowerCase().includes(q) ||
         (t.album_title ?? '').toLowerCase().includes(q),
     );
-    const sorted = [...base];
+    const sorted = [...filtered];
     sorted.sort((a, b) => {
       if (labSort === 'title') {
         return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
@@ -277,7 +335,35 @@ export function MobileShelfTab({
       return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
     });
     return sorted;
-  }, [audit, q, labSort]);
+  };
+
+  const filteredMp3 = useMemo(
+    () => sortLabTracks(audit?.lossy_tracks ?? audit?.mp3_tracks ?? []),
+    [audit, q, labSort],
+  );
+
+  const filteredSuspect = useMemo(
+    () => sortLabTracks(audit?.suspect_tracks ?? []),
+    [audit, q, labSort],
+  );
+
+  const suspectCount = audit?.suspect_tracks.length ?? 0;
+  const totalLossyCount = (audit?.lossy_tracks ?? audit?.mp3_tracks ?? []).length;
+  const unverifiedFlacCount = audit?.unverified_flac_count ?? 0;
+  const effectiveLabFilter: LabFilter =
+    labFilter ?? (suspectCount > 0 ? 'suspect' : 'lossy');
+
+  useEffect(() => {
+    setAlbumLimit(60);
+  }, [q, albumFilter, albumSort, sub]);
+
+  useEffect(() => {
+    setArtistLimit(60);
+  }, [q, artistFilter, artistSort, sub]);
+
+  useEffect(() => {
+    setLabLimit(40);
+  }, [q, labSort, effectiveLabFilter, sub]);
 
   const hasActiveFilter =
     (sub === 'albums' && (albumSort !== 'recent' || albumFilter !== 'all')) ||
@@ -309,8 +395,26 @@ export function MobileShelfTab({
     );
   }
 
-  const filterPlaceholder = sub === 'lab' ? 'Filter quality…' : `Filter ${sub}…`;
+  const filterPlaceholder = sub === 'lab' ? 'Filter mastering…' : `Filter ${sub}…`;
   const supportsLayoutToggle = sub === 'albums' || sub === 'artists';
+
+  const openMasteringCert = async (t: LocalTrack) => {
+    try {
+      const res = await api.auditLocalTrack(t.id);
+      onOpenCert({
+        title: t.title,
+        artist: t.artist_name,
+        album: t.album_title,
+        report: res.report,
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Mastering audit failed',
+        subtitle: (err as Error).message || 'Could not inspect audio file',
+        tone: 'error',
+      });
+    }
+  };
 
   return (
     <div {...ptr.handlers} className="space-y-5">
@@ -332,11 +436,12 @@ export function MobileShelfTab({
           fullWidth
           value={sub}
           onChange={onChangeSub}
+          className="[&>button]:px-1.5 [&>button]:text-[12.5px]"
           options={[
             { value: 'albums', label: 'Albums' },
             { value: 'artists', label: 'Artists' },
             { value: 'wanted', label: 'Wanted' },
-            { value: 'lab', label: 'Quality' },
+            { value: 'lab', label: 'Mastering' },
           ]}
         />
 
@@ -452,8 +557,9 @@ export function MobileShelfTab({
             }
           />
         ) : libraryLayout === 'list' ? (
+          <div className="space-y-3">
           <div className="divide-y divide-[var(--pd-hairline)]">
-            {filteredAlbums.slice(0, 120).map((alb) => {
+            {filteredAlbums.slice(0, albumLimit).map((alb) => {
               const total = alb.expected_tracks ?? 0;
               const incomplete =
                 !alb.artist_is_local_only && total > 0 && alb.effective_owned_tracks < total;
@@ -469,6 +575,7 @@ export function MobileShelfTab({
                 >
                   <CoverImage
                     src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=160`)}
+                    fallbackSrc={alb.cover_url}
                     alt={alb.title}
                     radius="sm"
                     className="h-12 w-12 shrink-0"
@@ -506,9 +613,16 @@ export function MobileShelfTab({
               );
             })}
           </div>
+          <ProgressiveSentinel
+            hasMore={filteredAlbums.length > albumLimit}
+            remaining={filteredAlbums.length - albumLimit}
+            onLoadMore={() => setAlbumLimit((n) => n + 60)}
+          />
+          </div>
         ) : (
+          <div className="space-y-3">
           <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-            {filteredAlbums.slice(0, 120).map((alb) => {
+            {filteredAlbums.slice(0, albumLimit).map((alb) => {
               const total = alb.expected_tracks ?? 0;
               const pct =
                 total > 0
@@ -528,6 +642,7 @@ export function MobileShelfTab({
                 >
                   <CoverImage
                     src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                    fallbackSrc={alb.cover_url}
                     alt={alb.title}
                     radius="md"
                     className="aspect-square w-full"
@@ -572,6 +687,12 @@ export function MobileShelfTab({
               );
             })}
           </div>
+          <ProgressiveSentinel
+            hasMore={filteredAlbums.length > albumLimit}
+            remaining={filteredAlbums.length - albumLimit}
+            onLoadMore={() => setAlbumLimit((n) => n + 60)}
+          />
+          </div>
         ))
       )}
 
@@ -598,8 +719,9 @@ export function MobileShelfTab({
               }
             />
           ) : libraryLayout === 'list' ? (
+            <div className="space-y-3">
             <div className="divide-y divide-[var(--pd-hairline)]">
-              {filteredArtists.map((ar) => (
+              {filteredArtists.slice(0, artistLimit).map((ar) => (
                 <button
                   key={ar.id}
                   type="button"
@@ -611,31 +733,53 @@ export function MobileShelfTab({
                 >
                   <CoverImage
                     src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=160`)}
+                    fallbackSrc={ar.image_url}
                     alt={ar.display_name}
                     radius="pill"
                     fallbackIconName="person"
                     className="aspect-square h-12 w-12 shrink-0 rounded-full overflow-hidden"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                      {ar.display_name}
-                    </p>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <p className="pd-body-md min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
+                        {ar.display_name}
+                      </p>
+                      {ar.track_discography && (
+                        <Icon
+                          name="favorite"
+                          size={14}
+                          filled
+                          className="shrink-0 text-[var(--pd-accent)]"
+                        />
+                      )}
+                      {ar.is_local_only && (
+                        <Icon
+                          name="visibility_off"
+                          size={14}
+                          className="shrink-0 text-[var(--pd-ink-3)]"
+                        />
+                      )}
+                    </div>
                     <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                       {ar.album_count} releases · {ar.track_count} tracks
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {ar.track_discography && (
-                      <Icon name="favorite" size={16} filled className="text-[var(--pd-accent)]" />
-                    )}
                     <Icon name="chevron_right" size={18} className="text-[var(--pd-ink-3)]" />
                   </div>
                 </button>
               ))}
             </div>
+            <ProgressiveSentinel
+              hasMore={filteredArtists.length > artistLimit}
+              remaining={filteredArtists.length - artistLimit}
+              onLoadMore={() => setArtistLimit((n) => n + 60)}
+            />
+            </div>
           ) : (
+            <div className="space-y-3">
             <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              {filteredArtists.map((ar) => (
+              {filteredArtists.slice(0, artistLimit).map((ar) => (
                 <button
                   key={ar.id}
                   type="button"
@@ -647,19 +791,43 @@ export function MobileShelfTab({
                 >
                   <CoverImage
                     src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`)}
+                    fallbackSrc={ar.image_url}
                     alt={ar.display_name}
                     radius="pill"
                     fallbackIconName="person"
                     className="aspect-square w-full rounded-full overflow-hidden"
                   />
-                  <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
-                    {ar.display_name}
-                  </p>
+                  <div className="mt-2 flex max-w-full items-center justify-center gap-1">
+                    <p className="pd-body-sm min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
+                      {ar.display_name}
+                    </p>
+                    {ar.track_discography && (
+                      <Icon
+                        name="favorite"
+                        size={14}
+                        filled
+                        className="shrink-0 text-[var(--pd-accent)]"
+                      />
+                    )}
+                    {ar.is_local_only && (
+                      <Icon
+                        name="visibility_off"
+                        size={14}
+                        className="shrink-0 text-[var(--pd-ink-3)]"
+                      />
+                    )}
+                  </div>
                   <p className="pd-caption pd-tabular w-full truncate text-[var(--pd-ink-2)]">
                     {ar.album_count} releases · {ar.track_count} tracks
                   </p>
                 </button>
               ))}
+            </div>
+            <ProgressiveSentinel
+              hasMore={filteredArtists.length > artistLimit}
+              remaining={filteredArtists.length - artistLimit}
+              onLoadMore={() => setArtistLimit((n) => n + 60)}
+            />
             </div>
           ))
         : null}
@@ -684,14 +852,29 @@ export function MobileShelfTab({
                   key={g.catalog_album_id}
                   className="flex min-h-[60px] items-center justify-between gap-3 py-2.5"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (g.local_album_id) {
+                        onOpenLocalAlbum(g.local_album_id);
+                      } else if (onOpenCatalogAlbum) {
+                        onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id);
+                      }
+                    }}
+                    className="pd-press flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left"
+                  >
                     <CoverImage
-                      src={g.cover_url}
+                      src={
+                        g.local_album_id
+                          ? mediaUrl(`/api/v1/artwork/album/${g.local_album_id}?size=160`)
+                          : g.cover_url
+                      }
+                      fallbackSrc={g.cover_url}
                       alt={g.album_title}
                       radius="sm"
                       className="h-12 w-12 shrink-0"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
                         {g.album_title}
                       </p>
@@ -699,7 +882,7 @@ export function MobileShelfTab({
                         {g.artist_name} · {g.tracks.length} missing
                       </p>
                     </div>
-                  </div>
+                  </button>
                   <IconButton
                     icon="download"
                     size="lg"
@@ -733,90 +916,309 @@ export function MobileShelfTab({
       )}
 
       {isOnline && sub === 'lab' && (
-        <div className="space-y-3">
-          <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
-            {filteredMp3.length} upgradeable tracks · {audit?.verified_hires_count ?? 0} verified
-            masters
-          </p>
-          {filteredMp3.length === 0 ? (
-            <EmptyState
-              icon="verified"
-              title="All tracks lossless"
-              description="No lossy MP3 tracks left to upgrade."
-            />
-          ) : (
-            <div className="divide-y divide-[var(--pd-hairline)]">
-              {filteredMp3.slice(0, 60).map((t) => (
-                <div
-                  key={t.id}
-                  className="flex min-h-[56px] items-center justify-between gap-2.5 py-2.5"
+        <div className="space-y-4">
+          {/* Clickable KPI Filter Chips */}
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                {
+                  key: 'hires',
+                  label: 'Hi-Res',
+                  count: audit?.verified_hires_count ?? 0,
+                  color: 'var(--pd-hires)',
+                  target: 'all' as LabFilter,
+                  active: effectiveLabFilter === 'all',
+                },
+                {
+                  key: 'verified',
+                  label: 'Verified',
+                  count: audit?.verified_cd_count ?? 0,
+                  color: 'var(--pd-ok)',
+                  target: 'all' as LabFilter,
+                  active: effectiveLabFilter === 'all',
+                },
+                {
+                  key: 'lossy',
+                  label: 'Lossy',
+                  count: totalLossyCount,
+                  color: 'var(--pd-warn)',
+                  target: 'lossy' as LabFilter,
+                  active: effectiveLabFilter === 'lossy',
+                },
+                {
+                  key: 'suspect',
+                  label: 'Suspect',
+                  count: suspectCount,
+                  color: 'var(--pd-err)',
+                  target: 'suspect' as LabFilter,
+                  active: effectiveLabFilter === 'suspect',
+                },
+              ] as const
+            ).map((kpi) => (
+              <button
+                key={kpi.key}
+                type="button"
+                aria-pressed={kpi.active}
+                onClick={() => setLabFilter(kpi.target)}
+                style={{
+                  borderRadius: 'var(--r-lg)',
+                  backgroundColor: 'var(--pd-surface-1)',
+                  boxShadow: kpi.active
+                    ? `inset 0 0 0 1.5px ${kpi.color}`
+                    : 'inset 0 0 0 1px var(--pd-hairline)',
+                }}
+                className="pd-press flex min-h-[60px] items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors"
+              >
+                <span className="pd-caption font-medium text-[var(--pd-ink-2)]">{kpi.label}</span>
+                <span
+                  style={{ color: kpi.color }}
+                  className="pd-heading-sm pd-tabular font-bold"
                 >
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const res = await api.auditLocalTrack(t.id);
-                        onOpenCert({
-                          title: t.title,
-                          artist: t.artist_name,
-                          album: t.album_title,
-                          report: res.report,
-                        });
-                      } catch (err) {
-                        pushToast({
-                          title: 'Mastering audit failed',
-                          subtitle: (err as Error).message || 'Could not inspect audio file',
-                          tone: 'error',
-                        });
-                      }
-                    }}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                      {t.title}
-                    </p>
-                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                      {t.artist_name} · {t.album_title}
-                    </p>
-                    {studioTelemetry && t.codec && (
-                      <p className="pd-micro pd-tabular text-[var(--pd-warn)]">
-                        {t.codec.toUpperCase()}
-                        {t.bitrate_kbps ? ` · ${t.bitrate_kbps} kbps` : ''}
-                      </p>
-                    )}
-                  </button>
-                  <IconButton
-                    icon="upgrade"
-                    size="lg"
-                    variant="ghost"
-                    pill
-                    label={`Upgrade ${t.title} to lossless`}
-                    style={{
-                      backgroundColor: 'var(--pd-accent-soft)',
-                      color: 'var(--pd-accent)',
-                    }}
-                    className="shrink-0 hover:brightness-110"
-                    onClick={() => {
-                      hapticMedium();
-                      enqueueMut.mutate({
-                        items: [
-                          {
-                            target_artist: t.artist_name,
-                            target_album: t.album_title,
-                            target_track: t.title,
-                            target_track_number: t.track_number,
-                            target_disc_number: t.disc_number,
-                            target_duration_ms: t.duration_ms,
-                            target_isrc: t.isrc,
-                            replace_local_track_id: t.id,
-                          },
-                        ],
-                      });
-                    }}
-                  />
-                </div>
-              ))}
+                  {kpi.count.toLocaleString()}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* Mastering Triggers */}
+          {(unverifiedFlacCount > 0 || totalLossyCount > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {unverifiedFlacCount > 0 && (
+                <Button
+                  size="lg"
+                  variant="primary"
+                  icon="graphic_eq"
+                  loading={batchAuditMut.isPending}
+                  onClick={() => batchAuditMut.mutate()}
+                  className="flex-1"
+                >
+                  Audit unverified ({unverifiedFlacCount})
+                </Button>
+              )}
+              {totalLossyCount > 0 && (
+                <Button
+                  size="lg"
+                  variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
+                  icon="upgrade"
+                  loading={enqueueMut.isPending}
+                  onClick={() => {
+                    hapticMedium();
+                    const allLossy = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
+                    enqueueMut.mutate({
+                      items: allLossy.map((tr) => ({
+                        target_artist: tr.artist_name,
+                        target_album: tr.album_title,
+                        target_track: tr.title,
+                        target_track_number: tr.track_number,
+                        target_disc_number: tr.disc_number,
+                        target_duration_ms: tr.duration_ms,
+                        target_isrc: tr.isrc,
+                        replace_local_track_id: tr.id,
+                      })),
+                      toastTitle: `Queued ${allLossy.length} lossless upgrades`,
+                      toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
+                    });
+                  }}
+                  className="flex-1"
+                >
+                  Hunt Upgrades ({totalLossyCount})
+                </Button>
+              )}
             </div>
+          )}
+
+          {/* Suspect Tracks */}
+          {(effectiveLabFilter === 'suspect' || effectiveLabFilter === 'all') && (
+            <section className="space-y-2">
+              {effectiveLabFilter === 'all' && (
+                <h2 className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
+                  Suspect / Upsampled ({filteredSuspect.length})
+                </h2>
+              )}
+              {filteredSuspect.length === 0 ? (
+                effectiveLabFilter === 'suspect' && (
+                  <EmptyState
+                    icon="verified"
+                    title="No suspect files flagged"
+                    description="Every audited lossless track passed spectral verification."
+                  />
+                )
+              ) : (
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  {filteredSuspect.slice(0, labLimit).map((t) => (
+                    <div
+                      key={t.id}
+                      className="flex min-h-[60px] items-center justify-between gap-2.5 py-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenLocalAlbum(t.album_id)}
+                        className="pd-press h-11 w-11 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-2)]"
+                        aria-label={`Open ${t.album_title}`}
+                      >
+                        <CoverImage
+                          src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
+                          alt={t.album_title}
+                          radius="sm"
+                          className="h-11 w-11"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openMasteringCert(t)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <p className="pd-body-sm min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
+                            {t.title}
+                          </p>
+                          <Badge tone="warn">Suspect</Badge>
+                        </div>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {t.artist_name} · {t.album_title}
+                        </p>
+                        {studioTelemetry && t.bit_depth && t.sample_rate && (
+                          <p className="pd-micro pd-tabular text-[var(--pd-warn)]">
+                            {t.bit_depth}/{(t.sample_rate / 1000).toFixed(1)} kHz
+                          </p>
+                        )}
+                      </button>
+                      <IconButton
+                        icon="swap_horiz"
+                        size="lg"
+                        variant="ghost"
+                        pill
+                        label={`Replace suspect ${t.title}`}
+                        style={{
+                          backgroundColor: 'color-mix(in srgb, var(--pd-warn) 14%, transparent)',
+                          color: 'var(--pd-warn)',
+                        }}
+                        className="shrink-0 hover:brightness-110"
+                        onClick={() => {
+                          hapticMedium();
+                          enqueueMut.mutate({
+                            items: [
+                              {
+                                target_artist: t.artist_name,
+                                target_album: t.album_title,
+                                target_track: t.title,
+                                target_track_number: t.track_number,
+                                target_disc_number: t.disc_number,
+                                target_duration_ms: t.duration_ms,
+                                target_isrc: t.isrc,
+                                replace_local_track_id: t.id,
+                              },
+                            ],
+                          });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {effectiveLabFilter === 'suspect' && (
+                <ProgressiveSentinel
+                  hasMore={filteredSuspect.length > labLimit}
+                  remaining={filteredSuspect.length - labLimit}
+                  onLoadMore={() => setLabLimit((n) => n + 40)}
+                />
+              )}
+            </section>
+          )}
+
+          {/* Lossy Upgrades */}
+          {(effectiveLabFilter === 'lossy' || effectiveLabFilter === 'all') && (
+            <section className="space-y-2">
+              {effectiveLabFilter === 'all' && (
+                <h2 className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
+                  Lossy Upgrades ({filteredMp3.length})
+                </h2>
+              )}
+              {filteredMp3.length === 0 ? (
+                effectiveLabFilter === 'lossy' && (
+                  <EmptyState
+                    icon="verified"
+                    title="All tracks lossless"
+                    description="No lossy MP3 tracks left to upgrade."
+                  />
+                )
+              ) : (
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  {filteredMp3.slice(0, labLimit).map((t) => (
+                    <div
+                      key={t.id}
+                      className="flex min-h-[60px] items-center justify-between gap-2.5 py-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenLocalAlbum(t.album_id)}
+                        className="pd-press h-11 w-11 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-2)]"
+                        aria-label={`Open ${t.album_title}`}
+                      >
+                        <CoverImage
+                          src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
+                          alt={t.album_title}
+                          radius="sm"
+                          className="h-11 w-11"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openMasteringCert(t)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                          {t.title}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {t.artist_name} · {t.album_title}
+                        </p>
+                        {studioTelemetry && t.codec && (
+                          <p className="pd-micro pd-tabular text-[var(--pd-warn)]">
+                            {t.codec.toUpperCase()}
+                            {t.bitrate_kbps ? ` · ${t.bitrate_kbps} kbps` : ''}
+                          </p>
+                        )}
+                      </button>
+                      <IconButton
+                        icon="upgrade"
+                        size="lg"
+                        variant="ghost"
+                        pill
+                        label={`Upgrade ${t.title} to lossless`}
+                        style={{
+                          backgroundColor: 'var(--pd-accent-soft)',
+                          color: 'var(--pd-accent)',
+                        }}
+                        className="shrink-0 hover:brightness-110"
+                        onClick={() => {
+                          hapticMedium();
+                          enqueueMut.mutate({
+                            items: [
+                              {
+                                target_artist: t.artist_name,
+                                target_album: t.album_title,
+                                target_track: t.title,
+                                target_track_number: t.track_number,
+                                target_disc_number: t.disc_number,
+                                target_duration_ms: t.duration_ms,
+                                target_isrc: t.isrc,
+                                replace_local_track_id: t.id,
+                              },
+                            ],
+                          });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <ProgressiveSentinel
+                hasMore={filteredMp3.length > labLimit}
+                remaining={filteredMp3.length - labLimit}
+                onLoadMore={() => setLabLimit((n) => n + 40)}
+              />
+            </section>
           )}
         </div>
       )}
@@ -833,7 +1235,7 @@ export function MobileShelfTab({
               ? 'Library Artists'
               : sub === 'wanted'
                 ? 'Wanted Releases'
-                : 'Audio Quality'
+                : 'Mastering'
         }
       >
         <div className="space-y-5">
