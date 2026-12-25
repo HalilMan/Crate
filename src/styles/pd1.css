@@ -849,6 +849,53 @@ input[type="number"]::-webkit-outer-spin-button,
   }
 }
 
+/* Mobile Player Sheet — Apple Music style full-bleed blurred cover backdrop with subtle drift */
+@keyframes p1a-backdrop-drift {
+  0% {
+    transform: scale(1.36) translate3d(-2.5%, -1.5%, 0) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.44) translate3d(2.5%, 2%, 0) rotate(1.6deg);
+  }
+  100% {
+    transform: scale(1.36) translate3d(-2.5%, -1.5%, 0) rotate(0deg);
+  }
+}
+
+.p1a-player-backdrop-img {
+  filter: blur(56px) saturate(1.55) brightness(0.82);
+  transform: scale(1.36);
+  transform-origin: center center;
+  animation: p1a-backdrop-drift 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.p1a-player-backdrop-scrim {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pd-surface-0) 48%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-0) 32%, transparent) 36%,
+    color-mix(in srgb, var(--pd-surface-0) 74%, transparent) 72%,
+    color-mix(in srgb, var(--pd-surface-0) 92%, transparent) 100%
+  );
+}
+
+html[data-pd-theme="light"] .p1a-player-backdrop-img,
+.pd1-root[data-pd-theme="light"] .p1a-player-backdrop-img {
+  filter: blur(56px) saturate(1.35) brightness(1.06);
+}
+
+html[data-pd-theme="light"] .p1a-player-backdrop-scrim,
+.pd1-root[data-pd-theme="light"] .p1a-player-backdrop-scrim {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pd-surface-0) 72%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-0) 60%, transparent) 36%,
+    color-mix(in srgb, var(--pd-surface-0) 86%, transparent) 72%,
+    color-mix(in srgb, var(--pd-surface-0) 96%, transparent) 100%
+  );
+}
+
 /* Reduce Motion (OS preference OR manual PD1 toggle via data-pd-reduce-motion="true") */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -890,6 +937,11 @@ input[type="number"]::-webkit-outer-spin-button,
   .pd-eq-bars[data-playing="true"] .pd-eq-bar {
     animation: none !important;
     height: 2px !important;
+  }
+
+  .p1a-player-backdrop-img {
+    animation: none !important;
+    transform: scale(1.28) !important;
   }
 
   .animate-spin {
@@ -959,6 +1011,12 @@ html[data-pd-reduce-motion="true"] .pd-eq-bars[data-playing="true"] .pd-eq-bar,
 .pd1-root[data-pd-reduce-motion="true"] .pd-eq-bars[data-playing="true"] .pd-eq-bar {
   animation: none !important;
   height: 2px !important;
+}
+
+html[data-pd-reduce-motion="true"] .p1a-player-backdrop-img,
+.pd1-root[data-pd-reduce-motion="true"] .p1a-player-backdrop-img {
+  animation: none !important;
+  transform: scale(1.28) !important;
 }
 
 html[data-pd-reduce-motion="true"] .animate-spin,

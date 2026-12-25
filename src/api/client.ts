@@ -26,6 +26,9 @@ import type {
   MissingScanResponse,
   PeerReputationItem,
   PlayEventPayload,
+  RemotePlayerCommandPayload,
+  RemotePlayerReportPayload,
+  RemotePlayerState,
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
@@ -318,6 +321,19 @@ export const api = {
     ),
   recordPlayEvent: (payload: PlayEventPayload) =>
     apiFetch<{ ok: boolean; id: number | null }>('/api/v1/telemetry/play', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Remote Player Connect
+  getRemotePlayer: () => apiFetch<RemotePlayerState>('/api/v1/player/remote'),
+  reportRemotePlayer: (payload: RemotePlayerReportPayload) =>
+    apiFetch<RemotePlayerState>('/api/v1/player/remote/report', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sendRemotePlayerCommand: (payload: RemotePlayerCommandPayload) =>
+    apiFetch<{ ok: boolean; state: RemotePlayerState }>('/api/v1/player/remote/command', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

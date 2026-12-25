@@ -1,9 +1,16 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useQueryClient } from '@tanstack/react-query';
+import { api } from './client';
 import { isNativeMobile, useConnectionStore, wsUrl } from '../state/connection';
+import { useRemotePlayerStore } from '../state/remotePlayer';
 import { useUpdaterStore, type UpdaterProgressEvent } from '../state/updater';
-import type { AppSettings, DownloadJob } from './types';
+import type {
+  AppSettings,
+  DownloadJob,
+  RemotePlayerCommandEvent,
+  RemotePlayerState,
+} from './types';
 
 export interface WsScanProgress {
   scanned: number;
@@ -62,7 +69,13 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
       if (!alive) return;
       ws = new WebSocket(url);
 
-      ws.onopen = () => setConnected(true);
+      ws.onopen = () => {
+        setConnected(true);
+        void api
+          .getRemotePlayer()
+          .then((st) => useRemotePlayerStore.getState().setRemoteState(st))
+          .catch(() => {});
+      };
       ws.onclose = () => {
         setConnected(false);
         if (alive) {
@@ -162,6 +175,10 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             if (typeof max === 'boolean') {
               useRealtimeStore.getState().setWindowMaximized(max);
             }
+          } else if (msg.type === 'remote_player_state') {
+            useRemotePlayerStore.getState().setRemoteState(msg.data as RemotePlayerState);
+          } else if (msg.type === 'remote_player_command') {
+            useRemotePlayerStore.getState().receiveCommand(msg.data as RemotePlayerCommandEvent);
           }
         } catch {
           // ignore malformed messages

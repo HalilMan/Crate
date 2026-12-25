@@ -14,7 +14,11 @@ import { api } from '../api/client';
 import { useBackendWebSocket } from '../api/ws';
 import type { DownloadJob } from '../api/types';
 import { useCandidatePickerStore } from '../components/CandidatePickerModal';
-import { MiniPlayerBar, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import {
+  MiniPlayerBar,
+  useHasActivePlayer,
+  type PlayerTrack,
+} from '../components/MiniPlayerBar';
 import { QuickTourOverlay } from '../components/QuickTourOverlay';
 import { ToastHost } from '../components/ToastHost';
 import { UpdateToastBanner } from '../components/UpdateToastBanner';
@@ -143,7 +147,7 @@ export function MobileShell() {
   } = useConnectionStore();
   const { hydrate: hydrateOffline, items: offlineItems, flushToPc } = useOfflineQueueStore();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
-  const hasMiniPlayer = usePlayerStore((s) => Boolean(s.current));
+  const hasMiniPlayer = useHasActivePlayer();
 
   const [stack, setStack] = useState<MobileView[]>([{ tab: 'desk' }]);
   const [scrolled, setScrolled] = useState(false);

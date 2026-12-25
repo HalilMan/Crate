@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client';
 import {
-  seekPlayer,
-  usePlayerStore,
+  handoffPlayback,
+  useEffectivePlayback,
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
@@ -19,6 +19,7 @@ import {
   copyTextWithToast,
   usePresence,
 } from '../ui';
+import { MobileSheet } from './MobileSheet';
 import {
   MobileActionSheet,
   type MobileActionSheetItem,
@@ -65,11 +66,13 @@ export function MobilePlayerSheet({
     playing,
     progress,
     duration,
+    activeDevice,
     togglePlay,
     nextTrack,
     prevTrack,
+    seek,
     stop,
-  } = usePlayerStore();
+  } = useEffectivePlayback();
   const isOnline = useConnectionStore((s) => s.pcStatus === 'online');
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
 
@@ -81,6 +84,8 @@ export function MobilePlayerSheet({
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
+  const [deviceSheetOpen, setDeviceSheetOpen] = useState(false);
+  const [switchingDevice, setSwitchingDevice] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [dragY, setDragY] = useState(0);
   const dragYRef = useRef(0);
@@ -142,7 +147,6 @@ export function MobilePlayerSheet({
 
   if (!mounted || !displayTrack) return null;
 
-  const hasPrev = queue.length > 1 && queueIndex > 0;
   const hasNext = queue.length > 1 && queueIndex >= 0 && queueIndex < queue.length - 1;
 
   const canOpenAlbum = Boolean(
@@ -157,20 +161,28 @@ export function MobilePlayerSheet({
   const canInspectCert = Boolean(localTrackId && isOnline && !displayTrack.isPreview);
 
   const handlePrev = () => {
-    if (progress > 3) {
-      seekPlayer(0);
-      return;
-    }
-    if (hasPrev) {
-      prevTrack();
-    } else {
-      seekPlayer(0);
-    }
+    prevTrack();
   };
 
   const handleStop = () => {
     stop();
     onClose();
+  };
+
+  const handleSwitchOutput = async (target: 'desktop' | 'mobile') => {
+    if (switchingDevice) return;
+    if (target === 'desktop' && !isOnline) return;
+    if (target === activeDevice) {
+      setDeviceSheetOpen(false);
+      return;
+    }
+    setSwitchingDevice(true);
+    try {
+      await handoffPlayback(target);
+      setDeviceSheetOpen(false);
+    } finally {
+      setSwitchingDevice(false);
+    }
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -284,9 +296,11 @@ export function MobilePlayerSheet({
       onTouchCancel={handleTouchEnd}
       style={{
         backgroundColor: 'var(--pd-surface-0)',
-        backgroundImage: ambientRgb
-          ? `radial-gradient(ellipse 110% 60% at 50% 0%, rgba(${ambientRgb}, 0.34), transparent 72%), linear-gradient(180deg, rgba(${ambientRgb}, 0.12) 0%, transparent 48%)`
-          : `radial-gradient(ellipse 110% 60% at 50% 0%, var(--pd-accent-soft), transparent 72%)`,
+        backgroundImage: !resolvedCover
+          ? ambientRgb
+            ? `radial-gradient(ellipse 110% 60% at 50% 0%, rgba(${ambientRgb}, 0.34), transparent 72%)`
+            : `radial-gradient(ellipse 110% 60% at 50% 0%, var(--pd-accent-soft), transparent 72%)`
+          : undefined,
         transform: dragY !== 0 ? `translate3d(0, ${dragY.toFixed(1)}px, 0)` : undefined,
         opacity: dragY > 0 ? sheetOpacity : undefined,
         transition: dragging
@@ -297,19 +311,34 @@ export function MobilePlayerSheet({
         closing ? 'pd-sheet-out-bottom pointer-events-none' : dragY === 0 && !dragging ? 'pd-sheet-in-bottom' : ''
       } fixed inset-0 z-[90] flex h-[100dvh] w-full flex-col overflow-hidden text-[var(--pd-ink-1)]`}
     >
+      {/* Full-bleed blurred album cover backdrop with slow ambient drift (disabled under Reduce Motion) */}
+      {resolvedCover && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+        >
+          <img
+            src={resolvedCover}
+            alt=""
+            className="p1a-player-backdrop-img h-full w-full object-cover"
+          />
+          <div className="p1a-player-backdrop-scrim absolute inset-0" />
+        </div>
+      )}
+
       {/* Top Drag Handle & Header Bar */}
       <div
         style={{
-          paddingTop: 'calc(var(--p1a-safe-top, env(safe-area-inset-top, 0px)) + 6px)',
+          paddingTop: 'calc(var(--p1a-safe-top, env(safe-area-inset-top, 0px)) + 4px)',
           paddingLeft: 'var(--p1a-gutter, 16px)',
           paddingRight: 'var(--p1a-gutter, 16px)',
         }}
         className="mx-auto w-full max-w-lg shrink-0"
       >
-        <div className="flex justify-center pb-1">
+        <div className="flex justify-center pb-0.5">
           <span className="h-1 w-9 rounded-full bg-[var(--pd-ink-3)]/45" />
         </div>
-        <div className="flex h-12 items-center justify-between gap-2">
+        <div className="flex h-11 items-center justify-between gap-2">
           <IconButton
             icon="keyboard_arrow_down"
             size="lg"
@@ -324,11 +353,25 @@ export function MobilePlayerSheet({
             <p className="pd-micro truncate text-[var(--pd-ink-2)]">
               {displayTrack.isPreview ? '30s Catalog Preview' : 'Now Playing'}
             </p>
-            {displayTrack.album && (
-              <MarqueeText as="p" className="pd-caption text-[var(--pd-ink-3)]">
-                {displayTrack.album}
-              </MarqueeText>
-            )}
+            {displayTrack.album &&
+              (canOpenAlbum ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAlbum(displayTrack);
+                  }}
+                  className="mx-auto block max-w-full cursor-pointer text-[var(--pd-ink-1)]/85 transition-opacity active:opacity-70"
+                >
+                  <MarqueeText as="span" className="pd-caption">
+                    {displayTrack.album}
+                  </MarqueeText>
+                </button>
+              ) : (
+                <MarqueeText as="p" className="pd-caption text-[var(--pd-ink-2)]">
+                  {displayTrack.album}
+                </MarqueeText>
+              ))}
           </div>
 
           <IconButton
@@ -343,36 +386,36 @@ export function MobilePlayerSheet({
         </div>
       </div>
 
-      {/* Main Content — tighter vertical rhythm pulling scrub + transport snugly beneath artwork */}
+      {/* Main Content — Apple Music style: large cover tucked close to top header inside 16px gutters */}
       <div
         ref={scrollRef}
         style={{
-          paddingLeft: '20px',
-          paddingRight: '20px',
-          paddingBottom: 'calc(var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + 24px)',
+          paddingLeft: 'var(--p1a-gutter, 16px)',
+          paddingRight: 'var(--p1a-gutter, 16px)',
+          paddingBottom: 'calc(var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + 20px)',
         }}
-        className="pd-scrollbar-none mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col justify-center gap-5 overflow-y-auto pt-2"
+        className="pd-scrollbar-none mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col justify-start gap-5 overflow-y-auto pt-2"
       >
-        {/* Artwork (tappable for full-res ArtworkLightbox) */}
-        <div className="flex items-center justify-center">
+        {/* Artwork (w-full inside 16px gutters, crisp 12px --r-md radius) */}
+        <div className="flex w-full items-center justify-center">
           <button
             type="button"
             disabled={!resolvedCover}
             onClick={() => resolvedCover && setLightboxOpen(true)}
             aria-label={`View full size cover for ${displayTrack.title}`}
             style={{
-              width: 'min(100%, 304px, 42dvh)',
-              borderRadius: 'var(--r-xl)',
+              width: 'min(100%, 46dvh)',
+              borderRadius: 'var(--r-md)',
               boxShadow: ambientRgb
-                ? `0 20px 52px rgba(0, 0, 0, 0.48), 0 8px 28px rgba(${ambientRgb}, 0.24)`
-                : '0 20px 52px rgba(0, 0, 0, 0.46)',
+                ? `0 22px 54px rgba(0, 0, 0, 0.52), 0 8px 28px rgba(${ambientRgb}, 0.24)`
+                : '0 22px 54px rgba(0, 0, 0, 0.48)',
             }}
-            className="pd-press aspect-square cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
+            className="pd-press aspect-square w-full cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
             <CoverImage
               src={resolvedCover}
               alt={displayTrack.title}
-              radius="lg"
+              radius="md"
               loading="eager"
               fallbackIconName="album"
               fallbackIconSize={56}
@@ -381,13 +424,13 @@ export function MobilePlayerSheet({
           </button>
         </div>
 
-        {/* Track Title + Clickable Artist & Album Links */}
+        {/* Track Title + Clickable Artist ONLY (album name stays cleanly at the top header) */}
         <div className="space-y-0.5 text-left">
           <MarqueeText as="h1" className="pd-display-md selectable text-[var(--pd-ink-1)]">
             {displayTrack.title}
           </MarqueeText>
 
-          <div className="-my-1.5 flex flex-wrap items-center gap-x-1.5">
+          <div className="-my-1.5 flex items-center">
             {canOpenArtist ? (
               <button
                 type="button"
@@ -404,30 +447,6 @@ export function MobilePlayerSheet({
                 {displayTrack.artist}
               </span>
             )}
-
-            {displayTrack.album && (
-              <>
-                <span aria-hidden="true" className="pd-caption text-[var(--pd-ink-3)]">
-                  ·
-                </span>
-                {canOpenAlbum ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenAlbum(displayTrack);
-                    }}
-                    className="pd-caption inline-flex min-h-[44px] max-w-full items-center text-left text-[var(--pd-ink-3)] transition-colors active:text-[var(--pd-ink-1)] cursor-pointer"
-                  >
-                    <span className="truncate">{displayTrack.album}</span>
-                  </button>
-                ) : (
-                  <span className="pd-caption inline-flex min-h-[44px] items-center truncate text-[var(--pd-ink-3)]">
-                    {displayTrack.album}
-                  </span>
-                )}
-              </>
-            )}
           </div>
         </div>
 
@@ -442,7 +461,7 @@ export function MobilePlayerSheet({
               value={duration > 0 ? Math.min(duration, progress) : 0}
               onChange={(val) => {
                 if (duration <= 0) return;
-                seekPlayer(val);
+                seek(val);
               }}
               className="w-full"
             />
@@ -517,8 +536,141 @@ export function MobilePlayerSheet({
               <Icon name="stop" size={28} filled />
             </button>
           </div>
+
+          {/* Centered Output Device Pill Button (Connect: This Phone <-> PC Desktop) */}
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setDeviceSheetOpen(true)}
+              aria-label={`Output Device: ${activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}`}
+              className="pd-press inline-flex min-h-[44px] items-center justify-center cursor-pointer"
+            >
+              <span
+                style={{
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor:
+                    activeDevice === 'desktop'
+                      ? 'var(--pd-accent-soft)'
+                      : 'color-mix(in srgb, var(--pd-surface-2) 76%, transparent)',
+                  border:
+                    activeDevice === 'desktop'
+                      ? '1px solid color-mix(in srgb, var(--pd-accent) 36%, transparent)'
+                      : '1px solid var(--pd-hairline-strong)',
+                  color:
+                    activeDevice === 'desktop' ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-caption inline-flex h-9 items-center gap-2 px-3.5 font-medium"
+              >
+                <Icon
+                  name="devices"
+                  size={18}
+                  filled={activeDevice === 'desktop'}
+                />
+                <span>{activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}</span>
+              </span>
+            </button>
+          </div>
         </div>
       </div>
+
+      <MobileSheet
+        open={deviceSheetOpen}
+        onClose={() => setDeviceSheetOpen(false)}
+        title="Output Device"
+        subtitle="Transfer playback between your phone and PC"
+      >
+        <div className="space-y-2 pb-2">
+          <button
+            type="button"
+            disabled={switchingDevice}
+            onClick={() => void handleSwitchOutput('mobile')}
+            style={{
+              borderRadius: 'var(--r-lg)',
+              backgroundColor:
+                activeDevice === 'mobile' ? 'var(--pd-accent-soft)' : 'var(--pd-surface-3)',
+              border:
+                activeDevice === 'mobile'
+                  ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                  : '1px solid transparent',
+            }}
+            className="pd-press flex min-h-[60px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <Icon
+              name="smartphone"
+              size={24}
+              filled={activeDevice === 'mobile'}
+              className={
+                activeDevice === 'mobile'
+                  ? 'text-[var(--pd-accent)]'
+                  : 'text-[var(--pd-ink-2)]'
+              }
+            />
+            <div className="min-w-0 flex-1">
+              <p className="pd-body-md font-semibold text-[var(--pd-ink-1)]">This Phone</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                {activeDevice === 'mobile'
+                  ? playing
+                    ? 'Playing on this phone'
+                    : 'Active · Paused'
+                  : 'Resume playback on this phone'}
+              </p>
+            </div>
+            {activeDevice === 'mobile' && (
+              <Icon name="check_circle" size={22} filled className="shrink-0 text-[var(--pd-accent)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!isOnline || switchingDevice}
+            onClick={() => void handleSwitchOutput('desktop')}
+            style={{
+              borderRadius: 'var(--r-lg)',
+              backgroundColor:
+                activeDevice === 'desktop' ? 'var(--pd-accent-soft)' : 'var(--pd-surface-3)',
+              border:
+                activeDevice === 'desktop'
+                  ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                  : '1px solid transparent',
+            }}
+            className={`pd-press flex min-h-[60px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors ${
+              isOnline ? 'cursor-pointer' : 'opacity-50'
+            }`}
+          >
+            <Icon
+              name="computer"
+              size={24}
+              filled={activeDevice === 'desktop'}
+              className={
+                activeDevice === 'desktop'
+                  ? 'text-[var(--pd-accent)]'
+                  : 'text-[var(--pd-ink-2)]'
+              }
+            />
+            <div className="min-w-0 flex-1">
+              <p className="pd-body-md font-semibold text-[var(--pd-ink-1)]">PC (Desktop)</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                {!isOnline
+                  ? 'PC Offline'
+                  : activeDevice === 'desktop'
+                    ? playing
+                      ? 'Playing on PC'
+                      : 'Active on PC · Paused'
+                    : 'Online · Hand off to PC'}
+              </p>
+            </div>
+            {activeDevice === 'desktop' ? (
+              <Icon name="check_circle" size={22} filled className="shrink-0 text-[var(--pd-accent)]" />
+            ) : isOnline ? (
+              <span
+                aria-hidden="true"
+                style={{ backgroundColor: 'var(--pd-ok)' }}
+                className="h-2 w-2 shrink-0 rounded-full"
+              />
+            ) : null}
+          </button>
+        </div>
+      </MobileSheet>
 
       <MobileActionSheet
         open={overflowOpen}

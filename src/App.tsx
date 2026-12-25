@@ -9,7 +9,7 @@ import {
   MasteringCertificateModal,
   useCertificateModalStore,
 } from './components/MasteringCertificateModal';
-import { MiniPlayerBar, usePlayerStore } from './components/MiniPlayerBar';
+import { MiniPlayerBar, useHasActivePlayer, usePlayerStore } from './components/MiniPlayerBar';
 import { QuickTourOverlay } from './components/QuickTourOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -404,7 +404,7 @@ function Shell() {
 
   const drawerOpen = useDownloadsUiStore((s) => s.drawerOpen);
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
-  const playerOpen = usePlayerStore((s) => Boolean(s.current));
+  const playerOpen = useHasActivePlayer();
 
   const {
     settingsOpen,

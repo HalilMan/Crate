@@ -1,6 +1,7 @@
 use crate::catalog::CatalogService;
 use crate::config::AppConfig;
 use crate::db::Database;
+use crate::server::routes::player::RemotePlayerState;
 use crate::soulseek::client::SharedSearchLimiter;
 use crate::soulseek::daemon::SlskdManager;
 use axum::http::StatusCode;
@@ -17,6 +18,7 @@ pub struct AppState {
     pub slskd_limiter: SharedSearchLimiter,
     pub events: broadcast::Sender<serde_json::Value>,
     pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
+    pub remote_player: Arc<RwLock<RemotePlayerState>>,
 }
 
 pub struct ApiError(pub anyhow::Error);

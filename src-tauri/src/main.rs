@@ -290,6 +290,9 @@ fn main() {
         slskd_limiter: slskd_limiter.clone(),
         events: events_tx.clone(),
         app_handle: app_handle_slot.clone(),
+        remote_player: Arc::new(RwLock::new(
+            crate::server::routes::player::RemotePlayerState::default(),
+        )),
     };
 
     if is_headless {

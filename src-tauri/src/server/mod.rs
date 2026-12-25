@@ -322,6 +322,19 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/telemetry/play",
             post(routes::telemetry::record_play_event),
         )
+        // Remote Player Connect
+        .route(
+            "/api/v1/player/remote",
+            get(routes::player::get_remote_player),
+        )
+        .route(
+            "/api/v1/player/remote/report",
+            post(routes::player::report_remote_player),
+        )
+        .route(
+            "/api/v1/player/remote/command",
+            post(routes::player::send_remote_command),
+        )
         // Missing & New Releases Radar
         .route("/api/v1/missing/scan", post(routes::missing::scan_missing))
         .route("/api/v1/missing/summary", get(routes::missing::get_missing_summary))
@@ -427,6 +440,9 @@ mod tests {
             slskd_limiter: new_search_limiter(4500),
             events,
             app_handle: Arc::new(RwLock::new(None)),
+            remote_player: Arc::new(RwLock::new(
+                routes::player::RemotePlayerState::default(),
+            )),
         }
     }
 
@@ -623,5 +639,152 @@ mod tests {
             &HeaderValue::from_static("https://evil.example.com"),
             &cfg
         ));
+    }
+
+    #[tokio::test]
+    async fn remote_player_report_and_get_roundtrip() {
+        let st = test_state(true);
+        let mut rx = st.events.subscribe();
+        let app = build_router(st);
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51010);
+
+        let report_body = serde_json::json!({
+            "device": "desktop",
+            "track": {
+                "title": "Accordion",
+                "artist": "Madvillain",
+                "album": "Madvillainy",
+                "srcUrl": "/api/v1/stream/local/42"
+            },
+            "queue": [
+                {
+                    "title": "Accordion",
+                    "artist": "Madvillain",
+                    "album": "Madvillainy",
+                    "srcUrl": "/api/v1/stream/local/42"
+                },
+                {
+                    "title": "Meat Grinder",
+                    "artist": "Madvillain",
+                    "album": "Madvillainy",
+                    "srcUrl": "/api/v1/stream/local/43"
+                }
+            ],
+            "queue_index": 0,
+            "position_ms": 12500,
+            "duration_ms": 118000,
+            "playing": true
+        });
+
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/report")
+            .header("content-type", "application/json")
+            .body(Body::from(report_body.to_string()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(lo));
+
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let ev = rx.try_recv().expect("expected remote_player_state broadcast");
+        assert_eq!(ev["type"], "remote_player_state");
+        assert_eq!(ev["data"]["active_device"], "desktop");
+        assert_eq!(ev["data"]["track"]["title"], "Accordion");
+        assert_eq!(ev["data"]["position_ms"], 12500);
+
+        let get_res = app
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/player/remote",
+                lo,
+                vec![],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(get_res.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let state: routes::player::RemotePlayerState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(state.active_device.as_deref(), Some("desktop"));
+        assert_eq!(state.queue.len(), 2);
+        assert_eq!(state.position_ms, 12500);
+        assert!(state.playing);
+    }
+
+    #[tokio::test]
+    async fn remote_player_command_handoff_and_validation() {
+        let st = test_state(true);
+        let mut rx = st.events.subscribe();
+        let app = build_router(st);
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51011);
+
+        let handoff_body = serde_json::json!({
+            "command": "handoff_to_desktop",
+            "source_device": "mobile",
+            "position_ms": 34000,
+            "duration_ms": 180000,
+            "playing": true,
+            "track": {
+                "title": "All Caps",
+                "artist": "Madvillain",
+                "album": "Madvillainy",
+                "srcUrl": "/api/v1/stream/local/99"
+            }
+        });
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("content-type", "application/json")
+            .body(Body::from(handoff_body.to_string()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(lo));
+
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let ev_cmd = rx.try_recv().expect("expected remote_player_command broadcast");
+        assert_eq!(ev_cmd["type"], "remote_player_command");
+        assert_eq!(ev_cmd["data"]["command"], "handoff_to_desktop");
+        assert_eq!(ev_cmd["data"]["target_device"], "desktop");
+
+        let ev_state = rx.try_recv().expect("expected remote_player_state broadcast");
+        assert_eq!(ev_state["type"], "remote_player_state");
+        assert_eq!(ev_state["data"]["active_device"], "desktop");
+        assert_eq!(ev_state["data"]["position_ms"], 34000);
+
+        // Seek command updates position_ms
+        let seek_body = serde_json::json!({
+            "command": "seek",
+            "source_device": "mobile",
+            "position_ms": 61000
+        });
+        let mut seek_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("content-type", "application/json")
+            .body(Body::from(seek_body.to_string()))
+            .unwrap();
+        seek_req.extensions_mut().insert(ConnectInfo(lo));
+        let seek_res = app.clone().oneshot(seek_req).await.unwrap();
+        assert_eq!(seek_res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(seek_res.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["state"]["position_ms"], 61000);
+
+        // Invalid command returns 400
+        let bad_body = serde_json::json!({ "command": "self_destruct" });
+        let mut bad_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("content-type", "application/json")
+            .body(Body::from(bad_body.to_string()))
+            .unwrap();
+        bad_req.extensions_mut().insert(ConnectInfo(lo));
+        let bad_res = app.oneshot(bad_req).await.unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
     }
 }

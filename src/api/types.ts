@@ -544,3 +544,70 @@ export interface PlayEventPayload {
   track_duration_ms?: number | null;
   source?: 'local' | 'preview' | string;
 }
+
+export type RemoteDeviceKind = 'desktop' | 'mobile';
+
+export type RemotePlayerCommandName =
+  | 'play'
+  | 'pause'
+  | 'toggle'
+  | 'seek'
+  | 'next'
+  | 'prev'
+  | 'stop'
+  | 'handoff_to_desktop'
+  | 'handoff_to_mobile';
+
+export interface RemotePlayerTrack {
+  title: string;
+  artist: string;
+  album?: string;
+  coverUrl?: string | null;
+  srcUrl: string;
+  isPreview?: boolean;
+  localTrackId?: number | null;
+  localAlbumId?: number | null;
+  catalogProvider?: string | null;
+  catalogId?: string | null;
+  localArtistId?: number | null;
+  catalogArtistProvider?: string | null;
+  catalogArtistId?: string | null;
+}
+
+export interface RemotePlayerState {
+  track: RemotePlayerTrack | null;
+  queue: RemotePlayerTrack[];
+  queue_index: number;
+  position_ms: number;
+  duration_ms: number;
+  playing: boolean;
+  active_device: RemoteDeviceKind | null;
+  updated_at: number;
+}
+
+export interface RemotePlayerReportPayload {
+  device: RemoteDeviceKind;
+  track: RemotePlayerTrack | null;
+  queue?: RemotePlayerTrack[];
+  queue_index?: number;
+  position_ms?: number;
+  duration_ms?: number;
+  playing: boolean;
+  force_takeover?: boolean;
+}
+
+export interface RemotePlayerCommandPayload {
+  command: RemotePlayerCommandName;
+  target_device?: RemoteDeviceKind;
+  source_device?: RemoteDeviceKind;
+  position_ms?: number;
+  duration_ms?: number;
+  track?: RemotePlayerTrack | null;
+  queue?: RemotePlayerTrack[];
+  queue_index?: number;
+  playing?: boolean;
+}
+
+export interface RemotePlayerCommandEvent extends RemotePlayerCommandPayload {
+  issued_at: number;
+}
