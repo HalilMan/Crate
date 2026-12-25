@@ -34,6 +34,9 @@ pub struct AppConfig {
     pub remote_access_enabled: bool,
     pub custom_titlebar: bool,
     pub app_icon: String,
+    pub live_media_local_enabled: bool,
+    pub live_media_apple_enabled: bool,
+    pub live_media_ytdlp_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -71,6 +74,9 @@ impl Default for AppConfig {
             remote_access_enabled: true,
             custom_titlebar: true,
             app_icon: "icon1".to_string(),
+            live_media_local_enabled: true,
+            live_media_apple_enabled: true,
+            live_media_ytdlp_enabled: false,
         }
     }
 }
@@ -102,6 +108,9 @@ pub struct PublicSettings {
     pub remote_access_enabled: bool,
     pub custom_titlebar: bool,
     pub app_icon: String,
+    pub live_media_local_enabled: bool,
+    pub live_media_apple_enabled: bool,
+    pub live_media_ytdlp_enabled: bool,
 }
 
 impl From<&AppConfig> for PublicSettings {
@@ -132,6 +141,9 @@ impl From<&AppConfig> for PublicSettings {
             remote_access_enabled: c.remote_access_enabled,
             custom_titlebar: c.custom_titlebar,
             app_icon: normalize_app_icon(&c.app_icon).to_string(),
+            live_media_local_enabled: c.live_media_local_enabled,
+            live_media_apple_enabled: c.live_media_apple_enabled,
+            live_media_ytdlp_enabled: c.live_media_ytdlp_enabled,
         }
     }
 }
@@ -193,6 +205,10 @@ pub fn thumb_cache_dir() -> PathBuf {
         return cache.join("music-manager").join("thumb_cache");
     }
     app_data_dir().join("thumb_cache")
+}
+
+pub fn media_cache_dir() -> PathBuf {
+    app_data_dir().join("media-cache")
 }
 
 pub fn load_or_create_config() -> Result<AppConfig> {

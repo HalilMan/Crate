@@ -11,6 +11,7 @@ import type {
 import { usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
   findJobForTrack,
@@ -1402,6 +1403,19 @@ export function MobileArtistView({
     : null;
   const headerArt = headerArtPrimary ?? headerArtFallback;
   const ambientRgb = useAmbientArtworkColor(headerArt);
+  const artistBanner = useLiveMedia({
+    kind: 'artist',
+    localArtistId: effectiveLocalId,
+    artist: artistName,
+    enabled: Boolean(artistName && artistName !== 'Artist'),
+  });
+  const [bannerFailed, setBannerFailed] = useState(false);
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [artistBanner.url]);
+
+  const showArtistBanner = Boolean(artistBanner.active && artistBanner.url && !bannerFailed);
 
   useEffect(() => {
     const setSeed = useUiPrefsStore.getState().setDynamicColorSeed;
@@ -1736,13 +1750,42 @@ export function MobileArtistView({
         <section
           style={{
             paddingTop: 'calc(var(--p1a-safe-top, env(safe-area-inset-top, 0px)) + var(--p1a-topbar-h, 56px) + 8px)',
-            backgroundImage: ambientRgb
-              ? `radial-gradient(ellipse 115% 100% at 50% 0%, rgba(${ambientRgb}, 0.34), transparent 76%)`
-              : `radial-gradient(ellipse 115% 100% at 50% 0%, var(--pd-accent-soft), transparent 76%)`,
+            backgroundImage: !showArtistBanner
+              ? ambientRgb
+                ? `radial-gradient(ellipse 115% 100% at 50% 0%, rgba(${ambientRgb}, 0.34), transparent 76%)`
+                : `radial-gradient(ellipse 115% 100% at 50% 0%, var(--pd-accent-soft), transparent 76%)`
+              : undefined,
           }}
-          className="-mx-4 px-4 pb-3"
+          className="relative -mx-4 overflow-hidden px-4 pb-3"
         >
-          <div className="flex items-center gap-4">
+          {showArtistBanner && artistBanner.url && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+              {artistBanner.mediaKind === 'gif' ? (
+                <img
+                  src={artistBanner.url}
+                  alt=""
+                  onError={() => setBannerFailed(true)}
+                  className="pd-live-video h-full w-full object-cover opacity-55"
+                />
+              ) : (
+                <video
+                  key={artistBanner.url}
+                  src={artistBanner.url}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  disablePictureInPicture
+                  controls={false}
+                  preload="auto"
+                  onError={() => setBannerFailed(true)}
+                  className="pd-live-video h-full w-full object-cover opacity-55"
+                />
+              )}
+              <div className="pd-artist-banner-scrim-mobile absolute inset-0" />
+            </div>
+          )}
+          <div className="relative z-10 flex items-center gap-4">
             <button
               type="button"
               disabled={!headerArt}
@@ -1785,7 +1828,7 @@ export function MobileArtistView({
           </div>
 
           {canFollow && (
-            <div className="mt-3.5 flex items-center gap-2">
+            <div className="relative z-10 mt-3.5 flex items-center gap-2">
               <Button
                 variant={isTracked ? 'primary' : 'secondary'}
                 size="lg"

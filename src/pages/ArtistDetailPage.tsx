@@ -6,6 +6,7 @@ import { InlineAlbumAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
@@ -480,6 +481,19 @@ export function ArtistDetailPage({
     ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? null)
     : null;
   const ambientRgb = useAmbientArtworkColor(headerArtPrimary ?? headerArtFallback);
+  const artistBanner = useLiveMedia({
+    kind: 'artist',
+    localArtistId: effectiveLocalId,
+    artist: artistName,
+    enabled: Boolean(artistName && artistName !== 'Artist'),
+  });
+  const [bannerFailed, setBannerFailed] = useState(false);
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [artistBanner.url]);
+
+  const showArtistBanner = Boolean(artistBanner.active && artistBanner.url && !bannerFailed);
 
   // Feed Dynamic Color seed while viewing this artist (falls back to playing track on unmount)
   useEffect(() => {
@@ -803,7 +817,34 @@ export function ArtistDetailPage({
           )
         }
       >
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+        {showArtistBanner && artistBanner.url && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            {artistBanner.mediaKind === 'gif' ? (
+              <img
+                src={artistBanner.url}
+                alt=""
+                onError={() => setBannerFailed(true)}
+                className="pd-live-video h-full w-full object-cover opacity-50"
+              />
+            ) : (
+              <video
+                key={artistBanner.url}
+                src={artistBanner.url}
+                autoPlay
+                loop
+                muted
+                playsInline
+                disablePictureInPicture
+                controls={false}
+                preload="auto"
+                onError={() => setBannerFailed(true)}
+                className="pd-live-video h-full w-full object-cover opacity-50"
+              />
+            )}
+            <div className="pd-artist-banner-scrim-desktop absolute inset-0" />
+          </div>
+        )}
+        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-center">
           <button
             type="button"
             disabled={!headerArtPrimary && !headerArtFallback}

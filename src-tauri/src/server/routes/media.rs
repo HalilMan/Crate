@@ -1,0 +1,335 @@
+use crate::config::media_cache_dir;
+use crate::media_cache::{
+    classify_media_path, clear_cache, detect_local_album_media, detect_local_artist_media,
+    files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media, ClearCacheResult,
+    MediaCacheStats, MediaKind, MediaSource,
+};
+use crate::server::state::AppState;
+use axum::body::Body;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveMediaQuery {
+    pub kind: String, // "album" | "artist"
+    pub local_album_id: Option<i64>,
+    pub local_artist_id: Option<i64>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResolvedLiveMedia {
+    pub available: bool,
+    pub url: Option<String>,
+    pub mime: Option<String>,
+    pub media_kind: Option<MediaKind>,
+    pub source: Option<MediaSource>,
+}
+
+impl ResolvedLiveMedia {
+    fn none() -> Self {
+        Self {
+            available: false,
+            url: None,
+            mime: None,
+            media_kind: None,
+            source: None,
+        }
+    }
+}
+
+async fn lookup_album_folder(st: &AppState, album_id: i64) -> Option<(PathBuf, String, String)> {
+    st.db
+        .run(move |conn| {
+            let res = conn.query_row(
+                "SELECT al.folder_path, ar.display_name, al.title
+                 FROM local_albums al
+                 JOIN local_artists ar ON ar.id = al.artist_id
+                 WHERE al.id = ?1",
+                params![album_id],
+                |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            );
+            Ok(res.ok())
+        })
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn lookup_artist_folder(st: &AppState, artist_id: i64, library_path: String) -> Option<(PathBuf, String)> {
+    st.db
+        .run(move |conn| {
+            let res = conn.query_row(
+                "SELECT folder_name, display_name FROM local_artists WHERE id = ?1",
+                params![artist_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            );
+            Ok(res.ok().map(|(folder, name)| (PathBuf::from(&library_path).join(folder), name)))
+        })
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn resolve_live_media(
+    State(st): State<AppState>,
+    Query(q): Query<ResolveMediaQuery>,
+) -> Json<ResolvedLiveMedia> {
+    let kind = q.kind.trim().to_ascii_lowercase();
+    if kind != "album" && kind != "artist" {
+        return Json(ResolvedLiveMedia::none());
+    }
+
+    let cfg = st.cfg.read().unwrap().clone();
+    let mut artist_name = q.artist.clone().unwrap_or_default();
+    let mut album_or_title = q
+        .album
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| q.title.clone())
+        .unwrap_or_default();
+
+    // 1. Local Library Media (highest priority, zero network, never mutates library files)
+    if cfg.live_media_local_enabled {
+        if kind == "album" {
+            if let Some(album_id) = q.local_album_id {
+                if let Some((folder, db_artist, db_album)) = lookup_album_folder(&st, album_id).await {
+                    if artist_name.trim().is_empty() {
+                        artist_name = db_artist;
+                    }
+                    if album_or_title.trim().is_empty() {
+                        album_or_title = db_album;
+                    }
+                    if let Some(hit) = tokio::task::spawn_blocking(move || detect_local_album_media(&folder))
+                        .await
+                        .ok()
+                        .flatten()
+                    {
+                        return Json(ResolvedLiveMedia {
+                            available: true,
+                            url: Some(format!("/api/v1/media/local-album/{}", album_id)),
+                            mime: Some(hit.mime),
+                            media_kind: Some(hit.media_kind),
+                            source: Some(MediaSource::Local),
+                        });
+                    }
+                }
+            }
+        } else if kind == "artist" {
+            if let Some(artist_id) = q.local_artist_id {
+                if let Some((folder, db_artist)) =
+                    lookup_artist_folder(&st, artist_id, cfg.library_path.clone()).await
+                {
+                    if artist_name.trim().is_empty() {
+                        artist_name = db_artist;
+                    }
+                    if let Some(hit) = tokio::task::spawn_blocking(move || detect_local_artist_media(&folder))
+                        .await
+                        .ok()
+                        .flatten()
+                    {
+                        return Json(ResolvedLiveMedia {
+                            available: true,
+                            url: Some(format!("/api/v1/media/local-artist/{}", artist_id)),
+                            mime: Some(hit.mime),
+                            media_kind: Some(hit.media_kind),
+                            source: Some(MediaSource::Local),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Remote sources (Apple Music Animated Artwork, optional yt-dlp), backed by persistent media-cache/
+    if artist_name.trim().is_empty() && album_or_title.trim().is_empty() {
+        return Json(ResolvedLiveMedia::none());
+    }
+
+    let cache_root = media_cache_dir();
+    if let Some(entry) =
+        resolve_remote_media(&cache_root, &cfg, &kind, &artist_name, &album_or_title).await
+    {
+        return Json(ResolvedLiveMedia {
+            available: true,
+            url: Some(format!("/api/v1/media/cache/{}", entry.filename)),
+            mime: Some(entry.mime),
+            media_kind: Some(entry.media_kind),
+            source: Some(entry.source),
+        });
+    }
+
+    Json(ResolvedLiveMedia::none())
+}
+
+/// Stream a media file with full HTTP Range (206 Partial Content) support for smooth looping
+/// `<video>` playback on both Desktop WebView2 and Android Capacitor WebView.
+pub async fn stream_file_with_range(path: &Path, headers: &HeaderMap) -> Response {
+    let Some((mime, _)) = classify_media_path(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let total = meta.len();
+    if total == 0 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    if let Some(range_hdr) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        if let Some(spec) = range_hdr.strip_prefix("bytes=") {
+            // Take first range spec if multiple
+            let first = spec.split(',').next().unwrap_or("").trim();
+            if let Some((start_s, end_s)) = first.split_once('-') {
+                let parsed = if start_s.is_empty() {
+                    // Suffix byte range: bytes=-500
+                    end_s.parse::<u64>().ok().map(|suffix| {
+                        let start = total.saturating_sub(suffix);
+                        (start, total.saturating_sub(1))
+                    })
+                } else {
+                    start_s.parse::<u64>().ok().map(|start| {
+                        let end = if end_s.is_empty() {
+                            total.saturating_sub(1)
+                        } else {
+                            end_s
+                                .parse::<u64>()
+                                .unwrap_or_else(|_| total.saturating_sub(1))
+                                .min(total.saturating_sub(1))
+                        };
+                        (start, end)
+                    })
+                };
+
+                if let Some((start, end)) = parsed {
+                    if start <= end && start < total {
+                        // Cap single range chunk to 4 MiB so large clips stream smoothly
+                        let capped_end = end.min(start.saturating_add(4 * 1024 * 1024 - 1));
+                        let len = (capped_end - start + 1) as usize;
+                        let mut buf = vec![0u8; len];
+                        if file.seek(SeekFrom::Start(start)).await.is_ok()
+                            && file.read_exact(&mut buf).await.is_ok()
+                        {
+                            return Response::builder()
+                                .status(StatusCode::PARTIAL_CONTENT)
+                                .header(header::CONTENT_TYPE, mime)
+                                .header(header::ACCEPT_RANGES, "bytes")
+                                .header(
+                                    header::CONTENT_RANGE,
+                                    format!("bytes {}-{}/{}", start, capped_end, total),
+                                )
+                                .header(header::CONTENT_LENGTH, len)
+                                .header(header::CACHE_CONTROL, "public, max-age=3600")
+                                .body(Body::from(buf))
+                                .unwrap();
+                        }
+                    } else {
+                        return Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{}", total))
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    match tokio::fs::read(path).await {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, bytes.len())
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .body(Body::from(bytes))
+            .unwrap(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub async fn stream_local_album_media(
+    State(st): State<AppState>,
+    AxumPath(album_id): AxumPath<i64>,
+    headers: HeaderMap,
+) -> Response {
+    let Some((folder, _, _)) = lookup_album_folder(&st, album_id).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(hit) = tokio::task::spawn_blocking(move || detect_local_album_media(&folder))
+        .await
+        .ok()
+        .flatten()
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    stream_file_with_range(&hit.path, &headers).await
+}
+
+pub async fn stream_local_artist_media(
+    State(st): State<AppState>,
+    AxumPath(artist_id): AxumPath<i64>,
+    headers: HeaderMap,
+) -> Response {
+    let library_path = st.cfg.read().unwrap().library_path.clone();
+    let Some((folder, _)) = lookup_artist_folder(&st, artist_id, library_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(hit) = tokio::task::spawn_blocking(move || detect_local_artist_media(&folder))
+        .await
+        .ok()
+        .flatten()
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    stream_file_with_range(&hit.path, &headers).await
+}
+
+pub async fn stream_cached_media(
+    AxumPath(filename): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !is_valid_cache_filename(&filename) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = files_dir(&media_cache_dir()).join(filename);
+    if !path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    stream_file_with_range(&path, &headers).await
+}
+
+pub async fn get_media_cache_stats() -> Json<MediaCacheStats> {
+    let stats = tokio::task::spawn_blocking(|| get_cache_stats(&media_cache_dir()))
+        .await
+        .unwrap_or(MediaCacheStats {
+            file_count: 0,
+            total_bytes: 0,
+            miss_count: 0,
+            ytdlp_available: false,
+        });
+    Json(stats)
+}
+
+pub async fn clear_media_cache_handler() -> Json<ClearCacheResult> {
+    let res = tokio::task::spawn_blocking(|| clear_cache(&media_cache_dir()))
+        .await
+        .unwrap_or(ClearCacheResult {
+            removed_files: 0,
+            freed_bytes: 0,
+        });
+    Json(res)
+}

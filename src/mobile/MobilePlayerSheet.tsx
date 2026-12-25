@@ -7,6 +7,7 @@ import {
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import {
@@ -99,6 +100,21 @@ export function MobilePlayerSheet({
 
   const resolvedCover = mediaUrl(displayTrack?.coverUrl);
   const ambientRgb = useAmbientArtworkColor(resolvedCover);
+  const liveMedia = useLiveMedia({
+    kind: 'album',
+    localAlbumId: displayTrack?.localAlbumId ?? null,
+    artist: displayTrack?.artist ?? null,
+    album: displayTrack?.album ?? null,
+    title: displayTrack?.title ?? null,
+    enabled: isActive,
+  });
+  const [liveMediaFailed, setLiveMediaFailed] = useState(false);
+
+  useEffect(() => {
+    setLiveMediaFailed(false);
+  }, [liveMedia.url]);
+
+  const showFullBleedLive = Boolean(liveMedia.active && liveMedia.url && !liveMediaFailed);
 
   useEffect(() => {
     if (!isActive) {
@@ -311,19 +327,50 @@ export function MobilePlayerSheet({
         closing ? 'pd-sheet-out-bottom pointer-events-none' : dragY === 0 && !dragging ? 'pd-sheet-in-bottom' : ''
       } fixed inset-0 z-[90] flex h-[100dvh] w-full flex-col overflow-hidden text-[var(--pd-ink-1)]`}
     >
-      {/* Full-bleed blurred album cover backdrop with slow ambient drift (disabled under Reduce Motion) */}
-      {resolvedCover && (
+      {/* Full-bleed live cover video OR blurred album cover backdrop */}
+      {showFullBleedLive && liveMedia.url ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
         >
-          <img
-            src={resolvedCover}
-            alt=""
-            className="p1a-player-backdrop-img h-full w-full object-cover"
-          />
-          <div className="p1a-player-backdrop-scrim absolute inset-0" />
+          {liveMedia.mediaKind === 'gif' ? (
+            <img
+              src={liveMedia.url}
+              alt=""
+              onError={() => setLiveMediaFailed(true)}
+              className="pd-live-video h-full w-full object-cover"
+            />
+          ) : (
+            <video
+              key={liveMedia.url}
+              src={liveMedia.url}
+              autoPlay
+              loop
+              muted
+              playsInline
+              disablePictureInPicture
+              controls={false}
+              preload="auto"
+              onError={() => setLiveMediaFailed(true)}
+              className="pd-live-video h-full w-full object-cover"
+            />
+          )}
+          <div className="p1a-live-cover-scrim absolute inset-0" />
         </div>
+      ) : (
+        resolvedCover && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+          >
+            <img
+              src={resolvedCover}
+              alt=""
+              className="p1a-player-backdrop-img h-full w-full object-cover"
+            />
+            <div className="p1a-player-backdrop-scrim absolute inset-0" />
+          </div>
+        )
       )}
 
       {/* Top Drag Handle & Header Bar */}
@@ -386,7 +433,7 @@ export function MobilePlayerSheet({
         </div>
       </div>
 
-      {/* Main Content — Apple Music style: large cover tucked close to top header inside 16px gutters */}
+      {/* Main Content — Apple Music style: full-bleed live cover pushes controls cleanly down, or square cover tucked close to top header */}
       <div
         ref={scrollRef}
         style={{
@@ -394,35 +441,41 @@ export function MobilePlayerSheet({
           paddingRight: 'var(--p1a-gutter, 16px)',
           paddingBottom: 'calc(var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + 20px)',
         }}
-        className="pd-scrollbar-none mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col justify-start gap-5 overflow-y-auto pt-2"
+        className={`pd-scrollbar-none mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col gap-5 overflow-y-auto pt-2 ${
+          showFullBleedLive ? 'justify-end' : 'justify-start'
+        }`}
       >
-        {/* Artwork (w-full inside 16px gutters, crisp 12px --r-md radius) */}
-        <div className="flex w-full items-center justify-center">
-          <button
-            type="button"
-            disabled={!resolvedCover}
-            onClick={() => resolvedCover && setLightboxOpen(true)}
-            aria-label={`View full size cover for ${displayTrack.title}`}
-            style={{
-              width: 'min(100%, 46dvh)',
-              borderRadius: 'var(--r-md)',
-              boxShadow: ambientRgb
-                ? `0 22px 54px rgba(0, 0, 0, 0.52), 0 8px 28px rgba(${ambientRgb}, 0.24)`
-                : '0 22px 54px rgba(0, 0, 0, 0.48)',
-            }}
-            className="pd-press aspect-square w-full cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
-          >
-            <CoverImage
-              src={resolvedCover}
-              alt={displayTrack.title}
-              radius="md"
-              loading="eager"
-              fallbackIconName="album"
-              fallbackIconSize={56}
-              className="h-full w-full object-cover"
-            />
-          </button>
-        </div>
+        {/* Artwork: hidden in full-bleed live cover mode so the full-screen motion artwork breathes */}
+        {showFullBleedLive ? (
+          <div aria-hidden="true" className="min-h-[34dvh] flex-1" />
+        ) : (
+          <div className="flex w-full items-center justify-center">
+            <button
+              type="button"
+              disabled={!resolvedCover}
+              onClick={() => resolvedCover && setLightboxOpen(true)}
+              aria-label={`View full size cover for ${displayTrack.title}`}
+              style={{
+                width: 'min(100%, 46dvh)',
+                borderRadius: 'var(--r-md)',
+                boxShadow: ambientRgb
+                  ? `0 22px 54px rgba(0, 0, 0, 0.52), 0 8px 28px rgba(${ambientRgb}, 0.24)`
+                  : '0 22px 54px rgba(0, 0, 0, 0.48)',
+              }}
+              className="pd-press aspect-square w-full cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
+            >
+              <CoverImage
+                src={resolvedCover}
+                alt={displayTrack.title}
+                radius="md"
+                loading="eager"
+                fallbackIconName="album"
+                fallbackIconSize={56}
+                className="h-full w-full object-cover"
+              />
+            </button>
+          </div>
+        )}
 
         {/* Track Title + Clickable Artist ONLY (album name stays cleanly at the top header) */}
         <div className="space-y-0.5 text-left">

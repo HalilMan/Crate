@@ -896,6 +896,70 @@ html[data-pd-theme="light"] .p1a-player-backdrop-scrim,
   );
 }
 
+/* Live Covers & Artist Video Banners — suppress Chromium/WebView native play overlays */
+.pd-live-video {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pd-live-video::-webkit-media-controls,
+.pd-live-video::-webkit-media-controls-enclosure,
+.pd-live-video::-webkit-media-controls-panel,
+.pd-live-video::-webkit-media-controls-play-button,
+.pd-live-video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
+}
+
+.p1a-live-cover-scrim {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pd-surface-0) 68%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-0) 14%, transparent) 22%,
+    color-mix(in srgb, var(--pd-surface-0) 18%, transparent) 44%,
+    color-mix(in srgb, var(--pd-surface-0) 80%, transparent) 70%,
+    color-mix(in srgb, var(--pd-surface-0) 95%, transparent) 100%
+  );
+}
+
+html[data-pd-theme="light"] .p1a-live-cover-scrim,
+.pd1-root[data-pd-theme="light"] .p1a-live-cover-scrim {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pd-surface-0) 78%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-0) 18%, transparent) 22%,
+    color-mix(in srgb, var(--pd-surface-0) 24%, transparent) 44%,
+    color-mix(in srgb, var(--pd-surface-0) 88%, transparent) 70%,
+    color-mix(in srgb, var(--pd-surface-0) 98%, transparent) 100%
+  );
+}
+
+.pd-artist-banner-scrim-desktop {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--pd-surface-2) 86%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-2) 56%, transparent) 55%,
+    color-mix(in srgb, var(--pd-surface-2) 72%, transparent) 100%
+  ),
+  linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--pd-surface-0) 58%, transparent) 100%
+  );
+}
+
+.pd-artist-banner-scrim-mobile {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pd-surface-0) 52%, transparent) 0%,
+    color-mix(in srgb, var(--pd-surface-0) 34%, transparent) 45%,
+    color-mix(in srgb, var(--pd-surface-0) 88%, transparent) 84%,
+    var(--pd-surface-0) 100%
+  );
+}
+
 /* Reduce Motion (OS preference OR manual PD1 toggle via data-pd-reduce-motion="true") */
 @media (prefers-reduced-motion: reduce) {
   html {

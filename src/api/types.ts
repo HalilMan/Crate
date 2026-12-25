@@ -400,6 +400,32 @@ export interface AppSettings {
   remote_access_enabled: boolean;
   custom_titlebar: boolean;
   app_icon: string;
+  live_media_local_enabled: boolean;
+  live_media_apple_enabled: boolean;
+  live_media_ytdlp_enabled: boolean;
+}
+
+export type LiveMediaKind = 'video' | 'gif';
+export type LiveMediaSource = 'local' | 'apple_music' | 'yt_dlp';
+
+export interface ResolvedLiveMedia {
+  available: boolean;
+  url: string | null;
+  mime: string | null;
+  media_kind: LiveMediaKind | null;
+  source: LiveMediaSource | null;
+}
+
+export interface MediaCacheStats {
+  file_count: number;
+  total_bytes: number;
+  miss_count: number;
+  ytdlp_available: boolean;
+}
+
+export interface ClearMediaCacheResult {
+  removed_files: number;
+  freed_bytes: number;
 }
 
 export interface PeerReputationItem {

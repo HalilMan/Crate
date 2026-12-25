@@ -225,6 +225,9 @@ pub struct UpdateSettingsBody {
     pub remote_access_enabled: Option<bool>,
     pub custom_titlebar: Option<bool>,
     pub app_icon: Option<String>,
+    pub live_media_local_enabled: Option<bool>,
+    pub live_media_apple_enabled: Option<bool>,
+    pub live_media_ytdlp_enabled: Option<bool>,
 }
 
 pub async fn update_settings(
@@ -353,6 +356,15 @@ pub async fn update_settings(
                 cfg.app_icon = norm.clone();
                 app_icon_changed = Some(norm);
             }
+        }
+        if let Some(v) = body.live_media_local_enabled {
+            cfg.live_media_local_enabled = v;
+        }
+        if let Some(v) = body.live_media_apple_enabled {
+            cfg.live_media_apple_enabled = v;
+        }
+        if let Some(v) = body.live_media_ytdlp_enabled {
+            cfg.live_media_ytdlp_enabled = v;
         }
         save_config(&cfg)?;
         cfg.clone()

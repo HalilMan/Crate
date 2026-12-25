@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { api } from '../api/client';
 import type { RemotePlayerCommandName, RemotePlayerTrack } from '../api/types';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
   getLocalConnectDevice,
@@ -582,6 +583,21 @@ export function MiniPlayerBar({
 
   const resolvedCover = mediaUrl(displayTrack?.coverUrl);
   const ambientRgb = useAmbientArtworkColor(mediaUrl(current?.coverUrl));
+  const liveCover = useLiveMedia({
+    kind: 'album',
+    localAlbumId: displayTrack?.localAlbumId ?? null,
+    artist: displayTrack?.artist ?? null,
+    album: displayTrack?.album ?? null,
+    title: displayTrack?.title ?? null,
+    enabled: Boolean(displayTrack) && !compact && !hidden,
+  });
+  const [liveCoverFailed, setLiveCoverFailed] = useState(false);
+
+  useEffect(() => {
+    setLiveCoverFailed(false);
+  }, [liveCover.url]);
+
+  const showLiveMiniThumb = Boolean(liveCover.active && liveCover.url && !liveCoverFailed);
 
   // Feed Dynamic Color seed from active playing artwork
   useEffect(() => {
@@ -1319,15 +1335,40 @@ export function MiniPlayerBar({
                     : 'cursor-default'
                 }`}
               >
-                <CoverImage
-                  src={resolvedCover}
-                  alt={displayTrack.title}
-                  radius="pill"
-                  loading="eager"
-                  fallbackIconName="album"
-                  fallbackIconSize={18}
-                  className="h-full w-full object-cover"
-                />
+                {showLiveMiniThumb && liveCover.url ? (
+                  liveCover.mediaKind === 'gif' ? (
+                    <img
+                      src={liveCover.url}
+                      alt={displayTrack.title}
+                      onError={() => setLiveCoverFailed(true)}
+                      className="pd-live-video h-full w-full object-cover"
+                    />
+                  ) : (
+                    <video
+                      key={liveCover.url}
+                      src={liveCover.url}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      disablePictureInPicture
+                      controls={false}
+                      preload="metadata"
+                      onError={() => setLiveCoverFailed(true)}
+                      className="pd-live-video h-full w-full object-cover"
+                    />
+                  )
+                ) : (
+                  <CoverImage
+                    src={resolvedCover}
+                    alt={displayTrack.title}
+                    radius="pill"
+                    loading="eager"
+                    fallbackIconName="album"
+                    fallbackIconSize={18}
+                    className="h-full w-full object-cover"
+                  />
+                )}
               </button>
 
               <div className="min-w-0 flex-1">

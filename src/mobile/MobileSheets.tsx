@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
 import { sanitizeSoulseekQuery } from '../components/CandidatePickerModal';
+import { formatMediaCacheBytes } from '../lib/liveMedia';
 import { useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
@@ -396,6 +397,10 @@ export function MobileSettingsPage({
     setAutoCheckUpdates,
     reduceMotion,
     setReduceMotion,
+    liveCoversInPlayer,
+    setLiveCoversInPlayer,
+    animatedArtistBanners,
+    setAnimatedArtistBanners,
     homeSectionOrder,
     homeSectionHidden,
     homeRecentCols,
@@ -441,6 +446,37 @@ export function MobileSettingsPage({
     queryKey: ['slskd'],
     queryFn: api.getSlskdStatus,
     enabled: isOnline,
+  });
+  const { data: pcSettings } = useQuery({
+    queryKey: ['settings'],
+    queryFn: api.getSettings,
+    enabled: isOnline,
+  });
+  const { data: mediaCacheStats } = useQuery({
+    queryKey: ['media-cache-stats'],
+    queryFn: api.getMediaCacheStats,
+    enabled: isOnline,
+  });
+
+  const patchSettingsMut = useMutation({
+    mutationFn: (patch: Parameters<typeof api.updateSettings>[0]) => api.updateSettings(patch),
+    onSuccess: (data) => {
+      qc.setQueryData(['settings'], data);
+      qc.invalidateQueries({ queryKey: ['live-media'] });
+    },
+  });
+
+  const clearMediaCacheMut = useMutation({
+    mutationFn: api.clearMediaCache,
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['media-cache-stats'] });
+      qc.invalidateQueries({ queryKey: ['live-media'] });
+      pushToast({
+        title: 'Media cache cleared',
+        subtitle: `Removed ${res.removed_files} item(s), freed ${formatMediaCacheBytes(res.freed_bytes)}`,
+        tone: 'success',
+      });
+    },
   });
 
   const pauseMut = useMutation({
@@ -785,6 +821,110 @@ export function MobileSettingsPage({
             <Icon name="check" size={16} className="text-[var(--pd-ok)]" />
             {offlineCount} waiting
           </span>
+        </div>
+      </Card>
+
+      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Audio &amp; Studio</p>
+            <p className="pd-caption text-[var(--pd-ink-2)]">
+              Live album covers, artist video banners &amp; media cache
+            </p>
+          </div>
+          {reduceMotion && <Badge tone="warn">Paused</Badge>}
+        </div>
+
+        <div className="space-y-1">
+          <ToggleRow
+            title="Live Covers & Videos in Player"
+            description="Full-bleed looping covers in Now Playing"
+            icon="movie"
+            checked={liveCoversInPlayer}
+            onChange={setLiveCoversInPlayer}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <ToggleRow
+            title="Animated Artist Banners"
+            description="Subtle looping video behind Artist Detail headers"
+            icon="wallpaper"
+            checked={animatedArtistBanners}
+            onChange={setAnimatedArtistBanners}
+            className="!px-1.5"
+          />
+        </div>
+
+        <div
+          style={{ borderTop: '1px solid var(--pd-hairline)' }}
+          className="space-y-1 pt-2.5"
+        >
+          <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
+            Media Sources {isOnline ? '' : '(PC offline)'}
+          </p>
+          <ToggleRow
+            title="Local Library Media"
+            description="Detect cover.mp4/.webm/.gif & banner.mp4 in folders"
+            icon="folder_open"
+            disabled={!isOnline}
+            checked={pcSettings?.live_media_local_enabled ?? true}
+            onChange={(v) => patchSettingsMut.mutate({ live_media_local_enabled: v })}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <ToggleRow
+            title="Apple Music Animated Artwork"
+            description="Fetch & cache public animated album & artist loops"
+            icon="auto_awesome"
+            disabled={!isOnline}
+            checked={pcSettings?.live_media_apple_enabled ?? true}
+            onChange={(v) => patchSettingsMut.mutate({ live_media_apple_enabled: v })}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+          <ToggleRow
+            title="Music Video Backdrops (yt-dlp)"
+            description={
+              mediaCacheStats
+                ? mediaCacheStats.ytdlp_available
+                  ? 'Optional backdrops via PC yt-dlp (installed)'
+                  : 'Optional via PC yt-dlp (not installed on PC)'
+                : 'Optional muted backdrops via local yt-dlp'
+            }
+            icon="smart_display"
+            disabled={!isOnline}
+            checked={pcSettings?.live_media_ytdlp_enabled ?? false}
+            onChange={(v) => patchSettingsMut.mutate({ live_media_ytdlp_enabled: v })}
+            className="!px-1.5"
+          />
+        </div>
+
+        <div
+          style={{ borderTop: '1px solid var(--pd-hairline)' }}
+          className="flex items-center justify-between gap-3 pt-3"
+        >
+          <div className="min-w-0">
+            <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">Local Media Cache</p>
+            <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+              {!isOnline
+                ? 'Connect to PC to manage cache'
+                : mediaCacheStats
+                  ? mediaCacheStats.file_count > 0
+                    ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} · ${mediaCacheStats.file_count} ${mediaCacheStats.file_count === 1 ? 'file' : 'files'}`
+                    : 'Empty'
+                  : 'Checking…'}
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="lg"
+            icon="delete_sweep"
+            disabled={!isOnline}
+            loading={clearMediaCacheMut.isPending}
+            onClick={() => clearMediaCacheMut.mutate()}
+          >
+            Clear Media Cache
+          </Button>
         </div>
       </Card>
 

@@ -156,7 +156,10 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
     let allow_query_token = path == "/ws"
         || path.starts_with("/ws/")
         || path.starts_with("/api/v1/stream/")
-        || path.starts_with("/api/v1/artwork/");
+        || path.starts_with("/api/v1/artwork/")
+        || path.starts_with("/api/v1/media/local-album/")
+        || path.starts_with("/api/v1/media/local-artist/")
+        || path.starts_with("/api/v1/media/cache/");
     let supplied = extract_bearer_token(req.headers()).or_else(|| {
         if allow_query_token {
             extract_query_token(req.uri())
@@ -291,6 +294,28 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::library::fix_album_cover),
         )
         .route("/api/v1/stream/local/{id}", get(routes::library::stream_local_track))
+        // Live Artwork, Artist Video Banners & Persistent Media Cache
+        .route("/api/v1/media/resolve", get(routes::media::resolve_live_media))
+        .route(
+            "/api/v1/media/local-album/{id}",
+            get(routes::media::stream_local_album_media),
+        )
+        .route(
+            "/api/v1/media/local-artist/{id}",
+            get(routes::media::stream_local_artist_media),
+        )
+        .route(
+            "/api/v1/media/cache/{filename}",
+            get(routes::media::stream_cached_media),
+        )
+        .route(
+            "/api/v1/media/cache/stats",
+            get(routes::media::get_media_cache_stats),
+        )
+        .route(
+            "/api/v1/media/cache/clear",
+            post(routes::media::clear_media_cache_handler),
+        )
         // Catalog
         .route("/api/v1/catalog/search", get(routes::catalog::search_catalog))
         .route(

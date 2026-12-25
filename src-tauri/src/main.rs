@@ -6,6 +6,7 @@ mod db;
 mod forensics;
 mod importer;
 mod library;
+mod media_cache;
 mod missing;
 mod server;
 mod soulseek;

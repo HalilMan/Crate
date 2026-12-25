@@ -110,6 +110,8 @@ interface PersistedUiPrefs {
   artistLayout: CollectionLayout;
   cardSize: CardSize;
   reduceMotion: boolean;
+  liveCoversInPlayer: boolean;
+  animatedArtistBanners: boolean;
   dynamicColorMode: PdDynamicColorMode;
   accentSwatch: AccentSwatchId;
   studioTelemetry: boolean;
@@ -141,6 +143,8 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   artistLayout: 'grid',
   cardSize: 'comfortable',
   reduceMotion: false,
+  liveCoversInPlayer: true,
+  animatedArtistBanners: true,
   dynamicColorMode: 'accent',
   accentSwatch: 'crimson',
   studioTelemetry: false,
@@ -266,6 +270,14 @@ function readStoredPrefs(): PersistedUiPrefs {
         : DEFAULT_PREFS.cardSize;
     const reduceMotion =
       typeof parsed.reduceMotion === 'boolean' ? parsed.reduceMotion : DEFAULT_PREFS.reduceMotion;
+    const liveCoversInPlayer =
+      typeof parsed.liveCoversInPlayer === 'boolean'
+        ? parsed.liveCoversInPlayer
+        : DEFAULT_PREFS.liveCoversInPlayer;
+    const animatedArtistBanners =
+      typeof parsed.animatedArtistBanners === 'boolean'
+        ? parsed.animatedArtistBanners
+        : DEFAULT_PREFS.animatedArtistBanners;
     const dynamicColorMode: PdDynamicColorMode =
       parsed.dynamicColorMode === 'off' ||
       parsed.dynamicColorMode === 'accent' ||
@@ -315,6 +327,8 @@ function readStoredPrefs(): PersistedUiPrefs {
       artistLayout,
       cardSize,
       reduceMotion,
+      liveCoversInPlayer,
+      animatedArtistBanners,
       dynamicColorMode,
       accentSwatch,
       studioTelemetry,
@@ -500,6 +514,8 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setArtistLayout: (layout: CollectionLayout) => void;
   setCardSize: (size: CardSize) => void;
   setReduceMotion: (val: boolean) => void;
+  setLiveCoversInPlayer: (val: boolean) => void;
+  setAnimatedArtistBanners: (val: boolean) => void;
   setDynamicColorMode: (mode: PdDynamicColorMode) => void;
   setAccentSwatch: (swatch: AccentSwatchId) => void;
   setDynamicColorSeed: (seedHex: string | null, source?: 'playing' | 'view') => void;
@@ -555,6 +571,8 @@ function persistUpdate(
     artistLayout: patch.artistLayout ?? cur.artistLayout,
     cardSize: patch.cardSize ?? cur.cardSize,
     reduceMotion: patch.reduceMotion ?? cur.reduceMotion,
+    liveCoversInPlayer: patch.liveCoversInPlayer ?? cur.liveCoversInPlayer,
+    animatedArtistBanners: patch.animatedArtistBanners ?? cur.animatedArtistBanners,
     dynamicColorMode: patch.dynamicColorMode ?? cur.dynamicColorMode,
     accentSwatch: patch.accentSwatch ?? cur.accentSwatch,
     studioTelemetry: patch.studioTelemetry ?? cur.studioTelemetry,
@@ -614,6 +632,9 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   setArtistLayout: (artistLayout) => persistUpdate(set, get, { artistLayout }),
   setCardSize: (cardSize) => persistUpdate(set, get, { cardSize }),
   setReduceMotion: (reduceMotion) => persistUpdate(set, get, { reduceMotion }),
+  setLiveCoversInPlayer: (liveCoversInPlayer) => persistUpdate(set, get, { liveCoversInPlayer }),
+  setAnimatedArtistBanners: (animatedArtistBanners) =>
+    persistUpdate(set, get, { animatedArtistBanners }),
   setDynamicColorMode: (dynamicColorMode) => persistUpdate(set, get, { dynamicColorMode }),
   setAccentSwatch: (accentSwatch) => persistUpdate(set, get, { accentSwatch }),
   setDynamicColorSeed: (seedHex, source = 'playing') => {

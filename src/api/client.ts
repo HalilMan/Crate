@@ -12,6 +12,7 @@ import type {
   CatalogArtistDetail,
   CatalogArtistResult,
   CatalogSearchResponse,
+  ClearMediaCacheResult,
   DownloadJob,
   ExploreResponse,
   ForensicsReport,
@@ -22,6 +23,7 @@ import type {
   LocalAlbumSummary,
   LocalArtist,
   LocalTrack,
+  MediaCacheStats,
   MissingDiagnosticsResponse,
   MissingScanResponse,
   PeerReputationItem,
@@ -29,6 +31,7 @@ import type {
   RemotePlayerCommandPayload,
   RemotePlayerReportPayload,
   RemotePlayerState,
+  ResolvedLiveMedia,
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
@@ -447,6 +450,26 @@ export const api = {
     apiFetch<{ removed_files: number; freed_bytes: number }>('/api/v1/system/cleanup-staging', {
       method: 'POST',
     }),
+  resolveLiveMedia: (params: {
+    kind: 'album' | 'artist';
+    local_album_id?: number;
+    local_artist_id?: number;
+    artist?: string;
+    album?: string;
+    title?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('kind', params.kind);
+    if (params.local_album_id != null) qs.set('local_album_id', String(params.local_album_id));
+    if (params.local_artist_id != null) qs.set('local_artist_id', String(params.local_artist_id));
+    if (params.artist) qs.set('artist', params.artist);
+    if (params.album) qs.set('album', params.album);
+    if (params.title) qs.set('title', params.title);
+    return apiFetch<ResolvedLiveMedia>(`/api/v1/media/resolve?${qs.toString()}`);
+  },
+  getMediaCacheStats: () => apiFetch<MediaCacheStats>('/api/v1/media/cache/stats'),
+  clearMediaCache: () =>
+    apiFetch<ClearMediaCacheResult>('/api/v1/media/cache/clear', { method: 'POST' }),
   checkDesktopUpdate: () => apiFetch<UpdaterCheckResponse>('/api/v1/updater/check'),
   installDesktopUpdate: () =>
     apiFetch<{ started: boolean }>('/api/v1/updater/install', { method: 'POST' }),

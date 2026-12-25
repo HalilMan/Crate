@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { api } from '../api/client';
 import { CHANGELOG_RELEASES } from '../data/changelog';
+import { formatMediaCacheBytes } from '../lib/liveMedia';
 import { formatSpeed } from '../state/downloadsUi';
 import {
   CURATED_ACCENT_SWATCHES,
@@ -124,6 +125,10 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     setCardSize,
     reduceMotion,
     setReduceMotion,
+    liveCoversInPlayer,
+    setLiveCoversInPlayer,
+    animatedArtistBanners,
+    setAnimatedArtistBanners,
     dynamicColorMode,
     setDynamicColorMode,
     accentSwatch,
@@ -200,6 +205,11 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     queryFn: api.getPeerReputations,
     enabled: isOpen && activeSection === 'downloads',
   });
+  const { data: mediaCacheStats, refetch: refetchMediaCacheStats } = useQuery({
+    queryKey: ['media-cache-stats'],
+    queryFn: api.getMediaCacheStats,
+    enabled: isOpen && activeSection === 'audio',
+  });
 
   const {
     checking: updateChecking,
@@ -241,11 +251,15 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
   const [confirmResetPeer, setConfirmResetPeer] = useState<string | null>(null);
   const [customTitlebar, setCustomTitlebar] = useState(getInitialCustomTitlebar);
   const [appIcon, setAppIcon] = useState('icon1');
+  const [liveMediaLocal, setLiveMediaLocal] = useState(true);
+  const [liveMediaApple, setLiveMediaApple] = useState(true);
+  const [liveMediaYtdlp, setLiveMediaYtdlp] = useState(false);
 
   const [showToken, setShowToken] = useState(false);
   const [qrSvg, setQrSvg] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [stagingNotice, setStagingNotice] = useState<string | null>(null);
+  const [mediaCacheNotice, setMediaCacheNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<'caddy' | 'code' | 'token' | null>(null);
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [peerSearch, setPeerSearch] = useState('');
@@ -312,6 +326,9 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     setRemoteAccessEnabled(settings.remote_access_enabled);
     setCustomTitlebar(settings.custom_titlebar ?? true);
     setAppIcon(settings.app_icon || 'icon1');
+    setLiveMediaLocal(settings.live_media_local_enabled ?? true);
+    setLiveMediaApple(settings.live_media_apple_enabled ?? true);
+    setLiveMediaYtdlp(settings.live_media_ytdlp_enabled ?? false);
   }, [settings]);
 
   const effectiveRemoteUrl = (remotePublicUrl || pairing?.url || '').trim().replace(/\/+$/, '');
@@ -362,6 +379,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
       qc.invalidateQueries({ queryKey: ['slskd'] });
       qc.invalidateQueries({ queryKey: ['remote-pairing'] });
       qc.invalidateQueries({ queryKey: ['library'] });
+      qc.invalidateQueries({ queryKey: ['live-media'] });
     },
   });
 
@@ -391,6 +409,19 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
       const mb = (res.freed_bytes / (1024 * 1024)).toFixed(1);
       setStagingNotice(`Removed ${res.removed_files} file(s), freed ${mb} MB`);
       window.setTimeout(() => setStagingNotice(null), 4000);
+    },
+  });
+
+  const clearMediaCacheMut = useMutation({
+    mutationFn: api.clearMediaCache,
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['media-cache-stats'] });
+      qc.invalidateQueries({ queryKey: ['live-media'] });
+      void refetchMediaCacheStats();
+      setMediaCacheNotice(
+        `Cleared ${res.removed_files} cached item(s), freed ${formatMediaCacheBytes(res.freed_bytes)}`,
+      );
+      window.setTimeout(() => setMediaCacheNotice(null), 4000);
     },
   });
 
@@ -1787,73 +1818,186 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
 
           {/* 6. AUDIO & STUDIO */}
           {activeSection === 'audio' && (
-            <Card radius="xl" padding="lg" className="space-y-4">
-              <div>
-                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Audio Quality &amp; Mastering DSP</h2>
-                <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                  Control lossless preferences, FFT spectral verification, and source selection.
-                </p>
-              </div>
-
-              <div className="divide-y divide-[var(--pd-hairline)]">
-                <div className="py-2">
-                  <ToggleRow
-                    title="Prefer 24-Bit Hi-Res Masters"
-                    description="Rank verified 24-bit FLAC releases above 16-bit CD rips when available."
-                    checked={preferHires}
-                    onChange={(v) => {
-                      setPreferHires(v);
-                      patchMut.mutate({ prefer_hires_24bit: v, _section: 'audio' });
-                    }}
-                  />
-                </div>
-                <div className="py-2">
-                  <ToggleRow
-                    title="Allow Lossy Fallback (320k MP3)"
-                    description="Fall back to high-bitrate MP3 only when zero lossless peers exist."
-                    checked={allowLossy}
-                    onChange={(v) => {
-                      setAllowLossy(v);
-                      patchMut.mutate({ allow_lossy_fallback: v, _section: 'audio' });
-                    }}
-                  />
-                </div>
-                <div className="py-2">
-                  <ToggleRow
-                    title="Manual Source Selection"
-                    description="Always open the Soulseek candidate picker before starting a download."
-                    checked={manualSource}
-                    onChange={(v) => {
-                      setManualSource(v);
-                      patchMut.mutate({ manual_source_selection: v, _section: 'audio' });
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div className="space-y-5">
+              <Card radius="xl" padding="lg" className="space-y-4">
                 <div>
-                  <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
-                    FFT Forensics Strictness
-                  </p>
-                  <p className="pd-caption text-[var(--pd-ink-2)]">
-                    Smart mode allows warm vintage masters; Strict flags any shelf below 19 kHz.
+                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Audio Quality &amp; Mastering DSP</h2>
+                  <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                    Control lossless preferences, FFT spectral verification, and source selection.
                   </p>
                 </div>
-                <Segmented<'smart' | 'strict'>
-                  size="md"
-                  value={forensicsMode}
-                  onChange={(v) => {
-                    setForensicsMode(v);
-                    patchMut.mutate({ forensics_mode: v, _section: 'audio' });
-                  }}
-                  options={[
-                    { value: 'smart', label: 'Smart' },
-                    { value: 'strict', label: 'Strict' },
-                  ]}
-                />
-              </div>
-            </Card>
+
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Prefer 24-Bit Hi-Res Masters"
+                      description="Rank verified 24-bit FLAC releases above 16-bit CD rips when available."
+                      checked={preferHires}
+                      onChange={(v) => {
+                        setPreferHires(v);
+                        patchMut.mutate({ prefer_hires_24bit: v, _section: 'audio' });
+                      }}
+                    />
+                  </div>
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Allow Lossy Fallback (320k MP3)"
+                      description="Fall back to high-bitrate MP3 only when zero lossless peers exist."
+                      checked={allowLossy}
+                      onChange={(v) => {
+                        setAllowLossy(v);
+                        patchMut.mutate({ allow_lossy_fallback: v, _section: 'audio' });
+                      }}
+                    />
+                  </div>
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Manual Source Selection"
+                      description="Always open the Soulseek candidate picker before starting a download."
+                      checked={manualSource}
+                      onChange={(v) => {
+                        setManualSource(v);
+                        patchMut.mutate({ manual_source_selection: v, _section: 'audio' });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <div>
+                    <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
+                      FFT Forensics Strictness
+                    </p>
+                    <p className="pd-caption text-[var(--pd-ink-2)]">
+                      Smart mode allows warm vintage masters; Strict flags any shelf below 19 kHz.
+                    </p>
+                  </div>
+                  <Segmented<'smart' | 'strict'>
+                    size="md"
+                    value={forensicsMode}
+                    onChange={(v) => {
+                      setForensicsMode(v);
+                      patchMut.mutate({ forensics_mode: v, _section: 'audio' });
+                    }}
+                    options={[
+                      { value: 'smart', label: 'Smart' },
+                      { value: 'strict', label: 'Strict' },
+                    ]}
+                  />
+                </div>
+              </Card>
+
+              <Card radius="xl" padding="lg" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                      Live Artwork &amp; Video Backdrops
+                    </h2>
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                      Looping album covers, artist hero banners, and local media caching.
+                    </p>
+                  </div>
+                  {reduceMotion && (
+                    <Badge tone="warn">Paused by Reduce Motion</Badge>
+                  )}
+                </div>
+
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Live Covers & Videos in Player"
+                      description="Show looping animated covers or video backdrops during playback. Automatically paused when Reduce Motion is enabled."
+                      checked={liveCoversInPlayer}
+                      onChange={setLiveCoversInPlayer}
+                    />
+                  </div>
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Animated Artist Banners"
+                      description="Play subtle looping video banners behind Artist Detail headers. Automatically paused when Reduce Motion is enabled."
+                      checked={animatedArtistBanners}
+                      onChange={setAnimatedArtistBanners}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
+                  className="pt-3 space-y-2"
+                >
+                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Media Sources</p>
+                  <div className="divide-y divide-[var(--pd-hairline)]">
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Local Library Media"
+                        description="Detect cover.mp4/.webm/.gif and banner.mp4/artist.mp4 inside album and artist folders without modifying library files."
+                        checked={liveMediaLocal}
+                        onChange={(v) => {
+                          setLiveMediaLocal(v);
+                          patchMut.mutate({ live_media_local_enabled: v, _section: 'audio' });
+                        }}
+                      />
+                    </div>
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Apple Music Animated Artwork"
+                        description="Look up public animated editorial album and artist loops and cache them locally."
+                        checked={liveMediaApple}
+                        onChange={(v) => {
+                          setLiveMediaApple(v);
+                          patchMut.mutate({ live_media_apple_enabled: v, _section: 'audio' });
+                        }}
+                      />
+                    </div>
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Music Video Backdrops (yt-dlp)"
+                        description={
+                          mediaCacheStats
+                            ? mediaCacheStats.ytdlp_available
+                              ? 'Fetch short muted video backdrops via local yt-dlp (detected on PATH).'
+                              : 'Optional provider via local yt-dlp (not currently installed; safely skipped).'
+                            : 'Optional provider via local yt-dlp if installed on this PC.'
+                        }
+                        checked={liveMediaYtdlp}
+                        onChange={(v) => {
+                          setLiveMediaYtdlp(v);
+                          patchMut.mutate({ live_media_ytdlp_enabled: v, _section: 'audio' });
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
+                  className="flex flex-wrap items-center justify-between gap-3 pt-3"
+                >
+                  <div>
+                    <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
+                      Local Media Cache
+                    </p>
+                    <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
+                      {mediaCacheNotice ??
+                        (mediaCacheStats
+                          ? mediaCacheStats.file_count > 0
+                            ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} across ${mediaCacheStats.file_count} cached ${mediaCacheStats.file_count === 1 ? 'file' : 'files'}`
+                            : 'Empty · Cached loops are stored in app data media-cache/'
+                          : 'Loading cache size…')}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="delete_sweep"
+                    loading={clearMediaCacheMut.isPending}
+                    onClick={() => clearMediaCacheMut.mutate()}
+                  >
+                    Clear Media Cache
+                  </Button>
+                </div>
+              </Card>
+            </div>
           )}
 
           {/* 7. ABOUT & UPDATES */}
