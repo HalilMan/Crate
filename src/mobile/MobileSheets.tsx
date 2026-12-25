@@ -99,7 +99,7 @@ export function MobileActionSheet({
                 act.onSelect();
               }}
               style={{ borderRadius: 'var(--r-md)' }}
-              className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)] disabled:opacity-45"
+              className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-ink-1)] transition-colors active:bg-[var(--pd-surface-3)] disabled:opacity-45"
             >
               <Icon name={act.icon} size={22} className="text-[var(--pd-ink-2)]" />
               <span className="pd-body-md font-medium">{act.label}</span>
@@ -123,7 +123,7 @@ export function MobileActionSheet({
                   act.onSelect();
                 }}
                 style={{ borderRadius: 'var(--r-md)' }}
-                className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-err)] transition-colors hover:bg-[var(--pd-surface-3)] disabled:opacity-45"
+                className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-err)] transition-colors active:bg-[var(--pd-surface-3)] disabled:opacity-45"
               >
                 <Icon name={act.icon} size={22} className="text-[var(--pd-err)]" />
                 <span className="pd-body-md font-medium">{act.label}</span>

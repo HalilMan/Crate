@@ -83,6 +83,7 @@ export function MobilePlayerSheet({
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [dragY, setDragY] = useState(0);
+  const dragYRef = useRef(0);
   const [dragging, setDragging] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const touchRef = useRef<{
@@ -96,6 +97,7 @@ export function MobilePlayerSheet({
 
   useEffect(() => {
     if (!isActive) {
+      dragYRef.current = 0;
       setDragY(0);
       setDragging(false);
       touchRef.current = null;
@@ -205,17 +207,21 @@ export function MobilePlayerSheet({
       }
     }
     const dy = (e.touches[0]?.clientY ?? 0) - cur.startY;
-    setDragY(dy < 0 ? dy * 0.18 : dy);
+    const nextDragY = dy < 0 ? dy * 0.18 : dy;
+    dragYRef.current = nextDragY;
+    setDragY(nextDragY);
   };
 
   const handleTouchEnd = () => {
     const cur = touchRef.current;
     if (!cur) return;
     const wasActive = cur.active;
+    const finalDragY = dragYRef.current;
     const elapsed = Math.max(1, performance.now() - cur.startTime);
-    const velocity = dragY / elapsed;
-    const shouldDismiss = wasActive && (dragY > 110 || (dragY > 40 && velocity > 0.55));
+    const velocity = finalDragY / elapsed;
+    const shouldDismiss = wasActive && (finalDragY > 110 || (finalDragY > 40 && velocity > 0.55));
     touchRef.current = null;
+    dragYRef.current = 0;
     setDragging(false);
     setDragY(0);
     if (shouldDismiss) {
@@ -389,7 +395,7 @@ export function MobilePlayerSheet({
                   onClose();
                   onOpenArtist(displayTrack);
                 }}
-                className="pd-body-md inline-flex min-h-[44px] max-w-full items-center text-left font-medium text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline cursor-pointer"
+                className="pd-body-md inline-flex min-h-[44px] max-w-full items-center text-left font-medium text-[var(--pd-ink-2)] transition-colors active:text-[var(--pd-ink-1)] cursor-pointer"
               >
                 <span className="truncate">{displayTrack.artist}</span>
               </button>
@@ -411,7 +417,7 @@ export function MobilePlayerSheet({
                       onClose();
                       onOpenAlbum(displayTrack);
                     }}
-                    className="pd-caption inline-flex min-h-[44px] max-w-full items-center text-left text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline cursor-pointer"
+                    className="pd-caption inline-flex min-h-[44px] max-w-full items-center text-left text-[var(--pd-ink-3)] transition-colors active:text-[var(--pd-ink-1)] cursor-pointer"
                   >
                     <span className="truncate">{displayTrack.album}</span>
                   </button>
@@ -454,7 +460,7 @@ export function MobilePlayerSheet({
               onClick={() => void handleOpenCert()}
               className={`pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent transition-colors ${
                 canInspectCert
-                  ? 'text-[var(--pd-ink-2)] hover:bg-[var(--pd-surface-2)]/60 hover:text-[var(--pd-ink-1)] cursor-pointer'
+                  ? 'text-[var(--pd-ink-2)] active:bg-[var(--pd-surface-2)]/60 active:text-[var(--pd-ink-1)] cursor-pointer'
                   : 'text-[var(--pd-ink-3)] opacity-35'
               }`}
             >
@@ -469,7 +475,7 @@ export function MobilePlayerSheet({
               type="button"
               aria-label="Previous track"
               onClick={handlePrev}
-              className="pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-2)]/60 cursor-pointer"
+              className="pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent text-[var(--pd-ink-1)] transition-colors active:bg-[var(--pd-surface-2)]/60 cursor-pointer"
             >
               <Icon name="skip_previous" size={28} filled />
             </button>
@@ -483,7 +489,7 @@ export function MobilePlayerSheet({
                 color: 'var(--pd-accent-ink)',
                 boxShadow: '0 8px 24px var(--pd-accent-glow)',
               }}
-              className="pd-press inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full cursor-pointer hover:brightness-110"
+              className="pd-press inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full cursor-pointer active:brightness-95"
             >
               <Icon name={playing ? 'pause' : 'play_arrow'} size={36} filled />
             </button>
@@ -495,7 +501,7 @@ export function MobilePlayerSheet({
               onClick={nextTrack}
               className={`pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent transition-colors ${
                 hasNext
-                  ? 'text-[var(--pd-ink-1)] hover:bg-[var(--pd-surface-2)]/60 cursor-pointer'
+                  ? 'text-[var(--pd-ink-1)] active:bg-[var(--pd-surface-2)]/60 cursor-pointer'
                   : 'text-[var(--pd-ink-3)] opacity-35'
               }`}
             >
@@ -506,7 +512,7 @@ export function MobilePlayerSheet({
               type="button"
               aria-label="Stop playback"
               onClick={handleStop}
-              className="pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)]/60 hover:text-[var(--pd-ink-1)] cursor-pointer"
+              className="pd-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-transparent text-[var(--pd-ink-2)] transition-colors active:bg-[var(--pd-surface-2)]/60 active:text-[var(--pd-ink-1)] cursor-pointer"
             >
               <Icon name="stop" size={28} filled />
             </button>

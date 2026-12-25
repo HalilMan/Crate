@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type {
@@ -42,6 +42,74 @@ type CatalogSort = 'relevance' | 'newest' | 'title';
 type PeerCodecFilter = 'all' | 'flac' | 'hires' | 'lossy';
 type PeerSort = 'best' | 'speed' | 'size';
 
+function ArtistAvatar({
+  src,
+  alt,
+  sizeClass = 'w-full',
+  fallbackIconSize = 28,
+}: {
+  src?: string | null;
+  alt: string;
+  sizeClass?: string;
+  fallbackIconSize?: number;
+}) {
+  return (
+    <div
+      style={{ borderRadius: 'var(--r-pill)' }}
+      className={`relative aspect-square shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)] ${sizeClass}`}
+    >
+      <CoverImage
+        src={src}
+        alt={alt}
+        radius="pill"
+        fallbackIconName="person"
+        fallbackIconSize={fallbackIconSize}
+        className="aspect-square h-full w-full rounded-full object-cover overflow-hidden"
+        fallbackClassName="flex aspect-square h-full w-full items-center justify-center rounded-full overflow-hidden bg-[var(--pd-surface-3)] text-[var(--pd-ink-3)]"
+      />
+    </div>
+  );
+}
+
+function useInfiniteBatch(
+  totalCount: number,
+  initialCount: number,
+  step: number,
+  enabled: boolean,
+  resetKey: string,
+) {
+  const [visibleCount, setVisibleCount] = useState(initialCount);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(initialCount);
+  }, [resetKey, initialCount]);
+
+  const hasMore = enabled && visibleCount < totalCount;
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(totalCount, prev + step));
+        }
+      },
+      { rootMargin: '240px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, totalCount, step]);
+
+  return {
+    visibleCount: enabled ? Math.min(visibleCount, totalCount) : totalCount,
+    hasMore,
+    sentinelRef,
+  };
+}
+
 function DigFilterChip({
   active,
   label,
@@ -65,7 +133,7 @@ function DigFilterChip({
         color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
       }}
       className={`pd-press pd-body-sm inline-flex min-h-[44px] items-center whitespace-nowrap px-3.5 cursor-pointer transition-colors ${
-        active ? 'font-semibold' : 'font-medium hover:text-[var(--pd-ink-1)]'
+        active ? 'font-semibold' : 'font-medium active:text-[var(--pd-ink-1)]'
       }`}
     >
       {label}
@@ -531,34 +599,28 @@ export function MobileDigTab({
       ? catalogSection !== 'all' || catalogReleaseType !== 'all' || catalogSort !== 'relevance'
       : peerCodec !== 'all' || peerOpenOnly || peerSort !== 'best';
 
-  const activeFilterSummary = useMemo(() => {
-    if (effectiveMode === 'catalog') {
-      const parts: string[] = [];
-      if (catalogSection !== 'all') {
-        parts.push(
-          catalogSection === 'artists'
-            ? 'Artists'
-            : catalogSection === 'albums'
-              ? 'Releases'
-              : 'Tracks',
-        );
-      }
-      if (catalogReleaseType !== 'all') {
-        parts.push(catalogReleaseType === 'album' ? 'Albums' : 'Singles & EPs');
-      }
-      if (catalogSort !== 'relevance') {
-        parts.push(catalogSort === 'newest' ? 'Newest' : 'A–Z');
-      }
-      return parts.length ? parts.join(' · ') : 'All results';
-    }
-    const parts: string[] = [];
-    if (peerCodec !== 'all') {
-      parts.push(peerCodec === 'flac' ? 'FLAC' : peerCodec === 'hires' ? 'Hi-Res' : 'Lossy');
-    }
-    if (peerOpenOnly) parts.push('Open slots');
-    if (peerSort !== 'best') parts.push(peerSort === 'speed' ? 'Fastest' : 'Largest');
-    return parts.length ? parts.join(' · ') : 'All peers';
-  }, [effectiveMode, catalogSection, catalogReleaseType, catalogSort, peerCodec, peerOpenOnly, peerSort]);
+  const batchResetKey = `${submitted.trim().toLowerCase()}|${catalogSection}|${catalogReleaseType}|${catalogSort}|${digLayout}`;
+  const artistsBatch = useInfiniteBatch(
+    data?.artists.length ?? 0,
+    20,
+    20,
+    catalogSection === 'artists',
+    batchResetKey,
+  );
+  const albumsBatch = useInfiniteBatch(
+    filteredAlbums.length,
+    20,
+    20,
+    catalogSection === 'albums',
+    batchResetKey,
+  );
+  const tracksBatch = useInfiniteBatch(
+    filteredTracks.length,
+    25,
+    25,
+    catalogSection === 'tracks',
+    batchResetKey,
+  );
 
   const resetFilters = () => {
     if (effectiveMode === 'catalog') {
@@ -702,7 +764,15 @@ export function MobileDigTab({
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => setCatalogSection(item.value)}
+                      onClick={() =>
+                        setCatalogSection((prev) =>
+                          item.value === 'all'
+                            ? 'all'
+                            : prev === item.value
+                              ? 'all'
+                              : item.value,
+                        )
+                      }
                       className="group inline-flex shrink-0 cursor-pointer items-center py-1.5"
                     >
                       <span
@@ -717,7 +787,7 @@ export function MobileDigTab({
                           color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
                         }}
                         className={`pd-press inline-flex h-8 items-center whitespace-nowrap px-3 text-[12px] leading-none transition-colors ${
-                          active ? 'font-semibold' : 'font-medium group-hover:text-[var(--pd-ink-1)]'
+                          active ? 'font-semibold' : 'font-medium'
                         }`}
                       >
                         {item.label}
@@ -776,35 +846,13 @@ export function MobileDigTab({
                         color: item.active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
                       }}
                       className={`pd-press inline-flex h-8 items-center whitespace-nowrap px-3 text-[12px] leading-none transition-colors ${
-                        item.active
-                          ? 'font-semibold'
-                          : 'font-medium group-hover:text-[var(--pd-ink-1)]'
+                        item.active ? 'font-semibold' : 'font-medium'
                       }`}
                     >
                       {item.label}
                     </span>
                   </button>
                 ))}
-          </div>
-        )}
-
-        {/* Dismissible active filter pill — ONLY rendered when a filter/sort is actually active */}
-        {hasActiveFilter && (
-          <div className="flex items-center">
-            <button
-              type="button"
-              onClick={resetFilters}
-              aria-label={`Clear active filters: ${activeFilterSummary}`}
-              style={{
-                borderRadius: 'var(--r-pill)',
-                backgroundColor: 'var(--pd-accent-soft)',
-                color: 'var(--pd-accent)',
-              }}
-              className="pd-press pd-micro inline-flex min-h-[32px] items-center gap-1.5 px-3 py-1"
-            >
-              <span>{activeFilterSummary}</span>
-              <Icon name="close" size={14} />
-            </button>
           </div>
         )}
       </form>
@@ -843,7 +891,7 @@ export function MobileDigTab({
                       borderRadius: 'var(--r-pill)',
                       color: 'var(--pd-ink-1)',
                     }}
-                    className="pd-press pd-body-sm inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 transition-colors hover:bg-[var(--pd-surface-3)]"
+                    className="pd-press pd-body-sm inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 transition-colors active:bg-[var(--pd-surface-3)]"
                   >
                     <Icon name="history" size={16} className="text-[var(--pd-ink-3)]" />
                     <span>{term}</span>
@@ -937,12 +985,11 @@ export function MobileDigTab({
                       }
                       className="pd-press flex min-h-[58px] w-full items-center gap-3 py-2 text-left"
                     >
-                      <CoverImage
+                      <ArtistAvatar
                         src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`)}
                         alt={ar.display_name}
-                        radius="pill"
-                        fallbackIconName="person"
-                        className="aspect-square h-11 w-11 shrink-0 rounded-full overflow-hidden"
+                        sizeClass="h-11 w-11"
+                        fallbackIconSize={20}
                       />
                       <div className="min-w-0 flex-1">
                         <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
@@ -964,12 +1011,11 @@ export function MobileDigTab({
                       }
                       className="pd-press flex min-w-0 flex-col items-center text-center"
                     >
-                      <CoverImage
+                      <ArtistAvatar
                         src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`)}
                         alt={ar.display_name}
-                        radius="pill"
-                        fallbackIconName="person"
-                        className="aspect-square w-full rounded-full overflow-hidden"
+                        sizeClass="w-full"
+                        fallbackIconSize={32}
                       />
                       <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
                         {ar.display_name}
@@ -1027,110 +1073,221 @@ export function MobileDigTab({
             data.artists.length > 0 &&
             isOnline && (
               <section className="space-y-3">
-                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h3>
-                <div
-                  ref={artistsRail.railRef}
-                  {...artistsRail.railHandlers}
-                  style={artistsRail.railStyle}
-                  className="pd-scrollbar-none -mx-4 flex scroll-pl-4 scroll-pr-4 gap-4 overflow-x-auto px-4 pb-1"
-                >
-                  {data.artists.map((ar) => (
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h3>
+                  {catalogSection === 'all' && data.artists.length > 3 && (
                     <button
-                      key={ar.id}
                       type="button"
-                      onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
-                      className="pd-press flex w-[116px] shrink-0 flex-col items-center text-center"
+                      onClick={() => setCatalogSection('artists')}
+                      className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
                     >
-                      <CoverImage
-                        src={ar.image_url}
-                        alt={ar.name}
-                        radius="pill"
-                        fallbackIconName="person"
-                        className="aspect-square h-[108px] w-[108px] shrink-0 rounded-full overflow-hidden"
-                      />
-                      <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
-                        {ar.name}
-                      </p>
+                      <span>Show all Artists</span>
+                      <Icon name="chevron_right" size={16} />
                     </button>
-                  ))}
+                  )}
                 </div>
-              </section>
-            )}
 
-          {(catalogSection === 'all' || catalogSection === 'albums') &&
-            filteredAlbums.length > 0 && (
-              <section className="space-y-3">
-                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Releases</h3>
-                {digLayout === 'list' ? (
-                  <div className="divide-y divide-[var(--pd-hairline)]">
-                    {filteredAlbums.slice(0, 12).map((al) => (
+                {catalogSection === 'all' ? (
+                  <div
+                    ref={artistsRail.railRef}
+                    {...artistsRail.railHandlers}
+                    style={artistsRail.railStyle}
+                    className="pd-scrollbar-none -mx-4 flex scroll-pl-4 scroll-pr-4 gap-4 overflow-x-auto px-4 pb-1"
+                  >
+                    {data.artists.map((ar) => (
                       <button
-                        key={`${al.provider}-${al.id}`}
+                        key={ar.id}
                         type="button"
-                        onClick={() => openAlbum(al)}
-                        className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
+                        onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                        className="pd-press flex w-[116px] shrink-0 flex-col items-center text-center"
                       >
-                        <CoverImage
-                          src={al.cover_url}
-                          alt={al.title}
-                          radius="sm"
-                          className="h-12 w-12 shrink-0"
+                        <ArtistAvatar
+                          src={ar.image_url}
+                          alt={ar.name}
+                          sizeClass="h-[108px] w-[108px]"
+                          fallbackIconSize={32}
                         />
-                        <div className="min-w-0 flex-1">
-                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                            {al.title}
-                          </p>
-                          <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                            {[
-                              al.artist_name,
-                              al.release_date?.slice(0, 4),
-                              al.release_type
-                                ? al.release_type.toUpperCase() === 'EP'
-                                  ? 'EP'
-                                  : al.release_type.charAt(0).toUpperCase() +
-                                    al.release_type.slice(1)
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        </div>
-                        <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-                    {filteredAlbums.slice(0, 8).map((al) => (
-                      <button
-                        key={`${al.provider}-${al.id}`}
-                        type="button"
-                        onClick={() => openAlbum(al)}
-                        className="pd-press min-w-0 text-left"
-                      >
-                        <CoverImage
-                          src={al.cover_url}
-                          alt={al.title}
-                          radius="md"
-                          className="aspect-square w-full"
-                        />
-                        <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                          {al.title}
+                        <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
+                          {ar.name}
                         </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">{al.artist_name}</p>
                       </button>
                     ))}
                   </div>
+                ) : digLayout === 'list' ? (
+                  <>
+                    <div className="divide-y divide-[var(--pd-hairline)]">
+                      {data.artists.slice(0, artistsBatch.visibleCount).map((ar) => (
+                        <button
+                          key={ar.id}
+                          type="button"
+                          onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                          className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
+                        >
+                          <ArtistAvatar
+                            src={ar.image_url}
+                            alt={ar.name}
+                            sizeClass="h-12 w-12"
+                            fallbackIconSize={22}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                              {ar.name}
+                            </p>
+                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">Artist</p>
+                          </div>
+                          <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
+                        </button>
+                      ))}
+                    </div>
+                    {artistsBatch.hasMore && (
+                      <div ref={artistsBatch.sentinelRef} className="h-6 w-full" aria-hidden="true" />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+                      {data.artists.slice(0, artistsBatch.visibleCount).map((ar) => (
+                        <button
+                          key={ar.id}
+                          type="button"
+                          onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                          className="pd-press flex min-w-0 flex-col items-center text-center"
+                        >
+                          <ArtistAvatar
+                            src={ar.image_url}
+                            alt={ar.name}
+                            sizeClass="w-full"
+                            fallbackIconSize={32}
+                          />
+                          <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
+                            {ar.name}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                    {artistsBatch.hasMore && (
+                      <div ref={artistsBatch.sentinelRef} className="h-6 w-full" aria-hidden="true" />
+                    )}
+                  </>
                 )}
               </section>
             )}
 
+          {(catalogSection === 'all' || catalogSection === 'albums') &&
+            filteredAlbums.length > 0 &&
+            (() => {
+              const overviewAlbumLimit = digLayout === 'list' ? 2 : 4;
+              const visibleAlbums =
+                catalogSection === 'all'
+                  ? filteredAlbums.slice(0, overviewAlbumLimit)
+                  : filteredAlbums.slice(0, albumsBatch.visibleCount);
+              return (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Releases</h3>
+                    {catalogSection === 'all' && filteredAlbums.length > overviewAlbumLimit && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSection('albums')}
+                        className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                      >
+                        <span>Show all Releases</span>
+                        <Icon name="chevron_right" size={16} />
+                      </button>
+                    )}
+                  </div>
+                  {digLayout === 'list' ? (
+                    <div className="divide-y divide-[var(--pd-hairline)]">
+                      {visibleAlbums.map((al) => (
+                        <button
+                          key={`${al.provider}-${al.id}`}
+                          type="button"
+                          onClick={() => openAlbum(al)}
+                          className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
+                        >
+                          <CoverImage
+                            src={al.cover_url}
+                            alt={al.title}
+                            radius="sm"
+                            className="h-12 w-12 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                              {al.title}
+                            </p>
+                            <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                              {[
+                                al.artist_name,
+                                al.release_date?.slice(0, 4),
+                                al.release_type
+                                  ? al.release_type.toUpperCase() === 'EP'
+                                    ? 'EP'
+                                    : al.release_type.charAt(0).toUpperCase() +
+                                      al.release_type.slice(1)
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          </div>
+                          <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                      {visibleAlbums.map((al) => (
+                        <button
+                          key={`${al.provider}-${al.id}`}
+                          type="button"
+                          onClick={() => openAlbum(al)}
+                          className="pd-press min-w-0 text-left"
+                        >
+                          <CoverImage
+                            src={al.cover_url}
+                            alt={al.title}
+                            radius="md"
+                            className="aspect-square w-full"
+                          />
+                          <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
+                            {al.title}
+                          </p>
+                          <p className="pd-caption truncate text-[var(--pd-ink-2)]">{al.artist_name}</p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {catalogSection === 'albums' && albumsBatch.hasMore && (
+                    <div ref={albumsBatch.sentinelRef} className="h-6 w-full" aria-hidden="true" />
+                  )}
+                </section>
+              );
+            })()}
+
           {(catalogSection === 'all' || catalogSection === 'tracks') &&
-            filteredTracks.length > 0 && (
-              <section className="space-y-2">
-                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Tracks</h3>
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {filteredTracks.map((tr) => {
+            filteredTracks.length > 0 &&
+            (() => {
+              const visibleTracks =
+                catalogSection === 'all'
+                  ? filteredTracks.slice(0, 5)
+                  : filteredTracks.slice(0, tracksBatch.visibleCount);
+              return (
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Tracks</h3>
+                    {catalogSection === 'all' && filteredTracks.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSection('tracks')}
+                        className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                      >
+                        <span>Show all Tracks</span>
+                        <Icon name="chevron_right" size={16} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="divide-y divide-[var(--pd-hairline)]">
+                    {visibleTracks.map((tr) => {
                     const job = isOnline
                       ? findJobForTrack(jobs, {
                           catalogTrackId: tr.id,
@@ -1267,9 +1424,13 @@ export function MobileDigTab({
                       </DigLongPressRow>
                     );
                   })}
-                </div>
-              </section>
-            )}
+                  </div>
+                  {catalogSection === 'tracks' && tracksBatch.hasMore && (
+                    <div ref={tracksBatch.sentinelRef} className="h-6 w-full" aria-hidden="true" />
+                  )}
+                </section>
+              );
+            })()}
         </div>
       )}
 

@@ -196,6 +196,7 @@ export function MiniPlayerBar({
   hidden?: boolean;
 } = {}) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const switchingSrcRef = useRef(false);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
   const lastTrackRef = useRef<PlayerTrack | null>(null);
   const swipeTouchRef = useRef<{
@@ -204,6 +205,7 @@ export function MiniPlayerBar({
     axis: 'none' | 'x' | 'y';
     moved: boolean;
   } | null>(null);
+  const swipeOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const suppressTapRef = useRef(false);
   const [swipeOffset, setSwipeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [swiping, setSwiping] = useState(false);
@@ -269,19 +271,44 @@ export function MiniPlayerBar({
     const audio = audioRef.current;
     if (!audio) return;
     if (!current) {
+      switchingSrcRef.current = true;
       audio.pause();
+      audio.currentTime = 0;
+      if (audio.hasAttribute('src')) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
+      switchingSrcRef.current = false;
       return;
     }
     const resolved = mediaUrl(current.srcUrl) ?? current.srcUrl;
-    if (audio.src !== new URL(resolved, window.location.origin).href) {
+    const targetHref = new URL(resolved, window.location.origin).href;
+    const isNewSrc = audio.src !== targetHref;
+    if (isNewSrc) {
+      switchingSrcRef.current = true;
       audio.src = resolved;
     }
     audio.volume = volume;
     audio.muted = muted;
     if (playing) {
-      audio.play().catch(() => setPlaying(false));
+      if (audio.paused || isNewSrc) {
+        audio
+          .play()
+          .then(() => {
+            switchingSrcRef.current = false;
+          })
+          .catch(() => {
+            switchingSrcRef.current = false;
+            setPlaying(false);
+          });
+      } else {
+        switchingSrcRef.current = false;
+      }
     } else {
-      audio.pause();
+      switchingSrcRef.current = false;
+      if (!audio.paused) {
+        audio.pause();
+      }
     }
   }, [current, playing, setPlaying]);
 
@@ -298,22 +325,49 @@ export function MiniPlayerBar({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [mounted]);
+  }, [mounted, hidden, compact]);
 
+  // Keep <audio> mounted at a fixed root position across hidden/mounted/compact changes
+  // so opening or swiping down MobilePlayerSheet NEVER unmounts or pauses playback.
   const audioEl = (
     <audio
       ref={audioRef}
       className="hidden"
+      onPlay={() => {
+        switchingSrcRef.current = false;
+        const st = usePlayerStore.getState();
+        if (st.current && !st.playing) {
+          st.setPlaying(true);
+        }
+      }}
+      onPause={(e) => {
+        const el = e.currentTarget;
+        if (el.ended || switchingSrcRef.current) return;
+        const st = usePlayerStore.getState();
+        if (st.current && st.playing) {
+          st.setPlaying(false);
+        }
+      }}
+      onLoadedMetadata={(e) =>
+        setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
+      }
+      onDurationChange={(e) =>
+        setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
+      }
       onTimeUpdate={(e) => setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)}
       onEnded={() => {
-        if (queue.length > 1 && queueIndex >= 0 && queueIndex < queue.length - 1) nextTrack();
-        else setPlaying(false);
+        const st = usePlayerStore.getState();
+        if (st.queue.length > 1 && st.queueIndex >= 0 && st.queueIndex < st.queue.length - 1) {
+          st.nextTrack();
+        } else {
+          st.setPlaying(false);
+        }
       }}
     />
   );
 
   if (hidden || !mounted || !displayTrack) {
-    return audioEl;
+    return <>{audioEl}</>;
   }
 
   const effectiveVol = muted ? 0 : volume;
@@ -363,26 +417,32 @@ export function MiniPlayerBar({
         }
       }
       if (cur.axis === 'x') {
-        setSwipeOffset({ x: Math.max(-96, Math.min(96, rawDx)), y: 0 });
+        const next = { x: Math.max(-96, Math.min(96, rawDx)), y: 0 };
+        swipeOffsetRef.current = next;
+        setSwipeOffset(next);
       } else if (cur.axis === 'y' && rawDy > 0) {
-        setSwipeOffset({ x: 0, y: Math.min(84, rawDy) });
+        const next = { x: 0, y: Math.min(84, rawDy) };
+        swipeOffsetRef.current = next;
+        setSwipeOffset(next);
       }
     };
 
     const handleCompactTouchEnd = () => {
       const cur = swipeTouchRef.current;
+      const latestOffset = swipeOffsetRef.current;
       swipeTouchRef.current = null;
+      swipeOffsetRef.current = { x: 0, y: 0 };
       setSwiping(false);
       if (cur?.moved) {
         suppressTapRef.current = true;
       }
       if (cur?.axis === 'x') {
-        if (swipeOffset.x < -48 && hasNext) {
+        if (latestOffset.x < -48 && hasNext) {
           nextTrack();
-        } else if (swipeOffset.x > 48) {
+        } else if (latestOffset.x > 48) {
           handlePrev();
         }
-      } else if (cur?.axis === 'y' && swipeOffset.y > 44) {
+      } else if (cur?.axis === 'y' && latestOffset.y > 44) {
         stop();
       }
       setSwipeOffset({ x: 0, y: 0 });
@@ -397,16 +457,17 @@ export function MiniPlayerBar({
     };
 
     return (
-      <div
-        style={{
-          bottom:
-            'calc(var(--p1a-nav-h, 68px) + var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + var(--p1a-mini-gap, 8px))',
-          left: 'var(--p1a-gutter, 16px)',
-          right: 'var(--p1a-gutter, 16px)',
-        }}
-        className="pointer-events-none fixed z-30 flex justify-center"
-      >
+      <>
         {audioEl}
+        <div
+          style={{
+            bottom:
+              'calc(var(--p1a-nav-h, 68px) + var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + var(--p1a-mini-gap, 8px))',
+            left: 'var(--p1a-gutter, 16px)',
+            right: 'var(--p1a-gutter, 16px)',
+          }}
+          className="pointer-events-none fixed z-30 flex justify-center"
+        >
         <div
           onTouchStart={handleCompactTouchStart}
           onTouchMove={handleCompactTouchMove}
@@ -515,13 +576,15 @@ export function MiniPlayerBar({
             />
           </div>
         </div>
-      </div>
+        </div>
+      </>
     );
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center">
+    <>
       {audioEl}
+      <div className="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center">
 
       <div
         style={{
@@ -783,6 +846,7 @@ export function MiniPlayerBar({
           />
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

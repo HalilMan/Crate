@@ -310,9 +310,14 @@ pre,
   font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
 }
 
-.pd-icon-hover-fill:hover .pd-icon,
 .pd-icon-hover-fill:focus-visible .pd-icon {
   font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pd-icon-hover-fill:hover .pd-icon {
+    font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -342,9 +347,14 @@ pre,
 }
 
 .p1a-shell {
+  -webkit-tap-highlight-color: transparent;
   transition:
     background-color 320ms var(--pd-ease-decel),
     color 320ms var(--pd-ease-decel);
+}
+
+.p1a-shell * {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .p1a-shell header {
@@ -505,8 +515,14 @@ pre,
     box-shadow var(--pd-dur-decel) var(--pd-ease-decel);
 }
 
-.pd-highlight-card:hover {
-  transform: translateY(-3px) scale(1.01);
+@media (hover: hover) and (pointer: fine) {
+  .pd-highlight-card:hover {
+    transform: translateY(-3px) scale(1.01);
+  }
+}
+
+.p1a-shell .pd-highlight-card:hover {
+  transform: none;
 }
 
 @keyframes pd-spring-pop {
@@ -722,23 +738,25 @@ input[type="number"]::-webkit-outer-spin-button,
   background-color: var(--pd-surface-3);
 }
 
-.pd-btn-secondary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--pd-surface-3) 86%, var(--pd-ink-1) 14%);
-}
-
-.pd-glass-row:hover,
-.pd1-root .pd-glass-row:hover {
-  background-color: var(--pd-glass-hover);
-}
-
 .pd-sidebar-item {
   background-color: transparent;
   color: var(--pd-ink-2);
 }
 
-.pd-sidebar-item:hover {
-  background-color: var(--pd-surface-2);
-  color: var(--pd-ink-1);
+@media (hover: hover) and (pointer: fine) {
+  .pd-btn-secondary:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--pd-surface-3) 86%, var(--pd-ink-1) 14%);
+  }
+
+  .pd-glass-row:hover,
+  .pd1-root .pd-glass-row:hover {
+    background-color: var(--pd-glass-hover);
+  }
+
+  .pd-sidebar-item:hover {
+    background-color: var(--pd-surface-2);
+    color: var(--pd-ink-1);
+  }
 }
 
 .pd-sidebar-item[data-active="true"] {
@@ -783,10 +801,16 @@ input[type="number"]::-webkit-outer-spin-button,
     background-color 140ms ease;
 }
 
-.pd-range:hover::-webkit-slider-thumb,
 .pd-range:active::-webkit-slider-thumb {
   background: var(--pd-accent);
   transform: scale(1.15);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pd-range:hover::-webkit-slider-thumb {
+    background: var(--pd-accent);
+    transform: scale(1.15);
+  }
 }
 
 .pd-range::-moz-range-track {
@@ -813,10 +837,16 @@ input[type="number"]::-webkit-outer-spin-button,
     background-color 140ms ease;
 }
 
-.pd-range:hover::-moz-range-thumb,
 .pd-range:active::-moz-range-thumb {
   background: var(--pd-accent);
   transform: scale(1.15);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pd-range:hover::-moz-range-thumb {
+    background: var(--pd-accent);
+    transform: scale(1.15);
+  }
 }
 
 /* Reduce Motion (OS preference OR manual PD1 toggle via data-pd-reduce-motion="true") */

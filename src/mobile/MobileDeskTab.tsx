@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
@@ -185,6 +185,12 @@ export function MobileDeskTab({
   const [rotationSeed, setRotationSeed] = useState<number>(() => getSessionRotationSeed());
 
   const highlightsRail = useElasticRail();
+  const highlightsNodeRef = useRef<HTMLDivElement | null>(null);
+  const highlightsUserInteractedRef = useRef(false);
+  const setHighlightsRailRef = (el: HTMLDivElement | null) => {
+    highlightsNodeRef.current = el;
+    highlightsRail.railRef(el);
+  };
   const recommendedRail = useElasticRail();
   const dropsRail = useElasticRail();
 
@@ -534,6 +540,31 @@ export function MobileDeskTab({
     return cards;
   }, [radar, missing, stats, recentAlbums, rotationSeed]);
 
+  const highlightsSignature = useMemo(
+    () => highlights.map((c) => c.key).join('|'),
+    [highlights],
+  );
+
+  useEffect(() => {
+    highlightsUserInteractedRef.current = false;
+  }, [rotationSeed]);
+
+  // Keep Card 1 first on initial mount and async card hydration (until the user touches/scrolls)
+  useLayoutEffect(() => {
+    if (highlightsUserInteractedRef.current) return;
+    const el = highlightsNodeRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    const raf = window.requestAnimationFrame(() => {
+      if (highlightsUserInteractedRef.current) return;
+      const node = highlightsNodeRef.current;
+      if (node && node.scrollLeft !== 0) {
+        node.scrollLeft = 0;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [highlightsSignature]);
+
   const recommendedAlbums = useMemo(() => {
     const raw = recommendations?.recommended ?? [];
     if (raw.length <= 1) return raw;
@@ -711,8 +742,18 @@ export function MobileDeskTab({
           {highlights.length > 0 && (
             <section className="space-y-3">
               <div
-                ref={highlightsRail.railRef}
+                ref={setHighlightsRailRef}
                 {...highlightsRail.railHandlers}
+                onTouchStart={(e) => {
+                  highlightsUserInteractedRef.current = true;
+                  highlightsRail.railHandlers.onTouchStart(e);
+                }}
+                onPointerDown={() => {
+                  highlightsUserInteractedRef.current = true;
+                }}
+                onWheel={() => {
+                  highlightsUserInteractedRef.current = true;
+                }}
                 style={{ ...highlightsRail.railStyle, overflowAnchor: 'none' }}
                 className="pd-scrollbar-none -mx-4 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
               >

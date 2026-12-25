@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* Scope all Tailwind hover: utilities strictly to fine-pointer hover-capable devices so Android/touch taps never stick */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 @theme {
   /* Crate v2 surface, line, ink & semantic tokens */
   --color-surface-0: var(--crate-surface-0);
