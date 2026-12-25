@@ -33,6 +33,7 @@ import {
 import { MobileDeckTab } from './MobileDeckTab';
 import { MobileDeskTab } from './MobileDeskTab';
 import { MobileDigTab } from './MobileDigTab';
+import { MobileExploreView } from './MobileExploreView';
 import { initMobileNative, notifyMobile } from './mobileNative';
 import { MobilePlayerSheet } from './MobilePlayerSheet';
 import {
@@ -87,6 +88,7 @@ class MobileViewErrorBoundary extends Component<
 
 type MobileView =
   | { tab: 'desk' }
+  | { tab: 'explore' }
   | { tab: 'dig' }
   | { tab: 'shelf'; sub: MobileShelfSub }
   | { tab: 'deck' }
@@ -109,6 +111,8 @@ function viewHeaderTitle(view: MobileView): string {
   switch (view.tab) {
     case 'desk':
       return 'Home';
+    case 'explore':
+      return 'Explore';
     case 'dig':
       return 'Search';
     case 'shelf':
@@ -654,12 +658,26 @@ export function MobileShell() {
               <MobileDeskTab
                 scrollRef={mainScrollRef}
                 onSwitchTab={switchRootTab}
+                onOpenExplore={() => pushView({ tab: 'explore' })}
                 onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
                 onOpenCatalogAlbum={(provider, id, localAlbumId) =>
                   pushView({ tab: 'album_catalog', provider, id, localAlbumId })
                 }
                 onOpenCert={setCertTarget}
                 onOpenSettings={openSettings}
+              />
+            )}
+            {currentView.tab === 'explore' && (
+              <MobileExploreView
+                scrollRef={mainScrollRef}
+                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                }
+                onOpenCatalogArtist={(provider, id) =>
+                  pushView({ tab: 'artist_catalog', provider, id })
+                }
+                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                onOpenSearch={() => switchRootTab('dig')}
               />
             )}
             {currentView.tab === 'dig' && (

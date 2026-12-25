@@ -140,3 +140,53 @@ CREATE TABLE IF NOT EXISTS import_history (
     imported_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_import_history_job ON import_history(job_id);
+
+CREATE TABLE IF NOT EXISTS play_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_title TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    artist_key TEXT NOT NULL,
+    album_title TEXT NOT NULL DEFAULT '',
+    album_key TEXT NOT NULL DEFAULT '',
+    local_track_id INTEGER,
+    local_album_id INTEGER,
+    local_artist_id INTEGER,
+    catalog_provider TEXT,
+    catalog_album_id TEXT,
+    catalog_artist_id TEXT,
+    duration_listened_ms INTEGER NOT NULL DEFAULT 0,
+    track_duration_ms INTEGER,
+    source TEXT NOT NULL DEFAULT 'local',
+    played_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_play_events_played_at ON play_events(played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_play_events_artist_key ON play_events(artist_key, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_play_events_album_key ON play_events(album_key, played_at DESC);
+
+CREATE TABLE IF NOT EXISTS artist_affinity (
+    artist_key TEXT PRIMARY KEY,
+    artist_name TEXT NOT NULL,
+    local_artist_id INTEGER,
+    catalog_provider TEXT,
+    catalog_artist_id TEXT,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    total_ms INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artist_affinity_score ON artist_affinity(play_count DESC, last_played_at DESC);
+
+CREATE TABLE IF NOT EXISTS album_affinity (
+    album_key TEXT PRIMARY KEY,
+    album_title TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    artist_key TEXT NOT NULL,
+    local_album_id INTEGER,
+    catalog_provider TEXT,
+    catalog_album_id TEXT,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    total_ms INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_album_affinity_score ON album_affinity(play_count DESC, last_played_at DESC);

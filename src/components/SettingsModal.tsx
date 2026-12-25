@@ -9,6 +9,8 @@ import {
   UI_ZOOM_STEPS,
   useUiPrefsStore,
   type CardSize,
+  type HomeRecentCols,
+  type HomeSectionId,
   type PdDynamicColorMode,
   type SettingsTab,
   type ShelfViewMode,
@@ -63,6 +65,13 @@ const SIDEBAR_LABELS: Record<SidebarNavId, { label: string; icon: string; desc: 
   wanted: { label: 'Wanted', icon: 'playlist_add', desc: 'Missing tracks and new drops from followed artists' },
   mastering: { label: 'Mastering', icon: 'graphic_eq', desc: 'FFT forensics and lossless upgrade hunt' },
   downloads: { label: 'Downloads', icon: 'download', desc: 'Live transfer queue and completed imports' },
+};
+
+const HOME_SECTION_LABELS: Record<HomeSectionId, { label: string; icon: string; desc: string }> = {
+  highlights: { label: 'Highlights', icon: 'auto_awesome', desc: 'Editorial spotlight cards from your library and drops' },
+  recent: { label: 'Recently Added', icon: 'album', desc: 'Your newest albums on disk' },
+  recommended: { label: 'Recommended For You', icon: 'explore', desc: 'Personalized discovery from your listening & library' },
+  finish: { label: 'Finish These Records', icon: 'library_add_check', desc: 'Incomplete albums and discography gaps to complete' },
 };
 
 type CanonicalSection =
@@ -128,6 +137,13 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     moveSidebarItem,
     setSidebarItemVisible,
     resetSidebarCustomization,
+    homeSectionOrder,
+    homeSectionHidden,
+    homeRecentCols,
+    moveHomeSection,
+    setHomeSectionVisible,
+    setHomeRecentCols,
+    resetHomeCustomization,
     autoCheckUpdates,
     setAutoCheckUpdates,
     startTour,
@@ -859,6 +875,101 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                             disabled={id === 'home'}
                             onChange={(next) => setSidebarItemVisible(id, next)}
                             aria-label={`Show ${info.label} in sidebar`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              <Card radius="xl" padding="lg" className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Home Layout</h2>
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                      Customize section order, visibility, and Recently Added column density.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="restart_alt"
+                    onClick={resetHomeCustomization}
+                  >
+                    Reset Home
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
+                      Recently Added Columns
+                    </p>
+                    <p className="pd-caption text-[var(--pd-ink-2)]">
+                      Choose grid density for Recently Added on Home.
+                    </p>
+                  </div>
+                  <Segmented<HomeRecentCols>
+                    size="md"
+                    value={homeRecentCols}
+                    onChange={setHomeRecentCols}
+                    options={[
+                      { value: 'standard', label: 'Standard' },
+                      { value: 'three-col', label: '3 Columns' },
+                      { value: 'compact', label: 'Compact' },
+                    ]}
+                  />
+                </div>
+
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  {homeSectionOrder.map((id, idx) => {
+                    const info = HOME_SECTION_LABELS[id];
+                    const visible = !homeSectionHidden.includes(id);
+                    return (
+                      <div
+                        key={id}
+                        className="flex items-center justify-between gap-4 py-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            style={{
+                              backgroundColor: 'var(--pd-surface-3)',
+                              borderRadius: 'var(--r-sm)',
+                            }}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center text-[var(--pd-ink-2)]"
+                          >
+                            <Icon name={info.icon} size={20} filled={visible} />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
+                              {info.label}
+                            </p>
+                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">{info.desc}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            icon="arrow_upward"
+                            label={`Move ${info.label} up`}
+                            disabled={idx === 0}
+                            onClick={() => moveHomeSection(id, -1)}
+                          />
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            icon="arrow_downward"
+                            label={`Move ${info.label} down`}
+                            disabled={idx === homeSectionOrder.length - 1}
+                            onClick={() => moveHomeSection(id, 1)}
+                          />
+                          <Toggle
+                            checked={visible}
+                            onChange={(next) => setHomeSectionVisible(id, next)}
+                            aria-label={`Show ${info.label} on Home`}
                           />
                         </div>
                       </div>

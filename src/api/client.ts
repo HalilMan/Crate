@@ -13,6 +13,7 @@ import type {
   CatalogArtistResult,
   CatalogSearchResponse,
   DownloadJob,
+  ExploreResponse,
   ForensicsReport,
   HomeRecommendationsResponse,
   JobCandidatesResponse,
@@ -24,6 +25,7 @@ import type {
   MissingDiagnosticsResponse,
   MissingScanResponse,
   PeerReputationItem,
+  PlayEventPayload,
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
@@ -310,6 +312,15 @@ export const api = {
     apiFetch<HomeRecommendationsResponse>(
       `/api/v1/catalog/recommendations${refresh ? '?refresh=true' : ''}`,
     ),
+  getCatalogExplore: (refresh = false) =>
+    apiFetch<ExploreResponse>(
+      `/api/v1/catalog/explore${refresh ? '?refresh=true' : ''}`,
+    ),
+  recordPlayEvent: (payload: PlayEventPayload) =>
+    apiFetch<{ ok: boolean; id: number | null }>('/api/v1/telemetry/play', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Missing & New Releases Radar
   scanMissing: (forceRefresh = false) =>

@@ -24,15 +24,31 @@ export function useElasticRail(options?: {
   maxPull?: number;
   fadePx?: number;
   disableFade?: boolean;
+  thresholdPx?: number;
+  onPullStartThreshold?: () => void;
+  onPullEndThreshold?: () => void;
+  onThresholdArm?: (side: 'left' | 'right') => void;
 }) {
   const maxPull = options?.maxPull ?? 36;
   const fadePx = options?.fadePx ?? 20;
   const disableFade = options?.disableFade ?? false;
+  const thresholdPx = options?.thresholdPx ?? Math.round(maxPull * 0.68);
+  const onPullStartRef = useRef(options?.onPullStartThreshold);
+  const onPullEndRef = useRef(options?.onPullEndThreshold);
+  const onArmRef = useRef(options?.onThresholdArm);
+  onPullStartRef.current = options?.onPullStartThreshold;
+  onPullEndRef.current = options?.onPullEndThreshold;
+  onArmRef.current = options?.onThresholdArm;
 
   const nodeRef = useRef<HTMLDivElement | null>(null);
   const [node, setNode] = useState<HTMLDivElement | null>(null);
   const [offsetX, setOffsetX] = useState(0);
   const [pulling, setPulling] = useState(false);
+  const [pullState, setPullState] = useState<{
+    side: 'left' | 'right' | null;
+    progress: number;
+    armed: boolean;
+  }>({ side: null, progress: 0, armed: false });
   const [edges, setEdges] = useState<{ left: boolean; right: boolean }>({
     left: false,
     right: false,
@@ -83,10 +99,12 @@ export function useElasticRail(options?: {
     axis: 'none' | 'x' | 'y';
     edgeAnchorX: number | null;
     edgeDir: -1 | 0 | 1;
+    armedSide: 'left' | 'right' | null;
   } | null>(null);
 
   const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (isReducedMotion()) return;
+    const hasActions = Boolean(onPullStartRef.current || onPullEndRef.current);
+    if (isReducedMotion() && !hasActions) return;
     const t = e.touches[0];
     if (!t) return;
     gestureRef.current = {
@@ -95,6 +113,7 @@ export function useElasticRail(options?: {
       axis: 'none',
       edgeAnchorX: null,
       edgeDir: 0,
+      armedSide: null,
     };
   };
 
@@ -116,6 +135,7 @@ export function useElasticRail(options?: {
     const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
     const atStart = el.scrollLeft <= 1;
     const atEnd = el.scrollLeft >= maxScroll - 1;
+    const reduced = isReducedMotion();
 
     if (atStart && totalDx > 0) {
       if (g.edgeDir !== 1 || g.edgeAnchorX === null) {
@@ -125,8 +145,19 @@ export function useElasticRail(options?: {
       const over = Math.max(0, t.clientX - g.edgeAnchorX);
       if (over > 0) {
         const damped = maxPull * (1 - Math.exp(-over / 110));
+        const progress = Math.min(1, damped / Math.max(1, thresholdPx));
+        const armed = Boolean(onPullStartRef.current) && damped >= thresholdPx;
+        if (armed && g.armedSide !== 'left') {
+          g.armedSide = 'left';
+          onArmRef.current?.('left');
+        } else if (!armed && g.armedSide === 'left') {
+          g.armedSide = null;
+        }
         setPulling(true);
-        setOffsetX(damped);
+        setOffsetX(reduced ? 0 : damped);
+        if (onPullStartRef.current) {
+          setPullState({ side: 'left', progress, armed });
+        }
       }
     } else if (atEnd && totalDx < 0) {
       if (g.edgeDir !== -1 || g.edgeAnchorX === null) {
@@ -135,22 +166,44 @@ export function useElasticRail(options?: {
       }
       const over = Math.max(0, g.edgeAnchorX - t.clientX);
       if (over > 0) {
-        const damped = -maxPull * (1 - Math.exp(-over / 110));
+        const damped = maxPull * (1 - Math.exp(-over / 110));
+        const progress = Math.min(1, damped / Math.max(1, thresholdPx));
+        const armed = Boolean(onPullEndRef.current) && damped >= thresholdPx;
+        if (armed && g.armedSide !== 'right') {
+          g.armedSide = 'right';
+          onArmRef.current?.('right');
+        } else if (!armed && g.armedSide === 'right') {
+          g.armedSide = null;
+        }
         setPulling(true);
-        setOffsetX(damped);
+        setOffsetX(reduced ? 0 : -damped);
+        if (onPullEndRef.current) {
+          setPullState({ side: 'right', progress, armed });
+        }
       }
     } else if (g.edgeDir !== 0) {
       g.edgeDir = 0;
       g.edgeAnchorX = null;
+      g.armedSide = null;
       setPulling(false);
       setOffsetX(0);
+      setPullState({ side: null, progress: 0, armed: false });
     }
   };
 
-  const reset = () => {
+  const reset = (triggerCallbacks: boolean) => {
+    const armed = gestureRef.current?.armedSide ?? null;
     gestureRef.current = null;
     setPulling(false);
     setOffsetX(0);
+    setPullState({ side: null, progress: 0, armed: false });
+    if (triggerCallbacks) {
+      if (armed === 'left') {
+        onPullStartRef.current?.();
+      } else if (armed === 'right') {
+        onPullEndRef.current?.();
+      }
+    }
   };
 
   let maskImage: string | undefined;
@@ -175,12 +228,13 @@ export function useElasticRail(options?: {
   return {
     railRef,
     railStyle,
+    pullState,
     railHandlers: {
       onScroll: updateEdges,
       onTouchStart,
       onTouchMove,
-      onTouchEnd: reset,
-      onTouchCancel: reset,
+      onTouchEnd: () => reset(true),
+      onTouchCancel: () => reset(false),
     },
   };
 }

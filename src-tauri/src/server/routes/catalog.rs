@@ -1,6 +1,7 @@
 use crate::catalog::playlist::{import_playlist_from_url, PlaylistImportResponse};
 use crate::catalog::{
-    CatalogAlbumDetail, CatalogArtistDetail, CatalogSearchResponse, HomeRecommendationsResponse,
+    CatalogAlbumDetail, CatalogArtistDetail, CatalogSearchResponse, ExploreResponse,
+    HomeRecommendationsResponse,
 };
 use crate::server::state::{ApiError, AppState};
 use axum::extract::{Path, Query, State};
@@ -101,6 +102,17 @@ pub async fn get_home_recommendations(
     let res = st
         .catalog
         .home_recommendations(q.refresh.unwrap_or(false))
+        .await?;
+    Ok(Json(res))
+}
+
+pub async fn get_catalog_explore(
+    State(st): State<AppState>,
+    Query(q): Query<RecommendationsQuery>,
+) -> Result<Json<ExploreResponse>, ApiError> {
+    let res = st
+        .catalog
+        .catalog_explore(q.refresh.unwrap_or(false))
         .await?;
     Ok(Json(res))
 }

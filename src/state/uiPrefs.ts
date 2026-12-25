@@ -36,6 +36,15 @@ export const DEFAULT_SIDEBAR_ORDER = [
 ] as const;
 export type SidebarNavId = (typeof DEFAULT_SIDEBAR_ORDER)[number];
 
+export const DEFAULT_HOME_SECTION_ORDER = [
+  'highlights',
+  'recent',
+  'recommended',
+  'finish',
+] as const;
+export type HomeSectionId = (typeof DEFAULT_HOME_SECTION_ORDER)[number];
+export type HomeRecentCols = 'standard' | 'three-col' | 'compact';
+
 export type { PdDynamicColorMode };
 
 export interface CuratedAccentSwatch {
@@ -109,6 +118,9 @@ interface PersistedUiPrefs {
   sidebarExpandOnHover: boolean;
   sidebarOrder: SidebarNavId[];
   sidebarHidden: SidebarNavId[];
+  homeSectionOrder: HomeSectionId[];
+  homeSectionHidden: HomeSectionId[];
+  homeRecentCols: HomeRecentCols;
   tapeDeckDensity: TapeDeckDensity;
   tapeDeckPinned: boolean;
   tapeDeckExpanded: boolean;
@@ -137,6 +149,9 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   sidebarExpandOnHover: false,
   sidebarOrder: [...DEFAULT_SIDEBAR_ORDER],
   sidebarHidden: [],
+  homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
+  homeSectionHidden: [],
+  homeRecentCols: 'standard',
   tapeDeckDensity: 'compact',
   tapeDeckPinned: false,
   tapeDeckExpanded: false,
@@ -178,6 +193,39 @@ function sanitizeSidebarHidden(raw: unknown): SidebarNavId[] {
       ) {
         seen.add(item as SidebarNavId);
         out.push(item as SidebarNavId);
+      }
+    }
+  }
+  return out;
+}
+
+function sanitizeHomeSectionOrder(raw: unknown): HomeSectionId[] {
+  const valid = new Set<string>(DEFAULT_HOME_SECTION_ORDER);
+  const seen = new Set<HomeSectionId>();
+  const out: HomeSectionId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && valid.has(item) && !seen.has(item as HomeSectionId)) {
+        seen.add(item as HomeSectionId);
+        out.push(item as HomeSectionId);
+      }
+    }
+  }
+  for (const fallback of DEFAULT_HOME_SECTION_ORDER) {
+    if (!seen.has(fallback)) out.push(fallback);
+  }
+  return out;
+}
+
+function sanitizeHomeSectionHidden(raw: unknown): HomeSectionId[] {
+  const valid = new Set<string>(DEFAULT_HOME_SECTION_ORDER);
+  const seen = new Set<HomeSectionId>();
+  const out: HomeSectionId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && valid.has(item) && !seen.has(item as HomeSectionId)) {
+        seen.add(item as HomeSectionId);
+        out.push(item as HomeSectionId);
       }
     }
   }
@@ -248,6 +296,14 @@ function readStoredPrefs(): PersistedUiPrefs {
         : DEFAULT_PREFS.sidebarExpandOnHover;
     const sidebarOrder = sanitizeSidebarOrder(parsed.sidebarOrder);
     const sidebarHidden = sanitizeSidebarHidden(parsed.sidebarHidden);
+    const homeSectionOrder = sanitizeHomeSectionOrder(parsed.homeSectionOrder);
+    const homeSectionHidden = sanitizeHomeSectionHidden(parsed.homeSectionHidden);
+    const homeRecentCols: HomeRecentCols =
+      parsed.homeRecentCols === 'standard' ||
+      parsed.homeRecentCols === 'three-col' ||
+      parsed.homeRecentCols === 'compact'
+        ? parsed.homeRecentCols
+        : DEFAULT_PREFS.homeRecentCols;
     const tapeDeckDensity: TapeDeckDensity =
       parsed.tapeDeckDensity === 'detailed' ? 'detailed' : 'compact';
     return {
@@ -267,6 +323,9 @@ function readStoredPrefs(): PersistedUiPrefs {
       sidebarExpandOnHover,
       sidebarOrder,
       sidebarHidden,
+      homeSectionOrder,
+      homeSectionHidden,
+      homeRecentCols,
       tapeDeckDensity,
       tapeDeckPinned:
         typeof parsed.tapeDeckPinned === 'boolean'
@@ -455,6 +514,11 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setSidebarItemVisible: (id: SidebarNavId, visible: boolean) => void;
   toggleSidebarItemVisibility: (id: SidebarNavId) => void;
   resetSidebarCustomization: () => void;
+  setHomeSectionOrder: (order: HomeSectionId[]) => void;
+  moveHomeSection: (id: HomeSectionId, dir: -1 | 1) => void;
+  setHomeSectionVisible: (id: HomeSectionId, visible: boolean) => void;
+  setHomeRecentCols: (cols: HomeRecentCols) => void;
+  resetHomeCustomization: () => void;
   setTapeDeckDensity: (d: TapeDeckDensity) => void;
   setTapeDeckPinned: (v: boolean) => void;
   setTapeDeckExpanded: (v: boolean) => void;
@@ -499,6 +563,9 @@ function persistUpdate(
     sidebarExpandOnHover: patch.sidebarExpandOnHover ?? cur.sidebarExpandOnHover,
     sidebarOrder: patch.sidebarOrder ?? cur.sidebarOrder,
     sidebarHidden: patch.sidebarHidden ?? cur.sidebarHidden,
+    homeSectionOrder: patch.homeSectionOrder ?? cur.homeSectionOrder,
+    homeSectionHidden: patch.homeSectionHidden ?? cur.homeSectionHidden,
+    homeRecentCols: patch.homeRecentCols ?? cur.homeRecentCols,
     tapeDeckDensity: patch.tapeDeckDensity ?? cur.tapeDeckDensity,
     tapeDeckPinned: patch.tapeDeckPinned ?? cur.tapeDeckPinned,
     tapeDeckExpanded: patch.tapeDeckExpanded ?? cur.tapeDeckExpanded,
@@ -605,6 +672,31 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
       sidebarCollapsed: false,
       sidebarWidth: DEFAULT_PREFS.sidebarWidth,
       sidebarExpandOnHover: false,
+    }),
+  setHomeSectionOrder: (order) =>
+    persistUpdate(set, get, { homeSectionOrder: sanitizeHomeSectionOrder(order) }),
+  moveHomeSection: (id, dir) => {
+    const cur = [...get().homeSectionOrder];
+    const idx = cur.indexOf(id);
+    if (idx < 0) return;
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= cur.length) return;
+    const [moved] = cur.splice(idx, 1);
+    cur.splice(nextIdx, 0, moved);
+    persistUpdate(set, get, { homeSectionOrder: cur });
+  },
+  setHomeSectionVisible: (id, visible) => {
+    const hidden = new Set(get().homeSectionHidden);
+    if (visible) hidden.delete(id);
+    else hidden.add(id);
+    persistUpdate(set, get, { homeSectionHidden: Array.from(hidden) });
+  },
+  setHomeRecentCols: (homeRecentCols) => persistUpdate(set, get, { homeRecentCols }),
+  resetHomeCustomization: () =>
+    persistUpdate(set, get, {
+      homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
+      homeSectionHidden: [],
+      homeRecentCols: 'standard',
     }),
   setTapeDeckDensity: (tapeDeckDensity) => persistUpdate(set, get, { tapeDeckDensity }),
   setTapeDeckPinned: (tapeDeckPinned) => persistUpdate(set, get, { tapeDeckPinned }),

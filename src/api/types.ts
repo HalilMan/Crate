@@ -508,3 +508,39 @@ export interface HomeRecommendationsResponse {
   recommended: HomeRecommendationItem[];
   discography_gaps: HomeRecommendationItem[];
 }
+
+export interface ExploreArtistItem {
+  provider: string;
+  id: string;
+  name: string;
+  image_url: string | null;
+  reason: string;
+  local_artist_id: number | null;
+  in_library: boolean;
+  track_discography: boolean;
+}
+
+export interface ExploreResponse {
+  generated_at: number;
+  albums_for_you: HomeRecommendationItem[];
+  artists_to_explore: ExploreArtistItem[];
+  new_releases: HomeRecommendationItem[];
+  heavy_rotation: HomeRecommendationItem[];
+  discography_gaps: HomeRecommendationItem[];
+  seed_artists: string[];
+}
+
+export interface PlayEventPayload {
+  track_title: string;
+  artist_name: string;
+  album_title?: string | null;
+  local_track_id?: number | null;
+  local_album_id?: number | null;
+  local_artist_id?: number | null;
+  catalog_provider?: string | null;
+  catalog_album_id?: string | null;
+  catalog_artist_id?: string | null;
+  duration_listened_ms: number;
+  track_duration_ms?: number | null;
+  source?: 'local' | 'preview' | string;
+}

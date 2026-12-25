@@ -313,6 +313,15 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/catalog/recommendations",
             get(routes::catalog::get_home_recommendations),
         )
+        .route(
+            "/api/v1/catalog/explore",
+            get(routes::catalog::get_catalog_explore),
+        )
+        // Telemetry
+        .route(
+            "/api/v1/telemetry/play",
+            post(routes::telemetry::record_play_event),
+        )
         // Missing & New Releases Radar
         .route("/api/v1/missing/scan", post(routes::missing::scan_missing))
         .route("/api/v1/missing/summary", get(routes::missing::get_missing_summary))

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { api } from '../api/client';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { mediaUrl } from '../state/connection';
 import { useUiPrefsStore } from '../state/uiPrefs';
@@ -197,6 +198,14 @@ export function MiniPlayerBar({
 } = {}) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const switchingSrcRef = useRef(false);
+  const playSessionRef = useRef<{
+    srcUrl: string;
+    track: PlayerTrack;
+    listenedMs: number;
+    lastTickAt: number | null;
+    durationMs: number | null;
+    reported: boolean;
+  } | null>(null);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
   const lastTrackRef = useRef<PlayerTrack | null>(null);
   const swipeTouchRef = useRef<{
@@ -257,6 +266,66 @@ export function MiniPlayerBar({
     };
     return () => {
       activeAudioSeekHandler = null;
+    };
+  }, []);
+
+  // Flush listening telemetry (non-blocking, failure-safe) once per play session
+  const flushPlaySession = (force = false) => {
+    const sess = playSessionRef.current;
+    if (!sess || sess.reported) return;
+    if (sess.lastTickAt !== null) {
+      const now = Date.now();
+      sess.listenedMs += Math.max(0, Math.min(5000, now - sess.lastTickAt));
+      sess.lastTickAt = null;
+    }
+    const minMs = sess.track.isPreview ? 4000 : 10000;
+    const minForceMs = 2500;
+    if ((!force && sess.listenedMs < minMs) || (force && sess.listenedMs < minForceMs)) {
+      return;
+    }
+    sess.reported = true;
+    const t = sess.track;
+    void api
+      .recordPlayEvent({
+        track_title: t.title,
+        artist_name: t.artist,
+        album_title: t.album ?? null,
+        local_track_id: t.localTrackId ?? null,
+        local_album_id: t.localAlbumId ?? null,
+        local_artist_id: t.localArtistId ?? null,
+        catalog_provider: t.catalogProvider ?? t.catalogArtistProvider ?? null,
+        catalog_album_id: t.catalogId ?? null,
+        catalog_artist_id: t.catalogArtistId ?? null,
+        duration_listened_ms: Math.round(sess.listenedMs),
+        track_duration_ms: sess.durationMs,
+        source: t.isPreview ? 'preview' : 'local',
+      })
+      .catch(() => {
+        // telemetry is strictly non-blocking and failure-safe
+      });
+  };
+
+  useEffect(() => {
+    const prev = playSessionRef.current;
+    if (prev && (!current || prev.srcUrl !== current.srcUrl)) {
+      flushPlaySession(true);
+      playSessionRef.current = null;
+    }
+    if (current && (!playSessionRef.current || playSessionRef.current.srcUrl !== current.srcUrl)) {
+      playSessionRef.current = {
+        srcUrl: current.srcUrl,
+        track: current,
+        listenedMs: 0,
+        lastTickAt: playing ? Date.now() : null,
+        durationMs: null,
+        reported: false,
+      };
+    }
+  }, [current]);
+
+  useEffect(() => {
+    return () => {
+      flushPlaySession(true);
     };
   }, []);
 
@@ -335,6 +404,9 @@ export function MiniPlayerBar({
       className="hidden"
       onPlay={() => {
         switchingSrcRef.current = false;
+        if (playSessionRef.current && playSessionRef.current.lastTickAt === null) {
+          playSessionRef.current.lastTickAt = Date.now();
+        }
         const st = usePlayerStore.getState();
         if (st.current && !st.playing) {
           st.setPlaying(true);
@@ -342,20 +414,51 @@ export function MiniPlayerBar({
       }}
       onPause={(e) => {
         const el = e.currentTarget;
+        if (playSessionRef.current && playSessionRef.current.lastTickAt !== null) {
+          const now = Date.now();
+          playSessionRef.current.listenedMs += Math.max(
+            0,
+            Math.min(5000, now - playSessionRef.current.lastTickAt),
+          );
+          playSessionRef.current.lastTickAt = null;
+        }
         if (el.ended || switchingSrcRef.current) return;
         const st = usePlayerStore.getState();
         if (st.current && st.playing) {
           st.setPlaying(false);
         }
       }}
-      onLoadedMetadata={(e) =>
-        setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
-      }
-      onDurationChange={(e) =>
-        setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)
-      }
-      onTimeUpdate={(e) => setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0)}
+      onLoadedMetadata={(e) => {
+        const dur = e.currentTarget.duration || 0;
+        if (playSessionRef.current && Number.isFinite(dur) && dur > 0) {
+          playSessionRef.current.durationMs = Math.round(dur * 1000);
+        }
+        setProgress(e.currentTarget.currentTime, dur);
+      }}
+      onDurationChange={(e) => {
+        const dur = e.currentTarget.duration || 0;
+        if (playSessionRef.current && Number.isFinite(dur) && dur > 0) {
+          playSessionRef.current.durationMs = Math.round(dur * 1000);
+        }
+        setProgress(e.currentTarget.currentTime, dur);
+      }}
+      onTimeUpdate={(e) => {
+        const sess = playSessionRef.current;
+        if (sess && !sess.reported && !e.currentTarget.paused) {
+          const now = Date.now();
+          if (sess.lastTickAt !== null) {
+            sess.listenedMs += Math.max(0, Math.min(5000, now - sess.lastTickAt));
+          }
+          sess.lastTickAt = now;
+          const threshold = sess.track.isPreview ? 10000 : 20000;
+          if (sess.listenedMs >= threshold) {
+            flushPlaySession(false);
+          }
+        }
+        setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0);
+      }}
       onEnded={() => {
+        flushPlaySession(true);
         const st = usePlayerStore.getState();
         if (st.queue.length > 1 && st.queueIndex >= 0 && st.queueIndex < st.queue.length - 1) {
           st.nextTrack();

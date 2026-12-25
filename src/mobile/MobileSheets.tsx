@@ -10,6 +10,8 @@ import {
   CURATED_ACCENT_SWATCHES,
   SURFACE_THEMES,
   useUiPrefsStore,
+  type HomeRecentCols,
+  type HomeSectionId,
   type PdDynamicColorMode,
 } from '../state/uiPrefs';
 import { APP_VERSION, useUpdaterStore } from '../state/updater';
@@ -19,8 +21,10 @@ import {
   Card,
   CoverImage,
   Icon,
+  IconButton,
   SearchInput,
   Segmented,
+  Toggle,
   ToggleRow,
 } from '../ui';
 import {
@@ -392,6 +396,13 @@ export function MobileSettingsPage({
     setAutoCheckUpdates,
     reduceMotion,
     setReduceMotion,
+    homeSectionOrder,
+    homeSectionHidden,
+    homeRecentCols,
+    moveHomeSection,
+    setHomeSectionVisible,
+    setHomeRecentCols,
+    resetHomeCustomization,
     startTour,
     openWhatsNew,
   } = useUiPrefsStore();
@@ -774,6 +785,95 @@ export function MobileSettingsPage({
             <Icon name="check" size={16} className="text-[var(--pd-ok)]" />
             {offlineCount} waiting
           </span>
+        </div>
+      </Card>
+
+      <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Home Layout</p>
+            <p className="pd-caption text-[var(--pd-ink-2)]">
+              Reorder sections &amp; Recently Added columns
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            style={{ minHeight: '44px' }}
+            onClick={resetHomeCustomization}
+          >
+            Reset
+          </Button>
+        </div>
+
+        <div className="space-y-2">
+          <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
+            Recently Added Columns
+          </span>
+          <Segmented<'standard' | 'three-col'>
+            size="lg"
+            fullWidth
+            value={homeRecentCols === 'standard' ? 'standard' : 'three-col'}
+            onChange={(v) => setHomeRecentCols(v as HomeRecentCols)}
+            options={[
+              { value: 'standard', label: '2 Columns' },
+              { value: 'three-col', label: '3 Columns' },
+            ]}
+          />
+        </div>
+
+        <div className="divide-y divide-[var(--pd-hairline)]">
+          {homeSectionOrder.map((id: HomeSectionId, idx: number) => {
+            const meta: Record<HomeSectionId, { label: string; icon: string }> = {
+              highlights: { label: 'Highlights', icon: 'auto_awesome' },
+              recent: { label: 'Recently Added', icon: 'album' },
+              recommended: { label: 'Recommended For You', icon: 'explore' },
+              finish: { label: 'Finish These Records', icon: 'library_add_check' },
+            };
+            const info = meta[id];
+            const visible = !homeSectionHidden.includes(id);
+            return (
+              <div
+                key={id}
+                className="flex min-h-[52px] items-center justify-between gap-2 py-1.5"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    name={info.icon}
+                    size={20}
+                    filled={visible}
+                    className="shrink-0 text-[var(--pd-ink-2)]"
+                  />
+                  <span className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                    {info.label}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <IconButton
+                    size="lg"
+                    variant="ghost"
+                    icon="arrow_upward"
+                    label={`Move ${info.label} up`}
+                    disabled={idx === 0}
+                    onClick={() => moveHomeSection(id, -1)}
+                  />
+                  <IconButton
+                    size="lg"
+                    variant="ghost"
+                    icon="arrow_downward"
+                    label={`Move ${info.label} down`}
+                    disabled={idx === homeSectionOrder.length - 1}
+                    onClick={() => moveHomeSection(id, 1)}
+                  />
+                  <Toggle
+                    checked={visible}
+                    onChange={(next) => setHomeSectionVisible(id, next)}
+                    aria-label={`Show ${info.label} on Home`}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
 

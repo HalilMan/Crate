@@ -26,6 +26,7 @@ import { AlbumDetailPage } from './pages/AlbumDetailPage';
 import { ArtistDetailPage } from './pages/ArtistDetailPage';
 import { DeskPage } from './pages/DeskPage';
 import { DigPage } from './pages/DigPage';
+import { ExplorePage } from './pages/ExplorePage';
 import { ShelfPage } from './pages/ShelfPage';
 import { MobileShell } from './mobile/MobileShell';
 import { isNativeMobile } from './state/connection';
@@ -63,6 +64,7 @@ export type DigSourceMode = 'catalog' | 'peers';
 
 type ViewState =
   | { tab: 'desk' }
+  | { tab: 'explore' }
   | { tab: 'dig'; mode?: DigSourceMode; query?: string }
   | {
       tab: 'shelf';
@@ -132,6 +134,8 @@ function hashForView(view: ViewState): string {
   switch (view.tab) {
     case 'desk':
       return '#/desk';
+    case 'explore':
+      return '#/explore';
     case 'dig': {
       const params = new URLSearchParams();
       if (view.mode && view.mode !== 'catalog') params.set('mode', view.mode);
@@ -167,6 +171,8 @@ function viewKeyForAnimation(view: ViewState): string {
   switch (view.tab) {
     case 'desk':
       return 'desk';
+    case 'explore':
+      return 'explore';
     case 'dig':
       return 'dig';
     case 'shelf':
@@ -196,6 +202,9 @@ function parseHashToView(rawHash: string): ViewState {
 
   if (segments.length === 0 || segments[0] === 'desk' || segments[0] === 'home') {
     return { tab: 'desk' };
+  }
+  if (segments[0] === 'explore') {
+    return { tab: 'explore' };
   }
   if (segments[0] === 'downloads') {
     return { tab: 'downloads' };
@@ -296,6 +305,7 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
   if (a.tab !== b.tab) return false;
   switch (a.tab) {
     case 'desk':
+    case 'explore':
     case 'downloads':
       return true;
     case 'settings':
@@ -338,6 +348,7 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
 function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
   switch (view.tab) {
     case 'desk':
+    case 'explore':
       return 'home';
     case 'dig':
     case 'artist_catalog':
@@ -966,12 +977,30 @@ function Shell() {
                     pushView({ tab: 'dig' });
                     setDigFocusNonce((n) => n + 1);
                   }}
+                  onOpenExplore={() => pushView({ tab: 'explore' })}
                   onOpenShelfTab={(sub) => pushView({ tab: 'shelf', sub })}
                   onOpenDownloads={() => pushView({ tab: 'downloads' })}
                   onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
                   onOpenCatalogAlbum={(provider, id, localAlbumId) =>
                     pushView({ tab: 'album_catalog', provider, id, localAlbumId })
                   }
+                />
+              )}
+              {view.tab === 'explore' && (
+                <ExplorePage
+                  onBack={goBack}
+                  onOpenDig={() => {
+                    pushView({ tab: 'dig' });
+                    setDigFocusNonce((n) => n + 1);
+                  }}
+                  onOpenDownloads={() => pushView({ tab: 'downloads' })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  }
+                  onOpenCatalogArtist={(provider, id) =>
+                    pushView({ tab: 'artist_catalog', provider, id })
+                  }
+                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
                 />
               )}
               {view.tab === 'dig' && (

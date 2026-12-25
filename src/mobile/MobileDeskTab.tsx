@@ -19,7 +19,7 @@ import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
 import { Badge, Button, Card, CoverImage, Icon, IconButton } from '../ui';
-import { hapticMedium, notifyMobile } from './mobileNative';
+import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
 import { usePullToRefresh } from './usePullToRefresh';
@@ -91,14 +91,20 @@ function MobileHighlightCard({
         isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
       }`}
     >
-      {/* Large intentionally bled/cropped artwork off bottom-right behind smooth gradient scrim */}
+      {/* Full-bleed subtly blurred + cover-tinted editorial backdrop */}
       {card.coverUrl && (
-        <div className="pointer-events-none absolute -bottom-5 -right-5 z-0 h-40 w-40 rotate-6 overflow-hidden rounded-[10px] shadow-2xl">
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 z-0 ${
+            isLight ? 'opacity-[0.22]' : 'opacity-[0.34]'
+          }`}
+        >
           <CoverImage
             src={card.coverUrl}
-            alt={card.title}
-            radius="sm"
-            className="h-full w-full"
+            alt=""
+            radius="none"
+            ratio="none"
+            className="h-full w-full scale-110 object-cover blur-[22px] saturate-150"
           />
         </div>
       )}
@@ -106,8 +112,8 @@ function MobileHighlightCard({
         aria-hidden="true"
         style={{
           background: isLight
-            ? 'linear-gradient(102deg, rgba(244,242,237,0.92) 0%, rgba(244,242,237,0.78) 50%, rgba(244,242,237,0.28) 78%, rgba(244,242,237,0.06) 100%)'
-            : 'linear-gradient(102deg, rgba(14,14,20,0.92) 0%, rgba(14,14,20,0.78) 50%, rgba(14,14,20,0.28) 78%, rgba(14,14,20,0.06) 100%)',
+            ? 'linear-gradient(168deg, rgba(244,242,237,0.34) 0%, rgba(244,242,237,0.74) 52%, rgba(244,242,237,0.92) 100%)'
+            : 'linear-gradient(168deg, rgba(14,14,20,0.22) 0%, rgba(14,14,20,0.68) 54%, rgba(14,14,20,0.90) 100%)',
         }}
         className="pointer-events-none absolute inset-0 z-[1]"
       />
@@ -122,19 +128,55 @@ function MobileHighlightCard({
         </span>
       </div>
 
-      <div className="relative z-10 mt-auto max-w-[74%] pt-5">
-        <h3 className={`pd-display-md line-clamp-2 ${isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'}`}>
-          {card.title}
-        </h3>
-        <p className={`pd-caption mt-1 truncate ${isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'}`}>
-          {card.subtitle}
-        </p>
-        <div className="mt-3">
+      {/* Editorial body: sharp aligned thumbnail paired cleanly beside bold Cabinet Grotesk title */}
+      <div className="relative z-10 mt-auto space-y-3.5 pt-4">
+        <div className="flex items-center gap-3">
+          {card.coverUrl && (
+            <div
+              style={{ borderRadius: 'var(--r-md)' }}
+              className="h-[68px] w-[68px] shrink-0 overflow-hidden shadow-lg"
+            >
+              <CoverImage
+                src={card.coverUrl}
+                alt={card.title}
+                radius="md"
+                className="h-full w-full object-cover"
+              />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <h3
+              className={`pd-display-md line-clamp-2 text-[19px] leading-[1.15] ${
+                isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
+              }`}
+            >
+              {card.title}
+            </h3>
+            <p
+              className={`pd-caption mt-1 truncate ${
+                isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
+              }`}
+            >
+              {card.subtitle}
+            </p>
+          </div>
+        </div>
+
+        <div>
           <Button
             variant={isLight ? 'secondary' : 'glassOnDark'}
             size="md"
             icon={card.ctaIcon}
             className="min-h-[40px]"
+            style={
+              isLight
+                ? {
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.84)',
+                    color: 'var(--pd-ink-1)',
+                  }
+                : { borderRadius: 'var(--r-pill)' }
+            }
             onClick={(e) => {
               e.stopPropagation();
               card.onAction();
@@ -151,6 +193,7 @@ function MobileHighlightCard({
 export function MobileDeskTab({
   scrollRef,
   onSwitchTab,
+  onOpenExplore,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
   onOpenCert,
@@ -161,6 +204,7 @@ export function MobileDeskTab({
     tab: 'desk' | 'dig' | 'shelf' | 'deck',
     shelfSub?: 'albums' | 'artists' | 'wanted' | 'lab',
   ) => void;
+  onOpenExplore?: () => void;
   onOpenLocalAlbum: (id: number) => void;
   onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
   onOpenCert: (cert: MobileCertPayload) => void;
@@ -171,6 +215,9 @@ export function MobileDeskTab({
   const isOnline = pcStatus === 'online';
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const theme = useUiPrefsStore((s) => s.theme);
+  const homeSectionOrder = useUiPrefsStore((s) => s.homeSectionOrder);
+  const homeSectionHidden = useUiPrefsStore((s) => s.homeSectionHidden);
+  const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
   const isLight = theme === 'linen';
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
 
@@ -182,7 +229,22 @@ export function MobileDeskTab({
 
   const [grabbingRadarId, setGrabbingRadarId] = useState<string | null>(null);
   const [grabbingRecId, setGrabbingRecId] = useState<string | null>(null);
+  const [refreshingRecs, setRefreshingRecs] = useState(false);
   const [rotationSeed, setRotationSeed] = useState<number>(() => getSessionRotationSeed());
+
+  const qc = useQueryClient();
+  const handleRefreshRecs = async () => {
+    if (refreshingRecs) return;
+    setRefreshingRecs(true);
+    try {
+      const fresh = await api.getHomeRecommendations(true);
+      qc.setQueryData(['catalog', 'recommendations'], fresh);
+    } catch {
+      // ignore transient error
+    } finally {
+      setRefreshingRecs(false);
+    }
+  };
 
   const highlightsRail = useElasticRail();
   const highlightsNodeRef = useRef<HTMLDivElement | null>(null);
@@ -191,14 +253,23 @@ export function MobileDeskTab({
     highlightsNodeRef.current = el;
     highlightsRail.railRef(el);
   };
-  const recommendedRail = useElasticRail();
+  const recommendedRail = useElasticRail({
+    maxPull: 44,
+    thresholdPx: 28,
+    onThresholdArm: () => hapticTap(),
+    onPullStartThreshold: () => {
+      void handleRefreshRecs();
+    },
+    onPullEndThreshold: () => {
+      onOpenExplore?.();
+    },
+  });
   const dropsRail = useElasticRail();
 
   useEffect(() => {
     void checkAndroidUpdate(false);
   }, [checkAndroidUpdate]);
 
-  const qc = useQueryClient();
   const enqueueMut = useEnqueueDownloads();
 
   const { data: stats, refetch: refetchStats } = useQuery({
@@ -738,97 +809,291 @@ export function MobileDeskTab({
         </Card>
       ) : (
         <>
-          {/* Section 1: Crate Highlights Horizontal Snap Rail */}
-          {highlights.length > 0 && (
-            <section className="space-y-3">
-              <div
-                ref={setHighlightsRailRef}
-                {...highlightsRail.railHandlers}
-                onTouchStart={(e) => {
-                  highlightsUserInteractedRef.current = true;
-                  highlightsRail.railHandlers.onTouchStart(e);
-                }}
-                onPointerDown={() => {
-                  highlightsUserInteractedRef.current = true;
-                }}
-                onWheel={() => {
-                  highlightsUserInteractedRef.current = true;
-                }}
-                style={{ ...highlightsRail.railStyle, overflowAnchor: 'none' }}
-                className="pd-scrollbar-none -mx-4 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
-              >
-                {highlights.map((card) => (
-                  <MobileHighlightCard key={card.key} card={card} isLight={isLight} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Section 2: Recommended For You Horizontal Rail (3rd card clearly peeks at 360px) */}
-          {recommendedAlbums.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recommended For You</h2>
-              </div>
-              <div
-                ref={recommendedRail.railRef}
-                {...recommendedRail.railHandlers}
-                style={recommendedRail.railStyle}
-                className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
-              >
-                {recommendedAlbums.slice(0, 10).map((item) => (
-                  <div
-                    key={`${item.provider}-${item.id}`}
-                    className="w-[144px] shrink-0"
-                  >
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                        className="pd-press block w-full text-left"
-                      >
-                        <CoverImage
-                          src={item.cover_url}
-                          alt={item.title}
-                          radius="md"
-                          className="aspect-square w-full"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Grab ${item.title}`}
-                        disabled={grabbingRecId === item.id}
-                        onClick={() => void grabRecommendation(item)}
-                        className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-                      >
-                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                          <Icon
-                            name={grabbingRecId === item.id ? 'progress_activity' : 'download'}
-                            size={19}
-                            className={grabbingRecId === item.id ? 'animate-spin' : ''}
-                          />
-                        </span>
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                      className="mt-2 block w-full text-left"
+          {homeSectionOrder
+            .filter((id) => !homeSectionHidden.includes(id))
+            .map((sectionId) => {
+              if (sectionId === 'highlights') {
+                if (highlights.length === 0) return null;
+                return (
+                  <section key="highlights" className="space-y-3">
+                    <div
+                      ref={setHighlightsRailRef}
+                      {...highlightsRail.railHandlers}
+                      onTouchStart={(e) => {
+                        highlightsUserInteractedRef.current = true;
+                        highlightsRail.railHandlers.onTouchStart(e);
+                      }}
+                      onPointerDown={() => {
+                        highlightsUserInteractedRef.current = true;
+                      }}
+                      onWheel={() => {
+                        highlightsUserInteractedRef.current = true;
+                      }}
+                      style={{ ...highlightsRail.railStyle, overflowAnchor: 'none' }}
+                      className="pd-scrollbar-none -mx-4 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
                     >
-                      <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                        {item.title}
-                      </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {item.artist_name}
-                      </p>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                      {highlights.map((card) => (
+                        <MobileHighlightCard key={card.key} card={card} isLight={isLight} />
+                      ))}
+                    </div>
+                  </section>
+                );
+              }
 
-          {/* Section 3: New Drops Horizontal Rail */}
+              if (sectionId === 'recent') {
+                if (recentAlbums.length === 0) return null;
+                const isThreeCol = homeRecentCols !== 'standard';
+                const recentLimit = isThreeCol ? 9 : 6;
+                return (
+                  <section key="recent" className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recently Added</h2>
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        iconRight="arrow_forward"
+                        className="-mr-2 min-h-[44px]"
+                        onClick={() => onSwitchTab('shelf', 'albums')}
+                      >
+                        Library
+                      </Button>
+                    </div>
+                    <div
+                      className={
+                        isThreeCol
+                          ? 'grid grid-cols-3 gap-x-2.5 gap-y-3.5'
+                          : 'grid grid-cols-2 gap-x-3 gap-y-4'
+                      }
+                    >
+                      {recentAlbums.slice(0, recentLimit).map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => onOpenLocalAlbum(alb.id)}
+                          className="pd-press min-w-0 text-left"
+                        >
+                          <CoverImage
+                            src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                            alt={alb.title}
+                            radius="md"
+                            className="aspect-square w-full"
+                          />
+                          <p
+                            className={`mt-2 w-full truncate font-medium text-[var(--pd-ink-1)] ${
+                              isThreeCol ? 'text-[12.5px] leading-tight' : 'pd-body-sm'
+                            }`}
+                          >
+                            {alb.title}
+                          </p>
+                          <p
+                            className={`w-full truncate text-[var(--pd-ink-2)] ${
+                              isThreeCol ? 'mt-0.5 text-[11px] leading-tight' : 'pd-caption'
+                            }`}
+                          >
+                            {alb.artist_name}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              }
+
+              if (sectionId === 'recommended') {
+                if (recommendedAlbums.length === 0) return null;
+                const ps = recommendedRail.pullState;
+                return (
+                  <section key="recommended" className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                          Recommended For You
+                        </h2>
+                        {refreshingRecs && (
+                          <Icon
+                            name="progress_activity"
+                            size={16}
+                            className="animate-spin text-[var(--pd-accent)]"
+                          />
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="-mr-2 min-h-[44px] px-2.5 text-[var(--pd-ink-2)]"
+                        onClick={() => onOpenExplore?.()}
+                      >
+                        See more
+                      </Button>
+                    </div>
+                    <div className="relative">
+                      {/* Subtle elastic left-pull refresh feedback */}
+                      {ps.side === 'left' && ps.progress > 0.15 && (
+                        <div
+                          style={{
+                            opacity: Math.min(1, ps.progress),
+                            borderRadius: 'var(--r-pill)',
+                            backgroundColor: ps.armed
+                              ? 'var(--pd-accent)'
+                              : 'var(--pd-surface-2)',
+                            color: ps.armed ? 'var(--pd-accent-ink)' : 'var(--pd-ink-1)',
+                          }}
+                          className="pointer-events-none absolute left-1 top-[56px] z-20 flex h-9 w-9 items-center justify-center shadow-lg transition-colors"
+                        >
+                          <Icon
+                            name="refresh"
+                            size={18}
+                            className={ps.armed ? 'animate-spin' : ''}
+                          />
+                        </div>
+                      )}
+                      {/* Subtle elastic right-pull Explore feedback */}
+                      {ps.side === 'right' && ps.progress > 0.15 && (
+                        <div
+                          style={{
+                            opacity: Math.min(1, ps.progress),
+                            borderRadius: 'var(--r-pill)',
+                            backgroundColor: ps.armed
+                              ? 'var(--pd-accent)'
+                              : 'var(--pd-surface-2)',
+                            color: ps.armed ? 'var(--pd-accent-ink)' : 'var(--pd-ink-1)',
+                          }}
+                          className="pointer-events-none absolute right-1 top-[56px] z-20 flex h-9 items-center gap-1 px-3 shadow-lg transition-colors"
+                        >
+                          <span className="pd-micro font-semibold">Explore</span>
+                          <Icon name="arrow_forward" size={16} />
+                        </div>
+                      )}
+                      <div
+                        ref={recommendedRail.railRef}
+                        {...recommendedRail.railHandlers}
+                        style={recommendedRail.railStyle}
+                        className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
+                      >
+                        {recommendedAlbums.slice(0, 10).map((item) => (
+                          <div
+                            key={`${item.provider}-${item.id}`}
+                            className="w-[144px] shrink-0"
+                          >
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                                className="pd-press block w-full text-left"
+                              >
+                                <CoverImage
+                                  src={item.cover_url}
+                                  alt={item.title}
+                                  radius="md"
+                                  className="aspect-square w-full"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Grab ${item.title}`}
+                                disabled={grabbingRecId === item.id}
+                                onClick={() => void grabRecommendation(item)}
+                                className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
+                              >
+                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
+                                  <Icon
+                                    name={
+                                      grabbingRecId === item.id ? 'progress_activity' : 'download'
+                                    }
+                                    size={19}
+                                    className={grabbingRecId === item.id ? 'animate-spin' : ''}
+                                  />
+                                </span>
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                              className="mt-2 block w-full text-left"
+                            >
+                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                                {item.title}
+                              </p>
+                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                {item.artist_name}
+                              </p>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                );
+              }
+
+              if (sectionId === 'finish') {
+                if (!missing || missing.groups.length === 0) return null;
+                return (
+                  <section key="finish" className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                        Finish These Records
+                      </h2>
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        iconRight="arrow_forward"
+                        className="-mr-2 min-h-[44px]"
+                        onClick={() => onSwitchTab('shelf', 'wanted')}
+                      >
+                        All
+                      </Button>
+                    </div>
+                    <div className="divide-y divide-[var(--pd-hairline)]">
+                      {missing.groups.slice(0, 4).map((g) => (
+                        <div
+                          key={g.catalog_album_id}
+                          className="flex min-h-[60px] items-center gap-3 py-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id)
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <CoverImage
+                              src={g.cover_url}
+                              alt={g.album_title}
+                              radius="sm"
+                              className="h-12 w-12 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                {g.album_title}
+                              </p>
+                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                {g.artist_name}
+                              </p>
+                              <p className="pd-micro pd-tabular text-[var(--pd-accent)]">
+                                {g.owned_count}/{g.total_count} · {g.tracks.length} missing
+                              </p>
+                            </div>
+                          </button>
+                          <IconButton
+                            icon="download"
+                            size="lg"
+                            variant="secondary"
+                            pill
+                            label={`Grab missing tracks for ${g.album_title}`}
+                            onClick={() => grabMissingGroup(g)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                );
+              }
+
+              return null;
+            })}
+
+          {/* New Drops Horizontal Rail (when followed artists have recent drops) */}
           {radar && radar.releases.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -925,106 +1190,7 @@ export function MobileDeskTab({
             </section>
           )}
 
-          {/* Section 4: Finish These Records (borderless rows with subtle hairline dividers) */}
-          {missing && missing.groups.length > 0 && (
-            <section className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Finish These Records</h2>
-                <Button
-                  variant="ghost"
-                  size="md"
-                  iconRight="arrow_forward"
-                  className="-mr-2 min-h-[44px]"
-                  onClick={() => onSwitchTab('shelf', 'wanted')}
-                >
-                  All
-                </Button>
-              </div>
-              <div className="divide-y divide-[var(--pd-hairline)]">
-                {missing.groups.slice(0, 4).map((g) => (
-                  <div
-                    key={g.catalog_album_id}
-                    className="flex min-h-[60px] items-center gap-3 py-2.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id)
-                      }
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <CoverImage
-                        src={g.cover_url}
-                        alt={g.album_title}
-                        radius="sm"
-                        className="h-12 w-12 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                          {g.album_title}
-                        </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {g.artist_name}
-                        </p>
-                        <p className="pd-micro pd-tabular text-[var(--pd-accent)]">
-                          {g.owned_count}/{g.total_count} · {g.tracks.length} missing
-                        </p>
-                      </div>
-                    </button>
-                    <IconButton
-                      icon="download"
-                      size="lg"
-                      variant="secondary"
-                      pill
-                      label={`Grab missing tracks for ${g.album_title}`}
-                      onClick={() => grabMissingGroup(g)}
-                    />
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Section 5: Recently Added (Borderless 2-Column Album Grid) */}
-          {recentAlbums.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recently Added</h2>
-                <Button
-                  variant="ghost"
-                  size="md"
-                  iconRight="arrow_forward"
-                  className="-mr-2 min-h-[44px]"
-                  onClick={() => onSwitchTab('shelf', 'albums')}
-                >
-                  Library
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-                {recentAlbums.slice(0, 6).map((alb) => (
-                  <button
-                    key={alb.id}
-                    type="button"
-                    onClick={() => onOpenLocalAlbum(alb.id)}
-                    className="pd-press min-w-0 text-left"
-                  >
-                    <CoverImage
-                      src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                      alt={alb.title}
-                      radius="md"
-                      className="aspect-square w-full"
-                    />
-                    <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                      {alb.title}
-                    </p>
-                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">{alb.artist_name}</p>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Section 6: Recent Verified Imports (borderless rows with subtle hairline dividers) */}
+          {/* Recent Verified Imports (borderless rows with subtle hairline dividers) */}
           {completedImports.length > 0 && (
             <section className="space-y-2">
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>

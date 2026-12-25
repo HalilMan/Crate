@@ -1,3 +1,5 @@
+pub mod telemetry;
+
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

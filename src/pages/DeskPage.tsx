@@ -161,12 +161,12 @@ function DesktopHighlightCard({
         isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
       }`}
     >
-      {/* Softly layered full-bleed ambient cover art */}
+      {/* Full-bleed subtly blurred + cover-tinted editorial backdrop */}
       {card.coverSrc && (
         <>
           <div
             className={`pointer-events-none absolute inset-0 z-0 transition-transform duration-500 group-hover:scale-105 ${
-              isLight ? 'opacity-[0.14]' : 'opacity-[0.22]'
+              isLight ? 'opacity-[0.22]' : 'opacity-[0.34]'
             }`}
           >
             <CoverImage
@@ -175,34 +175,34 @@ function DesktopHighlightCard({
               alt=""
               radius="none"
               ratio="none"
-              className="h-full w-full object-cover blur-[18px] saturate-150"
+              className="h-full w-full scale-110 object-cover blur-[22px] saturate-150"
             />
           </div>
           <div
             className="pointer-events-none absolute inset-0 z-0"
             style={{
               background: isLight
-                ? 'linear-gradient(180deg, rgba(244,242,237,0.22) 0%, rgba(244,242,237,0.68) 55%, rgba(244,242,237,0.92) 100%)'
-                : 'linear-gradient(180deg, rgba(12,12,16,0.18) 0%, rgba(12,12,16,0.62) 60%, rgba(12,12,16,0.88) 100%)',
+                ? 'linear-gradient(168deg, rgba(244,242,237,0.34) 0%, rgba(244,242,237,0.74) 52%, rgba(244,242,237,0.92) 100%)'
+                : 'linear-gradient(168deg, rgba(12,12,16,0.22) 0%, rgba(12,12,16,0.66) 54%, rgba(12,12,16,0.90) 100%)',
             }}
           />
         </>
       )}
 
-      {/* Top row: aligned 32px badge + 32px menu button */}
+      {/* Top row: editorial eyebrow pill + subtle menu button */}
       <div className="relative z-10 flex items-center justify-between gap-2">
         <span
           style={
             isLight
               ? {
                   borderRadius: 'var(--r-pill)',
-                  backgroundColor: `color-mix(in srgb, ${badgeTone} 16%, rgba(255, 255, 255, 0.78))`,
+                  backgroundColor: `color-mix(in srgb, ${badgeTone} 16%, rgba(255, 255, 255, 0.80))`,
                   color: 'var(--pd-ink-1)',
                 }
               : { borderRadius: 'var(--r-pill)' }
           }
           className={`pd-micro pd-tabular inline-flex h-8 max-w-[calc(100%-40px)] items-center gap-1.5 px-3 ${
-            isLight ? '' : 'bg-black/55 text-white/95'
+            isLight ? '' : 'bg-black/45 text-white/95 backdrop-blur-xs'
           }`}
         >
           <Icon name={card.badgeIcon} size={16} filled />
@@ -220,67 +220,67 @@ function DesktopHighlightCard({
           className={`pd-press flex h-8 w-8 shrink-0 items-center justify-center transition-colors ${
             isLight
               ? 'bg-black/[0.06] text-[var(--pd-ink-2)] hover:bg-black/[0.12] hover:text-[var(--pd-ink-1)]'
-              : 'bg-black/55 text-white/85 hover:bg-black/75 hover:text-white'
+              : 'bg-black/45 text-white/85 backdrop-blur-xs hover:bg-black/70 hover:text-white'
           }`}
         >
           <Icon name="more_horiz" size={18} />
         </button>
       </div>
 
-      {/* Bottom content: clean flex layout with concentric cover thumbnail */}
-      <div className="relative z-10 mt-auto flex items-end justify-between gap-3 pt-8">
-        <div className="min-w-0 flex-1">
-          <h2
-            className={`pd-display-md truncate ${
-              isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
-            }`}
-          >
-            {card.title}
-          </h2>
-          <p
-            className={`pd-caption mt-1 truncate ${
-              isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/75'
-            }`}
-          >
-            {card.subtitle}
-          </p>
-          <div className="mt-3.5" onClick={(e) => e.stopPropagation()}>
-            <Button
-              size="sm"
-              variant={isLight ? 'secondary' : 'glassOnDark'}
-              icon={card.actionIcon}
-              onClick={card.onAction}
-              style={
-                isLight
-                  ? {
-                      borderRadius: 'var(--r-pill)',
-                      backgroundColor: 'rgba(255, 255, 255, 0.78)',
-                      color: 'var(--pd-ink-1)',
-                    }
-                  : undefined
-              }
+      {/* Editorial body: sharp aligned artwork thumbnail cleanly integrated with title & metadata */}
+      <div className="relative z-10 mt-auto space-y-4 pt-5">
+        <div className="flex items-center gap-3.5">
+          {card.coverSrc && (
+            <div
+              style={{ borderRadius: 'var(--r-md)' }}
+              className="h-[68px] w-[68px] shrink-0 overflow-hidden shadow-lg"
             >
-              {card.actionLabel}
-            </Button>
+              <CoverImage
+                src={card.coverSrc}
+                fallbackSrc={card.coverFallback}
+                alt={card.title}
+                radius="md"
+                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+              />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <h2
+              className={`pd-display-md line-clamp-2 text-[20px] leading-[1.15] ${
+                isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
+              }`}
+            >
+              {card.title}
+            </h2>
+            <p
+              className={`pd-caption mt-1 truncate ${
+                isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
+              }`}
+            >
+              {card.subtitle}
+            </p>
           </div>
         </div>
 
-        {card.coverSrc && (
-          <div
-            style={{ borderRadius: 'var(--r-sm)' }}
-            className={`pointer-events-none h-20 w-20 shrink-0 rotate-[4deg] overflow-hidden transition-transform duration-300 group-hover:rotate-[1deg] group-hover:scale-[1.04] ${
-              isLight ? 'shadow-lg' : 'shadow-2xl'
-            }`}
+        <div onClick={(e) => e.stopPropagation()}>
+          <Button
+            size="sm"
+            variant={isLight ? 'secondary' : 'glassOnDark'}
+            icon={card.actionIcon}
+            onClick={card.onAction}
+            style={
+              isLight
+                ? {
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.84)',
+                    color: 'var(--pd-ink-1)',
+                  }
+                : { borderRadius: 'var(--r-pill)' }
+            }
           >
-            <CoverImage
-              src={card.coverSrc}
-              fallbackSrc={card.coverFallback}
-              alt={card.title}
-              radius="sm"
-              className="h-full w-full object-cover"
-            />
-          </div>
-        )}
+            {card.actionLabel}
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -288,12 +288,14 @@ function DesktopHighlightCard({
 
 export function DeskPage({
   onOpenDig,
+  onOpenExplore,
   onOpenShelfTab,
   onOpenDownloads,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
 }: {
   onOpenDig: () => void;
+  onOpenExplore?: () => void;
   onOpenShelfTab: (sub: 'collection' | 'wanted' | 'lab') => void;
   onOpenDownloads?: () => void;
   onOpenLocalAlbum: (id: number) => void;
@@ -305,6 +307,9 @@ export function DeskPage({
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const theme = useUiPrefsStore((s) => s.theme);
+  const homeSectionOrder = useUiPrefsStore((s) => s.homeSectionOrder);
+  const homeSectionHidden = useUiPrefsStore((s) => s.homeSectionHidden);
+  const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
   const isLight = theme === 'linen';
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
@@ -831,168 +836,187 @@ export function DeskPage({
     );
   }
 
-  return (
-    <div className="space-y-9">
-      {/* Section 1: Crate Highlights Hero Rail */}
-      <section className="space-y-4">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h1 className="pd-display-md text-[var(--pd-ink-1)]">Highlights</h1>
-            <p className="pd-body-sm mt-0.5 text-[var(--pd-ink-2)]">
-              Fresh drops, records close to completion, and picks from your vault.
-            </p>
+  const recentGridClass =
+    homeRecentCols === 'three-col'
+      ? 'grid grid-cols-2 gap-5 sm:grid-cols-3'
+      : homeRecentCols === 'compact'
+        ? 'grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8'
+        : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
+
+  const visibleSections = homeSectionOrder.filter((id) => !homeSectionHidden.includes(id));
+
+  const renderSection = (sectionId: string) => {
+    if (sectionId === 'highlights') {
+      return (
+        <section key="highlights" className="space-y-4">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h1 className="pd-display-md text-[var(--pd-ink-1)]">Highlights</h1>
+              <p className="pd-body-sm mt-0.5 text-[var(--pd-ink-2)]">
+                Fresh drops, records close to completion, and picks from your vault.
+              </p>
+            </div>
+            <Button variant="ghost" size="md" icon="search" onClick={onOpenDig}>
+              Find music
+            </Button>
           </div>
-          <Button variant="ghost" size="md" icon="search" onClick={onOpenDig}>
-            Find music
-          </Button>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {highlights.map((card) => (
-            <DesktopHighlightCard key={card.id} card={card} isLight={isLight} />
-          ))}
-        </div>
-      </section>
-
-      {/* Section 2: Recently Added */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recently Added</h2>
-            <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-              Newest records in your library.
-            </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {highlights.map((card) => (
+              <DesktopHighlightCard key={card.id} card={card} isLight={isLight} />
+            ))}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconRight="arrow_forward"
-            onClick={() => onOpenShelfTab('collection')}
-          >
-            See all
-          </Button>
-        </div>
+        </section>
+      );
+    }
 
-        {recentAlbums.length === 0 ? (
-          <EmptyState
-            icon="album"
-            title="Your library is empty"
-            description="Open Library to scan your music folders or dig for new releases."
-            action={
-              <Button variant="primary" size="md" icon="search" onClick={onOpenDig}>
-                Search Catalog
-              </Button>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {recentAlbums.map((alb) => {
-              const isLossy = alb.mp3_count > 0 && alb.flac_count === 0;
-              return (
-                <button
-                  key={alb.id}
-                  type="button"
-                  onClick={() => onOpenLocalAlbum(alb.id)}
-                  onContextMenu={(e) =>
-                    openCrateContextMenu(
-                      e,
-                      [
-                        {
-                          label: 'Open Album',
-                          icon: 'album',
-                          onSelect: () => onOpenLocalAlbum(alb.id),
-                        },
-                        { type: 'separator' },
-                        {
-                          label: 'Copy Album Title',
-                          icon: 'content_copy',
-                          onSelect: () =>
-                            void copyTextWithToast(
-                              `${alb.artist_name} — ${alb.title}`,
-                              'Copied album title',
-                            ),
-                        },
-                        ...(alb.folder_path
-                          ? [
-                              {
-                                label: 'Copy Folder Path',
-                                icon: 'content_copy',
-                                onSelect: () =>
-                                  void copyTextWithToast(alb.folder_path, 'Copied folder path'),
-                              },
-                            ]
-                          : []),
-                        ...(!isNativeMobile()
-                          ? [
-                              { type: 'separator' as const },
-                              {
-                                label: 'Reveal in Explorer',
-                                icon: 'folder_open',
-                                onSelect: () => {
-                                  void api.revealInExplorer({ album_id: alb.id }).catch((err) =>
-                                    pushToast({
-                                      title: 'Could not open Explorer',
-                                      subtitle: (err as Error).message,
-                                      tone: 'error',
-                                    }),
-                                  );
+    if (sectionId === 'recent') {
+      return (
+        <section key="recent" className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recently Added</h2>
+              <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                Newest records in your library.
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconRight="arrow_forward"
+              onClick={() => onOpenShelfTab('collection')}
+            >
+              See all
+            </Button>
+          </div>
+
+          {recentAlbums.length === 0 ? (
+            <EmptyState
+              icon="album"
+              title="Your library is empty"
+              description="Open Library to scan your music folders or dig for new releases."
+              action={
+                <Button variant="primary" size="md" icon="search" onClick={onOpenDig}>
+                  Search Catalog
+                </Button>
+              }
+            />
+          ) : (
+            <div className={recentGridClass}>
+              {recentAlbums.map((alb) => {
+                const isLossy = alb.mp3_count > 0 && alb.flac_count === 0;
+                return (
+                  <button
+                    key={alb.id}
+                    type="button"
+                    onClick={() => onOpenLocalAlbum(alb.id)}
+                    onContextMenu={(e) =>
+                      openCrateContextMenu(
+                        e,
+                        [
+                          {
+                            label: 'Open Album',
+                            icon: 'album',
+                            onSelect: () => onOpenLocalAlbum(alb.id),
+                          },
+                          { type: 'separator' },
+                          {
+                            label: 'Copy Album Title',
+                            icon: 'content_copy',
+                            onSelect: () =>
+                              void copyTextWithToast(
+                                `${alb.artist_name} — ${alb.title}`,
+                                'Copied album title',
+                              ),
+                          },
+                          ...(alb.folder_path
+                            ? [
+                                {
+                                  label: 'Copy Folder Path',
+                                  icon: 'content_copy',
+                                  onSelect: () =>
+                                    void copyTextWithToast(alb.folder_path, 'Copied folder path'),
                                 },
-                              },
-                            ]
-                          : []),
-                      ],
-                      alb.title,
-                    )
-                  }
-                  style={{ borderRadius: 'var(--r-xl)' }}
-                  className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
-                >
-                  <div
-                    style={{ borderRadius: 'var(--r-md)' }}
-                    className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+                              ]
+                            : []),
+                          ...(!isNativeMobile()
+                            ? [
+                                { type: 'separator' as const },
+                                {
+                                  label: 'Reveal in Explorer',
+                                  icon: 'folder_open',
+                                  onSelect: () => {
+                                    void api.revealInExplorer({ album_id: alb.id }).catch((err) =>
+                                      pushToast({
+                                        title: 'Could not open Explorer',
+                                        subtitle: (err as Error).message,
+                                        tone: 'error',
+                                      }),
+                                    );
+                                  },
+                                },
+                              ]
+                            : []),
+                        ],
+                        alb.title,
+                      )
+                    }
+                    style={{ borderRadius: 'var(--r-xl)' }}
+                    className="pd-press group flex min-w-0 flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
-                    <CoverImage
-                      src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                      fallbackSrc={alb.cover_url}
-                      alt={alb.title}
-                      radius="md"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                    {/* Layer 1: Only actionable states speak; Layer 3: Studio Telemetry */}
-                    {isLossy ? (
-                      <span className="absolute bottom-2 right-2">
-                        <Badge tone="warn">Upgrade</Badge>
-                      </span>
-                    ) : studioTelemetry && alb.quality_summary ? (
-                      <span className="absolute bottom-2 right-2">
-                        <Badge tone={alb.hires_count > 0 ? 'hires' : 'ok'}>
-                          {alb.quality_summary}
-                        </Badge>
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                    {alb.title}
-                  </p>
-                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">{alb.artist_name}</p>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                    <div
+                      style={{ borderRadius: 'var(--r-md)' }}
+                      className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+                    >
+                      <CoverImage
+                        src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                        fallbackSrc={alb.cover_url}
+                        alt={alb.title}
+                        radius="md"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      {/* Layer 1: Only actionable states speak; Layer 3: Studio Telemetry */}
+                      {isLossy ? (
+                        <span className="absolute bottom-2 right-2">
+                          <Badge tone="warn">Upgrade</Badge>
+                        </span>
+                      ) : studioTelemetry && alb.quality_summary ? (
+                        <span className="absolute bottom-2 right-2">
+                          <Badge tone={alb.hires_count > 0 ? 'hires' : 'ok'}>
+                            {alb.quality_summary}
+                          </Badge>
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="pd-body-md mt-2.5 w-full truncate font-medium text-[var(--pd-ink-1)]">
+                      {alb.title}
+                    </p>
+                    <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
+                      {alb.artist_name}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      );
+    }
 
-      {/* Section 3: Recommended For You (Horizontal Rail with frosted arrows + edge fade) */}
-      {(recommendedAlbums.length > 0 || (recsLoading && !recsError && recentAlbums.length > 0)) && (
-        <section className="space-y-4">
+    if (sectionId === 'recommended') {
+      if (!(recommendedAlbums.length > 0 || (recsLoading && !recsError && recentAlbums.length > 0))) {
+        return null;
+      }
+      return (
+        <section key="recommended" className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recommended For You</h2>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                Unowned releases inspired by your followed and most-collected artists.
+                Personalized discovery from your listening rotation and collection.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <IconButton
                 size="sm"
                 variant="ghost"
@@ -1001,8 +1025,12 @@ export function DeskPage({
                 disabled={refreshRecsMut.isPending}
                 onClick={() => refreshRecsMut.mutate()}
               />
-              <Button variant="ghost" size="sm" iconRight="arrow_forward" onClick={onOpenDig}>
-                Explore
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onOpenExplore ?? onOpenDig}
+              >
+                See more
               </Button>
             </div>
           </div>
@@ -1131,320 +1159,331 @@ export function DeskPage({
             </HorizontalRail>
           )}
         </section>
-      )}
+      );
+    }
 
-      {/* Section 4: Finish These Records (Incomplete Albums + Complete Your Discographies) */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-              {effectiveFinishView === 'discographies'
-                ? 'Complete Your Discographies'
-                : 'Finish These Records'}
-            </h2>
-            <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-              {effectiveFinishView === 'discographies'
-                ? 'Missing official releases from your top library artists.'
-                : 'Incomplete albums ready for 1-click completion.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {incompleteGroups.length > 0 && discographyGaps.length > 0 && (
-              <Segmented<'incomplete' | 'discographies'>
-                size="sm"
-                value={effectiveFinishView}
-                onChange={setFinishView}
-                options={[
-                  { value: 'incomplete', label: `Incomplete (${incompleteGroups.length})` },
-                  { value: 'discographies', label: `Discographies (${discographyGaps.length})` },
-                ]}
-              />
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              iconRight="arrow_forward"
-              onClick={() => onOpenShelfTab('wanted')}
-            >
-              See all
-            </Button>
-          </div>
-        </div>
-
-        {incompleteGroups.length === 0 && discographyGaps.length === 0 ? (
-          <Card radius="xl" padding="lg" className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Icon name="check_circle" size={22} filled style={{ color: 'var(--pd-ok)' }} />
-              <div>
-                <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
-                  All tracked records are complete
-                </p>
-                <p className="pd-caption text-[var(--pd-ink-2)]">
-                  Search the catalog to discover and hunt new releases.
-                </p>
-              </div>
+    if (sectionId === 'finish') {
+      return (
+        <section key="finish" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                {effectiveFinishView === 'discographies'
+                  ? 'Complete Your Discographies'
+                  : 'Finish These Records'}
+              </h2>
+              <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                {effectiveFinishView === 'discographies'
+                  ? 'Missing official releases from your top library artists.'
+                  : 'Incomplete albums ready for 1-click completion.'}
+              </p>
             </div>
-            <Button variant="secondary" size="md" icon="search" onClick={onOpenDig}>
-              Search Catalog
-            </Button>
-          </Card>
-        ) : effectiveFinishView === 'discographies' ? (
-          <HorizontalRail itemCount={discographyGaps.length}>
-            {discographyGaps.map((item) => {
-              const albumJobs = findJobsForAlbum(jobs, {
-                catalogAlbumId: item.id,
-                artist: item.artist_name,
-                album: item.title,
-              });
-              const albKey = albumOptimisticKey({
-                catalogAlbumId: item.id,
-                artist: item.artist_name,
-                album: item.title,
-              });
-              const isQueued =
-                Boolean(optimisticKeys[albKey]) ||
-                albumJobs.some(
-                  (j) =>
-                    j.status === 'queued' ||
-                    j.status === 'searching' ||
-                    j.status === 'downloading' ||
-                    j.status === 'verifying' ||
-                    j.status === 'importing',
-                );
-              const year = item.release_date ? item.release_date.slice(0, 4) : null;
-
-              return (
-                <Card
-                  key={`${item.provider}-${item.id}`}
-                  radius="lg"
-                  padding="md"
-                  onContextMenu={(e) =>
-                    openCrateContextMenu(
-                      e,
-                      [
-                        {
-                          label: 'Open Release',
-                          icon: 'album',
-                          onSelect: () => onOpenCatalogAlbum(item.provider, item.id),
-                        },
-                        {
-                          label: 'Grab Release',
-                          icon: 'download',
-                          onSelect: () => void grabCatalogRecommendation(item),
-                        },
-                        { type: 'separator' },
-                        {
-                          label: 'Copy Album Title',
-                          icon: 'content_copy',
-                          onSelect: () =>
-                            void copyTextWithToast(
-                              `${item.artist_name} — ${item.title}`,
-                              'Copied album title',
-                            ),
-                        },
-                      ],
-                      item.title,
-                    )
-                  }
-                  className="flex w-[300px] shrink-0 flex-col justify-between gap-4"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                    className="flex cursor-pointer items-center gap-3.5 text-left"
-                  >
-                    <div
-                      style={{ borderRadius: 'var(--r-sm)' }}
-                      className="h-14 w-14 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                    >
-                      <CoverImage
-                        src={item.cover_url}
-                        alt={item.title}
-                        radius="sm"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                        {item.title}
-                      </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {item.artist_name}
-                      </p>
-                      <p className="pd-micro pd-tabular mt-1 text-[var(--pd-accent)]">
-                        {[
-                          item.release_type === 'ep' ? 'EP' : 'Album',
-                          year,
-                          item.track_count ? `${item.track_count} tracks` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    </div>
-                  </button>
-
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    fullWidth
-                    icon={isQueued ? 'downloading' : 'download'}
-                    onClick={() => {
-                      if (isQueued) {
-                        if (onOpenDownloads) onOpenDownloads();
-                        else setDrawerOpen(true);
-                      } else {
-                        void grabCatalogRecommendation(item);
-                      }
-                    }}
-                  >
-                    {isQueued ? 'Hunting…' : 'Grab Release'}
-                  </Button>
-                </Card>
-              );
-            })}
-          </HorizontalRail>
-        ) : (
-          <HorizontalRail itemCount={incompleteGroups.length}>
-            {incompleteGroups.slice(0, 10).map((group) => {
-              const albumJobs = findJobsForAlbum(jobs, {
-                catalogAlbumId: group.catalog_album_id,
-                artist: group.artist_name,
-                album: group.album_title,
-              });
-              const albKey = albumOptimisticKey({
-                catalogAlbumId: group.catalog_album_id,
-                artist: group.artist_name,
-                album: group.album_title,
-              });
-              const isQueued =
-                Boolean(optimisticKeys[albKey]) ||
-                albumJobs.some(
-                  (j) =>
-                    j.status === 'queued' ||
-                    j.status === 'searching' ||
-                    j.status === 'downloading' ||
-                    j.status === 'verifying' ||
-                    j.status === 'importing',
-                );
-
-              return (
-                <Card
-                  key={group.catalog_album_id}
-                  radius="lg"
-                  padding="md"
-                  onContextMenu={(e) =>
-                    openCrateContextMenu(
-                      e,
-                      [
-                        {
-                          label: 'Open Album',
-                          icon: 'album',
-                          onSelect: () =>
-                            onOpenCatalogAlbum(
-                              'deezer',
-                              group.catalog_album_id,
-                              group.local_album_id,
-                            ),
-                        },
-                        {
-                          label: `Grab ${group.tracks.length} Missing`,
-                          icon: 'download',
-                          onSelect: () => grabPack(group),
-                        },
-                        { type: 'separator' },
-                        {
-                          label: 'Copy Album Title',
-                          icon: 'content_copy',
-                          onSelect: () =>
-                            void copyTextWithToast(
-                              `${group.artist_name} — ${group.album_title}`,
-                              'Copied album title',
-                            ),
-                        },
-                      ],
-                      group.album_title,
-                    )
-                  }
-                  className="flex w-[300px] shrink-0 flex-col justify-between gap-4"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenCatalogAlbum('deezer', group.catalog_album_id, group.local_album_id)
-                    }
-                    className="flex cursor-pointer items-center gap-3.5 text-left"
-                  >
-                    <div
-                      style={{ borderRadius: 'var(--r-sm)' }}
-                      className="h-14 w-14 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                    >
-                      <CoverImage
-                        src={group.cover_url}
-                        alt={group.album_title}
-                        radius="sm"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                        {group.album_title}
-                      </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {group.artist_name}
-                      </p>
-                      <p className="pd-micro pd-tabular mt-1 text-[var(--pd-accent)]">
-                        {group.tracks.length} missing · {group.owned_count}/{group.total_count}{' '}
-                        owned
-                      </p>
-                    </div>
-                  </button>
-
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    fullWidth
-                    icon={isQueued ? 'downloading' : 'download'}
-                    onClick={() => {
-                      if (isQueued) {
-                        if (onOpenDownloads) onOpenDownloads();
-                        else setDrawerOpen(true);
-                      } else {
-                        grabPack(group);
-                      }
-                    }}
-                  >
-                    {isQueued ? 'Hunting…' : `Grab ${group.tracks.length} Missing`}
-                  </Button>
-                </Card>
-              );
-            })}
-
-            {/* Trailing See all N card */}
-            <button
-              type="button"
-              onClick={() => onOpenShelfTab('wanted')}
-              style={{
-                borderRadius: 'var(--r-lg)',
-              }}
-              className="pd-press flex w-[180px] shrink-0 cursor-pointer flex-col items-center justify-center gap-2 bg-[var(--pd-surface-2)] p-5 text-center transition-colors hover:bg-[var(--pd-surface-3)]"
-            >
-              <span
-                style={{
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: 'var(--pd-surface-3)',
-                }}
-                className="flex h-10 w-10 items-center justify-center text-[var(--pd-ink-1)]"
+            <div className="flex items-center gap-2">
+              {incompleteGroups.length > 0 && discographyGaps.length > 0 && (
+                <Segmented<'incomplete' | 'discographies'>
+                  size="sm"
+                  value={effectiveFinishView}
+                  onChange={setFinishView}
+                  options={[
+                    { value: 'incomplete', label: `Incomplete (${incompleteGroups.length})` },
+                    { value: 'discographies', label: `Discographies (${discographyGaps.length})` },
+                  ]}
+                />
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                iconRight="arrow_forward"
+                onClick={() => onOpenShelfTab('wanted')}
               >
-                <Icon name="arrow_forward" size={20} />
-              </span>
-              <span className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
-                See all {incompleteGroups.length}
-              </span>
-              <span className="pd-caption text-[var(--pd-ink-2)]">Open Wanted</span>
-            </button>
-          </HorizontalRail>
-        )}
-      </section>
+                See all
+              </Button>
+            </div>
+          </div>
+
+          {incompleteGroups.length === 0 && discographyGaps.length === 0 ? (
+            <Card radius="xl" padding="lg" className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Icon name="check_circle" size={22} filled style={{ color: 'var(--pd-ok)' }} />
+                <div>
+                  <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
+                    All tracked records are complete
+                  </p>
+                  <p className="pd-caption text-[var(--pd-ink-2)]">
+                    Search the catalog to discover and hunt new releases.
+                  </p>
+                </div>
+              </div>
+              <Button variant="secondary" size="md" icon="search" onClick={onOpenDig}>
+                Search Catalog
+              </Button>
+            </Card>
+          ) : effectiveFinishView === 'discographies' ? (
+            <HorizontalRail itemCount={discographyGaps.length}>
+              {discographyGaps.map((item) => {
+                const albumJobs = findJobsForAlbum(jobs, {
+                  catalogAlbumId: item.id,
+                  artist: item.artist_name,
+                  album: item.title,
+                });
+                const albKey = albumOptimisticKey({
+                  catalogAlbumId: item.id,
+                  artist: item.artist_name,
+                  album: item.title,
+                });
+                const isQueued =
+                  Boolean(optimisticKeys[albKey]) ||
+                  albumJobs.some(
+                    (j) =>
+                      j.status === 'queued' ||
+                      j.status === 'searching' ||
+                      j.status === 'downloading' ||
+                      j.status === 'verifying' ||
+                      j.status === 'importing',
+                  );
+                const year = item.release_date ? item.release_date.slice(0, 4) : null;
+
+                return (
+                  <Card
+                    key={`${item.provider}-${item.id}`}
+                    radius="lg"
+                    padding="md"
+                    onContextMenu={(e) =>
+                      openCrateContextMenu(
+                        e,
+                        [
+                          {
+                            label: 'Open Release',
+                            icon: 'album',
+                            onSelect: () => onOpenCatalogAlbum(item.provider, item.id),
+                          },
+                          {
+                            label: 'Grab Release',
+                            icon: 'download',
+                            onSelect: () => void grabCatalogRecommendation(item),
+                          },
+                          { type: 'separator' },
+                          {
+                            label: 'Copy Album Title',
+                            icon: 'content_copy',
+                            onSelect: () =>
+                              void copyTextWithToast(
+                                `${item.artist_name} — ${item.title}`,
+                                'Copied album title',
+                              ),
+                          },
+                        ],
+                        item.title,
+                      )
+                    }
+                    className="flex w-[300px] shrink-0 flex-col justify-between gap-4"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                      className="flex cursor-pointer items-center gap-3.5 text-left"
+                    >
+                      <div
+                        style={{ borderRadius: 'var(--r-sm)' }}
+                        className="h-14 w-14 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                      >
+                        <CoverImage
+                          src={item.cover_url}
+                          alt={item.title}
+                          radius="sm"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                          {item.title}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {item.artist_name}
+                        </p>
+                        <p className="pd-micro pd-tabular mt-1 text-[var(--pd-accent)]">
+                          {[
+                            item.release_type === 'ep' ? 'EP' : 'Album',
+                            year,
+                            item.track_count ? `${item.track_count} tracks` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      </div>
+                    </button>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      fullWidth
+                      icon={isQueued ? 'downloading' : 'download'}
+                      onClick={() => {
+                        if (isQueued) {
+                          if (onOpenDownloads) onOpenDownloads();
+                          else setDrawerOpen(true);
+                        } else {
+                          void grabCatalogRecommendation(item);
+                        }
+                      }}
+                    >
+                      {isQueued ? 'Hunting…' : 'Grab Release'}
+                    </Button>
+                  </Card>
+                );
+              })}
+            </HorizontalRail>
+          ) : (
+            <HorizontalRail itemCount={incompleteGroups.length}>
+              {incompleteGroups.slice(0, 10).map((group) => {
+                const albumJobs = findJobsForAlbum(jobs, {
+                  catalogAlbumId: group.catalog_album_id,
+                  artist: group.artist_name,
+                  album: group.album_title,
+                });
+                const albKey = albumOptimisticKey({
+                  catalogAlbumId: group.catalog_album_id,
+                  artist: group.artist_name,
+                  album: group.album_title,
+                });
+                const isQueued =
+                  Boolean(optimisticKeys[albKey]) ||
+                  albumJobs.some(
+                    (j) =>
+                      j.status === 'queued' ||
+                      j.status === 'searching' ||
+                      j.status === 'downloading' ||
+                      j.status === 'verifying' ||
+                      j.status === 'importing',
+                  );
+
+                return (
+                  <Card
+                    key={group.catalog_album_id}
+                    radius="lg"
+                    padding="md"
+                    onContextMenu={(e) =>
+                      openCrateContextMenu(
+                        e,
+                        [
+                          {
+                            label: 'Open Album',
+                            icon: 'album',
+                            onSelect: () =>
+                              onOpenCatalogAlbum(
+                                'deezer',
+                                group.catalog_album_id,
+                                group.local_album_id,
+                              ),
+                          },
+                          {
+                            label: `Grab ${group.tracks.length} Missing`,
+                            icon: 'download',
+                            onSelect: () => grabPack(group),
+                          },
+                          { type: 'separator' },
+                          {
+                            label: 'Copy Album Title',
+                            icon: 'content_copy',
+                            onSelect: () =>
+                              void copyTextWithToast(
+                                `${group.artist_name} — ${group.album_title}`,
+                                'Copied album title',
+                              ),
+                          },
+                        ],
+                        group.album_title,
+                      )
+                    }
+                    className="flex w-[300px] shrink-0 flex-col justify-between gap-4"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenCatalogAlbum('deezer', group.catalog_album_id, group.local_album_id)
+                      }
+                      className="flex cursor-pointer items-center gap-3.5 text-left"
+                    >
+                      <div
+                        style={{ borderRadius: 'var(--r-sm)' }}
+                        className="h-14 w-14 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                      >
+                        <CoverImage
+                          src={group.cover_url}
+                          alt={group.album_title}
+                          radius="sm"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                          {group.album_title}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {group.artist_name}
+                        </p>
+                        <p className="pd-micro pd-tabular mt-1 text-[var(--pd-accent)]">
+                          {group.tracks.length} missing · {group.owned_count}/{group.total_count}{' '}
+                          owned
+                        </p>
+                      </div>
+                    </button>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      fullWidth
+                      icon={isQueued ? 'downloading' : 'download'}
+                      onClick={() => {
+                        if (isQueued) {
+                          if (onOpenDownloads) onOpenDownloads();
+                          else setDrawerOpen(true);
+                        } else {
+                          grabPack(group);
+                        }
+                      }}
+                    >
+                      {isQueued ? 'Hunting…' : `Grab ${group.tracks.length} Missing`}
+                    </Button>
+                  </Card>
+                );
+              })}
+
+              {/* Trailing See all N card */}
+              <button
+                type="button"
+                onClick={() => onOpenShelfTab('wanted')}
+                style={{
+                  borderRadius: 'var(--r-lg)',
+                }}
+                className="pd-press flex w-[180px] shrink-0 cursor-pointer flex-col items-center justify-center gap-2 bg-[var(--pd-surface-2)] p-5 text-center transition-colors hover:bg-[var(--pd-surface-3)]"
+              >
+                <span
+                  style={{
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: 'var(--pd-surface-3)',
+                  }}
+                  className="flex h-10 w-10 items-center justify-center text-[var(--pd-ink-1)]"
+                >
+                  <Icon name="arrow_forward" size={20} />
+                </span>
+                <span className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
+                  See all {incompleteGroups.length}
+                </span>
+                <span className="pd-caption text-[var(--pd-ink-2)]">Open Wanted</span>
+              </button>
+            </HorizontalRail>
+          )}
+        </section>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="space-y-9">
+      {visibleSections.map((id) => renderSection(id))}
     </div>
   );
 }
