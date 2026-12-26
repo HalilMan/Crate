@@ -550,7 +550,7 @@ export function MobileSettingsPage({
             <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Update Pairing</h2>
             <p className="pd-caption text-[var(--pd-ink-2)]">Scan QR or enter Caddy URL</p>
           </div>
-          <Button variant="ghost" size="md" onClick={() => setRepairing(false)}>
+          <Button variant="ghost" size="lg" onClick={() => setRepairing(false)}>
             Cancel
           </Button>
         </div>
@@ -710,10 +710,8 @@ export function MobileSettingsPage({
             </div>
             <Button
               variant="ghost"
-              size="md"
+              size="lg"
               style={{
-                height: '44px',
-                minHeight: '44px',
                 paddingLeft: '14px',
                 paddingRight: '14px',
                 borderRadius: 'var(--r-pill)',
@@ -731,11 +729,10 @@ export function MobileSettingsPage({
           <div className="grid grid-cols-2 gap-2.5">
             <Button
               variant="primary"
-              size="md"
+              size="lg"
               icon="qr_code_scanner"
               fullWidth
               style={{
-                height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
                 paddingRight: '10px',
                 gap: '6px',
@@ -746,11 +743,10 @@ export function MobileSettingsPage({
             </Button>
             <Button
               variant="danger"
-              size="md"
+              size="lg"
               icon="link_off"
               fullWidth
               style={{
-                height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
                 paddingRight: '10px',
                 gap: '6px',
@@ -774,12 +770,11 @@ export function MobileSettingsPage({
           <div className="grid grid-cols-2 gap-2.5">
             <Button
               variant="secondary"
-              size="md"
+              size="lg"
               icon={slskd?.paused_by_user ? 'play_arrow' : 'pause'}
               fullWidth
               disabled={!isOnline}
               style={{
-                height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
                 paddingRight: '10px',
                 gap: '6px',
@@ -790,12 +785,11 @@ export function MobileSettingsPage({
             </Button>
             <Button
               variant="secondary"
-              size="md"
+              size="lg"
               icon="refresh"
               fullWidth
               disabled={!isOnline}
               style={{
-                height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
                 paddingRight: '10px',
                 gap: '6px',

@@ -314,6 +314,7 @@ pub fn build_router(state: AppState) -> Router {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             header::ACCEPT,
+            header::RANGE,
         ]))
         .expose_headers(ExposeHeaders::list([
             header::CONTENT_TYPE,

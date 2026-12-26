@@ -622,7 +622,7 @@ pub async fn compute_missing_scan(
                 .db
                 .run(move |conn| {
                     conn.execute(
-                        "UPDATE local_albums SET catalog_provider = NULL, catalog_id = NULL WHERE id = ?1",
+                        "UPDATE local_albums SET catalog_provider = NULL, catalog_id = NULL, expected_tracks = NULL WHERE id = ?1",
                         params![alb_id],
                     )?;
                     Ok(())

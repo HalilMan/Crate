@@ -318,7 +318,39 @@ export async function getPublicAlbumOffline(
       local_album_id: null,
       owned_tracks: 0,
     };
-    const tracks: CatalogTrackResult[] = (d.tracks?.data ?? []).map((t: any, idx: number) => ({
+    const rawTracks: any[] = [...(d.tracks?.data ?? [])];
+    const expectedTotal = typeof d.nb_tracks === 'number' ? d.nb_tracks : 0;
+    let hasNext = Boolean(d.tracks?.next);
+    if ((expectedTotal > 0 && rawTracks.length < expectedTotal) || hasNext) {
+      const seenIds = new Set<string>(rawTracks.map((t: any) => String(t.id)));
+      let offset = rawTracks.length;
+      for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+        if (!hasNext && (expectedTotal === 0 || rawTracks.length >= expectedTotal)) break;
+        try {
+          const page = await httpGetJson<{ data?: any[]; next?: string }>(
+            `https://api.deezer.com/album/${encodeURIComponent(albumId)}/tracks?index=${offset}&limit=100`,
+          );
+          const list = page.data ?? [];
+          if (list.length === 0) break;
+          let added = 0;
+          for (const item of list) {
+            const key = String(item.id);
+            if (!seenIds.has(key)) {
+              seenIds.add(key);
+              rawTracks.push(item);
+              added += 1;
+            }
+          }
+          offset += list.length;
+          hasNext = Boolean(page.next);
+          if (added === 0) break;
+          if (!hasNext && expectedTotal > 0 && rawTracks.length >= expectedTotal) break;
+        } catch {
+          break;
+        }
+      }
+    }
+    const tracks: CatalogTrackResult[] = rawTracks.map((t: any, idx: number) => ({
       provider: 'deezer',
       id: String(t.id),
       title: String(t.title ?? ''),

@@ -11,7 +11,6 @@ import {
 } from '../state/downloadsUi';
 import {
   Button,
-  Card,
   CoverImage,
   EmptyState,
   Icon,
@@ -147,10 +146,9 @@ export function ExplorePage({
           const isGrabbing = grabbingId === item.id;
 
           return (
-            <Card
+            <div
               key={`${item.provider}-${item.id}`}
-              radius="lg"
-              padding="sm"
+              style={{ borderRadius: 'var(--r-xl)' }}
               onContextMenu={(e) =>
                 openCrateContextMenu(
                   e,
@@ -188,7 +186,7 @@ export function ExplorePage({
                   item.title,
                 )
               }
-              className="group flex min-w-0 flex-col justify-between gap-2.5 p-2.5"
+              className="group flex min-w-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
             >
               <button
                 type="button"
@@ -197,7 +195,7 @@ export function ExplorePage({
               >
                 <div
                   style={{ borderRadius: 'var(--r-md)' }}
-                  className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-3)]"
+                  className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                 >
                   <CoverImage
                     src={item.cover_url}
@@ -241,7 +239,7 @@ export function ExplorePage({
               >
                 {isQueued ? 'Hunting…' : 'Grab'}
               </Button>
-            </Card>
+            </div>
           );
         })}
       </div>

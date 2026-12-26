@@ -721,7 +721,7 @@ export function MobileDeckTab({
                     onClick={() =>
                       setExpandedErrors((prev) => ({ ...prev, [j.id]: !prev[j.id] }))
                     }
-                    className="pd-caption -my-1 inline-flex min-h-[32px] items-center px-1 font-medium text-[var(--pd-ink-3)] underline decoration-[var(--pd-hairline-strong)] underline-offset-2 active:text-[var(--pd-ink-1)]"
+                    className="pd-caption -my-2 inline-flex min-h-[44px] items-center px-1.5 font-medium text-[var(--pd-ink-3)] underline decoration-[var(--pd-hairline-strong)] underline-offset-2 active:text-[var(--pd-ink-1)]"
                   >
                     {isErrExpanded ? 'Hide details' : 'Details'}
                   </button>

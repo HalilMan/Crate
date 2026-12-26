@@ -2,37 +2,41 @@ import { useRef, useState } from 'react';
 import type { HomeSectionId } from '../state/uiPrefs';
 import { Icon, Toggle } from '../ui';
 
-export interface HomeLayoutRowMeta {
-  id: HomeSectionId;
+export interface HomeLayoutRowMeta<T extends string = HomeSectionId> {
+  id: T;
   label: string;
   icon: string;
   desc?: string;
 }
 
-export interface HomeLayoutListProps {
-  items: HomeLayoutRowMeta[];
-  hiddenIds: HomeSectionId[];
-  onReorder: (nextIds: HomeSectionId[]) => void;
-  onToggleVisible: (id: HomeSectionId, visible: boolean) => void;
+export interface HomeLayoutListProps<T extends string = HomeSectionId> {
+  items: HomeLayoutRowMeta<T>[];
+  hiddenIds: T[];
+  disabledToggleIds?: T[];
+  onReorder: (nextIds: T[]) => void;
+  onToggleVisible: (id: T, visible: boolean) => void;
   compact?: boolean;
+  toggleAriaContext?: string;
 }
 
-export function HomeLayoutList({
+export function HomeLayoutList<T extends string = HomeSectionId>({
   items,
   hiddenIds,
+  disabledToggleIds = [],
   onReorder,
   onToggleVisible,
   compact = false,
-}: HomeLayoutListProps) {
-  const [draggingId, setDraggingId] = useState<HomeSectionId | null>(null);
+  toggleAriaContext = 'on Home',
+}: HomeLayoutListProps<T>) {
+  const [draggingId, setDraggingId] = useState<T | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
-  const rowRefs = useRef<Map<HomeSectionId, HTMLDivElement>>(new Map());
+  const rowRefs = useRef<Map<T, HTMLDivElement>>(new Map());
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
   const dragStateRef = useRef<{
-    id: HomeSectionId;
+    id: T;
     pointerId: number;
     originY: number;
   } | null>(null);
@@ -66,7 +70,8 @@ export function HomeLayoutList({
   return (
     <div className="divide-y divide-[var(--pd-hairline)]">
       {items.map((item, idx) => {
-        const visible = !hiddenIds.includes(item.id);
+        const toggleDisabled = disabledToggleIds.includes(item.id);
+        const visible = toggleDisabled || !hiddenIds.includes(item.id);
         const isDragging = draggingId === item.id;
 
         return (
@@ -205,8 +210,9 @@ export function HomeLayoutList({
             <div className="shrink-0">
               <Toggle
                 checked={visible}
+                disabled={toggleDisabled}
                 onChange={(next) => onToggleVisible(item.id, next)}
-                aria-label={`Show ${item.label} on Home`}
+                aria-label={`Show ${item.label} ${toggleAriaContext}`}
               />
             </div>
           </div>

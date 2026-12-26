@@ -61,9 +61,6 @@ function MobileHighlightCard({
     accentDot: string;
     coverUrl: string | null;
     coverFallback?: string | null;
-    ctaLabel: string;
-    ctaIcon: string;
-    onAction: () => void;
     onOpen: () => void;
   };
   isLight: boolean;
@@ -464,56 +461,6 @@ export function MobileDeskTab({
     }
   };
 
-  const upgradeLossyHighlight = async (albumId?: number | null) => {
-    try {
-      let targets: Array<{
-        id: number;
-        artist_name: string;
-        album_title: string;
-        title: string;
-        track_number: number | null;
-        disc_number: number | null;
-        duration_ms: number | null;
-        isrc: string | null;
-      }> = [];
-      if (albumId) {
-        const detail = await api.getAlbumDetail(albumId);
-        targets = detail.tracks.filter(
-          (t) => t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3',
-        );
-      }
-      if (targets.length === 0) {
-        const audit = await api.getAuditSummary();
-        targets = (audit.lossy_tracks ?? audit.mp3_tracks ?? []).slice(0, 20);
-      }
-      if (targets.length === 0) {
-        onSwitchTab('shelf', 'lab');
-        return;
-      }
-      hapticMedium();
-      enqueueMut.mutate({
-        items: targets.map((t) => ({
-          target_artist: t.artist_name,
-          target_album: t.album_title,
-          target_track: t.title,
-          target_track_number: t.track_number,
-          target_disc_number: t.disc_number,
-          target_duration_ms: t.duration_ms,
-          target_isrc: t.isrc,
-          replace_local_track_id: t.id,
-        })),
-        toastTitle: `Upgrading ${targets.length} track${targets.length === 1 ? '' : 's'} to lossless`,
-        toastSubtitle: targets[0]?.album_title ?? 'Mastering Upgrade',
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Could not queue lossless upgrade',
-        subtitle: (err as Error).message,
-        tone: 'error',
-      });
-    }
-  };
-
   const highlights = useMemo(() => {
     const cards: Array<{
       key: string;
@@ -524,9 +471,6 @@ export function MobileDeskTab({
       accentDot: string;
       coverUrl: string | null;
       coverFallback?: string | null;
-      ctaLabel: string;
-      ctaIcon: string;
-      onAction: () => void;
       onOpen: () => void;
     }> = [];
 
@@ -544,9 +488,6 @@ export function MobileDeskTab({
           'linear-gradient(145deg, color-mix(in srgb, var(--pd-accent) 44%, #18181f) 0%, #14141a 100%)',
         accentDot: 'var(--pd-accent)',
         coverUrl: leadDrop.cover_url,
-        ctaLabel: 'Grab Release',
-        ctaIcon: 'download',
-        onAction: () => void grabRadarDrop(leadDrop),
         onOpen: () => onOpenCatalogAlbum(leadDrop.provider, leadDrop.id),
       });
     }
@@ -573,9 +514,6 @@ export function MobileDeskTab({
           ? mediaUrl(`/api/v1/artwork/album/${leadMissing.local_album_id}?size=320`)
           : leadMissing.cover_url,
         coverFallback: leadMissing.cover_url,
-        ctaLabel: 'Complete Record',
-        ctaIcon: 'download',
-        onAction: () => grabMissingGroup(leadMissing),
         onOpen: () =>
           onOpenCatalogAlbum('deezer', leadMissing.catalog_album_id, leadMissing.local_album_id),
       });
@@ -602,9 +540,6 @@ export function MobileDeskTab({
         accentDot: 'var(--pd-warn)',
         coverUrl: sample ? mediaUrl(`/api/v1/artwork/album/${sample.id}?size=320`) : null,
         coverFallback: sample?.cover_url ?? null,
-        ctaLabel: 'Upgrade to Lossless',
-        ctaIcon: 'upgrade',
-        onAction: () => void upgradeLossyHighlight(sample && sample.mp3_count > 0 ? sample.id : null),
         onOpen: () =>
           sample && sample.mp3_count > 0
             ? onOpenLocalAlbum(sample.id)
@@ -645,9 +580,6 @@ export function MobileDeskTab({
         accentDot: 'var(--pd-ok)',
         coverUrl: mediaUrl(`/api/v1/artwork/album/${vaultAlbum.id}?size=320`),
         coverFallback: vaultAlbum.cover_url,
-        ctaLabel: 'Open Record',
-        ctaIcon: 'album',
-        onAction: () => onOpenLocalAlbum(vaultAlbum.id),
         onOpen: () => onOpenLocalAlbum(vaultAlbum.id),
       });
     }
@@ -672,9 +604,6 @@ export function MobileDeskTab({
           accentDot: isHiRes ? 'var(--pd-hires)' : 'var(--pd-accent)',
           coverUrl: mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`),
           coverFallback: alb.cover_url,
-          ctaLabel: 'Open Record',
-          ctaIcon: 'album',
-          onAction: () => onOpenLocalAlbum(alb.id),
           onOpen: () => onOpenLocalAlbum(alb.id),
         });
       }

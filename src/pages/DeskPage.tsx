@@ -335,6 +335,7 @@ export function DeskPage({
   const homeSectionOrder = useUiPrefsStore((s) => s.homeSectionOrder);
   const homeSectionHidden = useUiPrefsStore((s) => s.homeSectionHidden);
   const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
+  const setHomeRecentCols = useUiPrefsStore((s) => s.setHomeRecentCols);
   const isLight = theme === 'linen';
   const { data: jobs = [] } = useLiveDownloadJobs();
   const openFromReport = useCertificateModalStore((s) => s.openFromReport);
@@ -910,11 +911,9 @@ export function DeskPage({
   }
 
   const recentGridClass =
-    homeRecentCols === 'three-col'
-      ? 'grid grid-cols-2 gap-5 sm:grid-cols-3'
-      : homeRecentCols === 'compact'
-        ? 'grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8'
-        : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
+    homeRecentCols === 'compact'
+      ? 'grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8'
+      : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
 
   const visibleSections = homeSectionOrder.filter((id) => !homeSectionHidden.includes(id));
 
@@ -955,21 +954,32 @@ export function DeskPage({
     if (sectionId === 'recent') {
       return (
         <section key="recent" className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recently Added</h2>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
                 Newest records in your library.
               </p>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              iconRight="arrow_forward"
-              onClick={() => onOpenShelfTab('collection')}
-            >
-              See all
-            </Button>
+            <div className="flex items-center gap-2">
+              <Segmented<'standard' | 'compact'>
+                size="sm"
+                value={homeRecentCols === 'compact' ? 'compact' : 'standard'}
+                onChange={setHomeRecentCols}
+                options={[
+                  { value: 'standard', label: 'Standard' },
+                  { value: 'compact', label: 'Compact' },
+                ]}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                iconRight="arrow_forward"
+                onClick={() => onOpenShelfTab('collection')}
+              >
+                See all
+              </Button>
+            </div>
           </div>
 
           {recentAlbums.length === 0 ? (
@@ -1152,10 +1162,9 @@ export function DeskPage({
                   );
 
                 return (
-                  <Card
+                  <div
                     key={`${item.provider}-${item.id}`}
-                    radius="lg"
-                    padding="sm"
+                    style={{ borderRadius: 'var(--r-xl)' }}
                     onContextMenu={(e) =>
                       openCrateContextMenu(
                         e,
@@ -1184,16 +1193,16 @@ export function DeskPage({
                         item.title,
                       )
                     }
-                    className="group flex w-[188px] shrink-0 flex-col justify-between gap-2.5 p-2.5"
+                    className="group flex w-[188px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
                     <button
                       type="button"
                       onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                      className="flex cursor-pointer flex-col text-left"
+                      className="flex min-w-0 cursor-pointer flex-col text-left"
                     >
                       <div
                         style={{ borderRadius: 'var(--r-md)' }}
-                        className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-3)]"
+                        className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                       >
                         <CoverImage
                           src={item.cover_url}
@@ -1235,7 +1244,7 @@ export function DeskPage({
                     >
                       {isQueued ? 'Hunting…' : 'Grab'}
                     </Button>
-                  </Card>
+                  </div>
                 );
               })}
             </HorizontalRail>
@@ -1589,10 +1598,9 @@ export function DeskPage({
 
           <HorizontalRail itemCount={radarReleases.length}>
             {radarReleases.map((rel) => (
-              <Card
+              <div
                 key={`${rel.provider}-${rel.id}`}
-                radius="lg"
-                padding="sm"
+                style={{ borderRadius: 'var(--r-xl)' }}
                 onContextMenu={(e) =>
                   openCrateContextMenu(
                     e,
@@ -1618,16 +1626,16 @@ export function DeskPage({
                     rel.title,
                   )
                 }
-                className="group relative flex w-[188px] shrink-0 flex-col justify-between gap-2.5 p-2.5"
+                className="group relative flex w-[188px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
               >
                 <button
                   type="button"
                   onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                  className="flex cursor-pointer flex-col text-left"
+                  className="flex min-w-0 cursor-pointer flex-col text-left"
                 >
                   <div
                     style={{ borderRadius: 'var(--r-md)' }}
-                    className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-3)]"
+                    className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                   >
                     <CoverImage
                       src={rel.cover_url}
@@ -1656,7 +1664,7 @@ export function DeskPage({
                 >
                   Grab
                 </Button>
-              </Card>
+              </div>
             ))}
           </HorizontalRail>
         </section>

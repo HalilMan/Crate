@@ -107,10 +107,85 @@ impl DeezerClient {
         Ok(res.data)
     }
 
+    pub async fn album_tracks_page(
+        &self,
+        id: &str,
+        index: usize,
+        limit: usize,
+    ) -> Result<DeezerList<DeezerTrack>> {
+        self.limiter.until_ready().await;
+        let url = format!(
+            "https://api.deezer.com/album/{}/tracks?index={}&limit={}",
+            urlencoding::encode(id),
+            index,
+            limit
+        );
+        get_deezer_json(&self.http, &url).await
+    }
+
     pub async fn album_detail(&self, id: &str) -> Result<DeezerAlbumFull> {
         self.limiter.until_ready().await;
         let url = format!("https://api.deezer.com/album/{}", urlencoding::encode(id));
-        get_deezer_json(&self.http, &url).await
+        let mut full: DeezerAlbumFull = get_deezer_json(&self.http, &url).await?;
+        let expected_total = full.nb_tracks.unwrap_or(0).max(0) as usize;
+        let mut tracks = full
+            .tracks
+            .as_ref()
+            .map(|l| l.data.clone())
+            .unwrap_or_default();
+        let mut has_next = full
+            .tracks
+            .as_ref()
+            .and_then(|l| l.next.as_ref())
+            .is_some();
+
+        if (expected_total > 0 && tracks.len() < expected_total) || has_next {
+            let mut seen_ids: std::collections::HashSet<u64> =
+                tracks.iter().map(|t| t.id).collect();
+            let mut offset = tracks.len();
+            const PAGE_LIMIT: usize = 100;
+            const MAX_PAGES: usize = 20;
+
+            for _ in 0..MAX_PAGES {
+                if !has_next && (expected_total == 0 || tracks.len() >= expected_total) {
+                    break;
+                }
+                let page = match self.album_tracks_page(id, offset, PAGE_LIMIT).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!(album_id = %id, offset, error = %e, "deezer album tracks pagination failed");
+                        break;
+                    }
+                };
+                if page.data.is_empty() {
+                    break;
+                }
+                let page_len = page.data.len();
+                let mut added = 0usize;
+                for tr in page.data {
+                    if seen_ids.insert(tr.id) {
+                        tracks.push(tr);
+                        added += 1;
+                    }
+                }
+                offset += page_len;
+                has_next = page.next.is_some();
+                if added == 0 {
+                    break;
+                }
+                if !has_next && expected_total > 0 && tracks.len() >= expected_total {
+                    break;
+                }
+            }
+
+            full.tracks = Some(DeezerList {
+                data: tracks,
+                total: full.nb_tracks,
+                next: None,
+            });
+        }
+
+        Ok(full)
     }
 }
 
@@ -118,6 +193,10 @@ impl DeezerClient {
 pub struct DeezerList<T> {
     #[serde(default = "Vec::new")]
     pub data: Vec<T>,
+    #[serde(default)]
+    pub total: Option<i64>,
+    #[serde(default)]
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -12,7 +12,7 @@ import {
   type ConnectDevice,
 } from '../state/remotePlayer';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { CoverImage, Icon, MarqueeText, Slider, copyTextWithToast, openCrateContextMenu, usePresence } from '../ui';
+import { CoverImage, Icon, LiveMediaSurface, MarqueeText, Slider, copyTextWithToast, openCrateContextMenu, usePresence } from '../ui';
 
 const VOLUME_STORAGE_KEY = 'crate.player.volume.v1';
 
@@ -1365,16 +1365,17 @@ export function MiniPlayerBar({
                   displayTrack.title,
                 )
               }
-              className="flex min-w-0 w-[186px] shrink-0 items-center gap-2.5"
+              className="flex min-w-[120px] max-w-[196px] flex-[0_1_186px] items-center gap-2.5"
             >
               <button
                 type="button"
-                disabled={!canOpenAlbum}
+                disabled={!onExpand && !canOpenAlbum}
                 onClick={() => {
-                  if (canOpenAlbum) onOpenAlbum!(displayTrack);
+                  if (onExpand) onExpand();
+                  else if (canOpenAlbum) onOpenAlbum!(displayTrack);
                 }}
-                data-pd-tooltip={albumTooltip}
-                aria-label={albumTooltip ?? displayTrack.title}
+                data-pd-tooltip={onExpand ? 'Open Now Playing' : albumTooltip}
+                aria-label={onExpand ? `Open Now Playing: ${displayTrack.title}` : (albumTooltip ?? displayTrack.title)}
                 style={{
                   width: '38px',
                   height: '38px',
@@ -1382,49 +1383,32 @@ export function MiniPlayerBar({
                   boxShadow: '0 2px 10px var(--pd-accent-glow)',
                 }}
                 className={`shrink-0 overflow-hidden bg-[var(--pd-surface-3)] transition-[filter,transform] ${
-                  canOpenAlbum
+                  onExpand || canOpenAlbum
                     ? 'pd-press cursor-pointer hover:brightness-110'
                     : 'cursor-default'
                 }`}
               >
-                {showLiveMiniThumb && liveCover.url ? (
-                  liveCover.mediaKind === 'gif' ? (
-                    <img
-                      src={liveCover.url}
+                <LiveMediaSurface
+                  url={liveCover.url}
+                  mediaKind={liveCover.mediaKind}
+                  active={showLiveMiniThumb}
+                  poster={resolvedCover}
+                  alt={displayTrack.title}
+                  onFallback={() => setLiveCoverFailed(true)}
+                  className="h-full w-full"
+                  mediaClassName="pd-live-video h-full w-full object-cover"
+                  fallback={
+                    <CoverImage
+                      src={resolvedCover}
                       alt={displayTrack.title}
-                      onError={() => setLiveCoverFailed(true)}
-                      className="pd-live-video h-full w-full object-cover"
+                      radius="pill"
+                      loading="eager"
+                      fallbackIconName="album"
+                      fallbackIconSize={18}
+                      className="h-full w-full object-cover"
                     />
-                  ) : (
-                    <video
-                      key={liveCover.url}
-                      src={liveCover.url}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      disablePictureInPicture
-                      controls={false}
-                      preload="auto"
-                      onCanPlay={(e) => {
-                        e.currentTarget.muted = true;
-                        void e.currentTarget.play().catch(() => {});
-                      }}
-                      onError={() => setLiveCoverFailed(true)}
-                      className="pd-live-video h-full w-full object-cover"
-                    />
-                  )
-                ) : (
-                  <CoverImage
-                    src={resolvedCover}
-                    alt={displayTrack.title}
-                    radius="pill"
-                    loading="eager"
-                    fallbackIconName="album"
-                    fallbackIconSize={18}
-                    className="h-full w-full object-cover"
-                  />
-                )}
+                  }
+                />
               </button>
 
               <div className="min-w-0 flex-1">
@@ -1672,7 +1656,7 @@ export function MiniPlayerBar({
           )}
         </div>
 
-        {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider) */}
+        {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider; slider hides below lg) */}
         <div
           ref={volumeZoneRef}
           data-pd-tooltip={
@@ -1680,10 +1664,8 @@ export function MiniPlayerBar({
               ? 'Volume is controlled on Phone'
               : `Volume ${volPct}% — scroll mouse wheel to adjust`
           }
-          className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 -my-1.5 transition-colors ${
-            isRemoteControl
-              ? 'opacity-40 cursor-not-allowed'
-              : 'hover:bg-[var(--pd-glass-hover)]'
+          className={`flex shrink-0 items-center gap-1.5 ${
+            isRemoteControl ? 'opacity-40 cursor-not-allowed' : ''
           }`}
         >
           <button
@@ -1695,7 +1677,7 @@ export function MiniPlayerBar({
             className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
               isRemoteControl
                 ? 'cursor-not-allowed'
-                : 'pd-press hover:text-[var(--pd-ink-1)] cursor-pointer'
+                : 'pd-press pd-glass-row hover:text-[var(--pd-ink-1)] cursor-pointer'
             }`}
           >
             <Icon name={volumeIconName} size={18} />
@@ -1708,22 +1690,9 @@ export function MiniPlayerBar({
             value={volPct}
             disabled={isRemoteControl}
             onChange={(v) => setVolume(v / 100)}
-            className="w-20"
+            className="hidden w-20 lg:block"
           />
         </div>
-
-        {/* Subtle Expand Now Playing button */}
-        {onExpand && (
-          <button
-            type="button"
-            aria-label="Expand Now Playing"
-            data-pd-tooltip="Expand Now Playing"
-            onClick={onExpand}
-            className="pd-press pd-glass-row inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
-          >
-            <Icon name="open_in_full" size={17} />
-          </button>
-        )}
       </div>
       </div>
     </>

@@ -857,10 +857,10 @@ export function MobileShelfTab({
                   <button
                     type="button"
                     onClick={() => {
-                      if (g.local_album_id) {
-                        onOpenLocalAlbum(g.local_album_id);
-                      } else if (onOpenCatalogAlbum) {
+                      if (g.catalog_album_id && onOpenCatalogAlbum) {
                         onOpenCatalogAlbum('deezer', g.catalog_album_id, g.local_album_id);
+                      } else if (g.local_album_id) {
+                        onOpenLocalAlbum(g.local_album_id);
                       }
                     }}
                     className="pd-press flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left"

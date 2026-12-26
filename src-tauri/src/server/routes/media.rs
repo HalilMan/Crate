@@ -98,21 +98,22 @@ pub async fn resolve_live_media(
         .or_else(|| q.title.clone())
         .unwrap_or_default();
 
-    // 1. Local Library Media (highest priority, zero network, never mutates library files)
-    if cfg.live_media_local_enabled {
-        if kind == "album" {
-            if let Some(album_id) = q.local_album_id {
-                if let Some((folder, db_artist, db_album)) = lookup_album_folder(&st, album_id).await {
-                    if artist_name.trim().is_empty() {
-                        artist_name = db_artist;
-                    }
-                    if album_or_title.trim().is_empty() {
-                        album_or_title = db_album;
-                    }
-                    if let Some(hit) = tokio::task::spawn_blocking(move || detect_local_album_media(&folder))
-                        .await
-                        .ok()
-                        .flatten()
+    // 1. Resolve local DB folder & metadata (always backfill artist/album names even when local live media is off)
+    if kind == "album" {
+        if let Some(album_id) = q.local_album_id {
+            if let Some((folder, db_artist, db_album)) = lookup_album_folder(&st, album_id).await {
+                if artist_name.trim().is_empty() {
+                    artist_name = db_artist;
+                }
+                if album_or_title.trim().is_empty() {
+                    album_or_title = db_album;
+                }
+                if cfg.live_media_local_enabled {
+                    if let Some(hit) =
+                        tokio::task::spawn_blocking(move || detect_local_album_media(&folder))
+                            .await
+                            .ok()
+                            .flatten()
                     {
                         return Json(ResolvedLiveMedia {
                             available: true,
@@ -124,18 +125,21 @@ pub async fn resolve_live_media(
                     }
                 }
             }
-        } else if kind == "artist" {
-            if let Some(artist_id) = q.local_artist_id {
-                if let Some((folder, db_artist)) =
-                    lookup_artist_folder(&st, artist_id, cfg.library_path.clone()).await
-                {
-                    if artist_name.trim().is_empty() {
-                        artist_name = db_artist;
-                    }
-                    if let Some(hit) = tokio::task::spawn_blocking(move || detect_local_artist_media(&folder))
-                        .await
-                        .ok()
-                        .flatten()
+        }
+    } else if kind == "artist" {
+        if let Some(artist_id) = q.local_artist_id {
+            if let Some((folder, db_artist)) =
+                lookup_artist_folder(&st, artist_id, cfg.library_path.clone()).await
+            {
+                if artist_name.trim().is_empty() {
+                    artist_name = db_artist;
+                }
+                if cfg.live_media_local_enabled {
+                    if let Some(hit) =
+                        tokio::task::spawn_blocking(move || detect_local_artist_media(&folder))
+                            .await
+                            .ok()
+                            .flatten()
                     {
                         return Json(ResolvedLiveMedia {
                             available: true,

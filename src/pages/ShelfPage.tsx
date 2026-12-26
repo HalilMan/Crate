@@ -1122,10 +1122,10 @@ export function ShelfPage({
                     [group.catalog_album_id]: !prev[group.catalog_album_id],
                   }));
                 const openWantedAlbum = () => {
-                  if (group.local_album_id) {
-                    onOpenLocalAlbum(group.local_album_id);
-                  } else if (onOpenCatalogAlbum) {
+                  if (group.catalog_album_id && onOpenCatalogAlbum) {
                     onOpenCatalogAlbum('deezer', group.catalog_album_id, group.local_album_id);
+                  } else if (group.local_album_id) {
+                    onOpenLocalAlbum(group.local_album_id);
                   }
                 };
                 const matchedLocalArtist = artists.find(

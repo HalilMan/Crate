@@ -601,10 +601,10 @@ export function InlineAlbumAction({
 
   return (
     <div
-      className={`flex w-full items-center gap-2 ${hideCount ? 'justify-end' : 'justify-between'}`}
+      className={`flex min-w-0 w-full items-center gap-2 ${hideCount ? 'justify-end' : 'justify-between'}`}
     >
       {!hideCount && (
-        <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
+        <span className="pd-caption pd-tabular min-w-0 truncate text-[var(--pd-ink-2)]">
           {ownedTracks > 0
             ? totalTracks > 0
               ? `${ownedTracks}/${totalTracks}`
@@ -614,15 +614,14 @@ export function InlineAlbumAction({
               : 'Missing'}
         </span>
       )}
-      <Button
+      <IconButton
         size="sm"
         variant="secondary"
         icon="download"
+        label="Grab missing tracks"
         onClick={onGrabMissing}
-        data-pd-tooltip="Download missing tracks from the fastest peer"
-      >
-        Grab
-      </Button>
+        className="shrink-0"
+      />
     </div>
   );
 }

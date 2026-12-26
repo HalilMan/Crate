@@ -25,6 +25,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  LiveMediaSurface,
   Segmented,
   Skeleton,
   TrackRow,
@@ -512,14 +513,14 @@ export function ArtistDetailPage({
     (localDirectQuery.isLoading || catalogQuery.isLoading) && !localData && !catalogQuery.data;
 
   const openRelease = (rel: UnifiedRelease) => {
-    if (rel.localAlbum) {
-      onOpenLocalAlbum(rel.localAlbum.id);
-    } else if (rel.catalogAlbum) {
+    if (rel.catalogAlbum) {
       onOpenCatalogAlbum(
         rel.catalogAlbum.provider,
         rel.catalogAlbum.id,
-        rel.catalogAlbum.local_album_id,
+        rel.localAlbum?.id ?? rel.catalogAlbum.local_album_id,
       );
+    } else if (rel.localAlbum) {
+      onOpenLocalAlbum(rel.localAlbum.id);
     }
   };
 
@@ -593,7 +594,7 @@ export function ArtistDetailPage({
           <div
             key={rel.key}
             style={{ borderRadius: 'var(--r-xl)' }}
-            className="group flex flex-col p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+            className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
           >
             <button
               type="button"
@@ -601,7 +602,7 @@ export function ArtistDetailPage({
               onContextMenu={(e) =>
                 openCrateContextMenu(e, buildReleaseContextMenu(rel), rel.title)
               }
-              className="pd-press cursor-pointer text-left"
+              className="pd-press min-w-0 cursor-pointer text-left"
             >
               <div
                 style={{ borderRadius: 'var(--r-md)' }}
@@ -615,10 +616,16 @@ export function ArtistDetailPage({
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                 />
                 {rel.inLibrary && rel.missingCount > 0 && (
-                  <span className="absolute bottom-2 right-2">
-                    <Badge tone="accent" icon="playlist_add">
-                      {rel.missingCount} missing
-                    </Badge>
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
+                      color: 'var(--pd-warn)',
+                      border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
+                    }}
+                    className="pd-micro pd-tabular absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 backdrop-blur-md"
+                  >
+                    {rel.missingCount} missing
                   </span>
                 )}
               </div>
@@ -649,6 +656,7 @@ export function ArtistDetailPage({
                   albumJobs={albumJobs}
                   optimisticQueued={!!optimisticKeys[albKey]}
                   variant="card"
+                  hideCount
                   onGrabMissing={() => void grabAlbumMissing(cat)}
                 />
               </div>
@@ -848,32 +856,14 @@ export function ArtistDetailPage({
       >
         {showArtistBanner && artistBanner.url && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            {artistBanner.mediaKind === 'gif' ? (
-              <img
-                src={artistBanner.url}
-                alt=""
-                onError={() => setBannerFailed(true)}
-                className="pd-live-video h-full w-full object-cover opacity-50"
-              />
-            ) : (
-              <video
-                key={artistBanner.url}
-                src={artistBanner.url}
-                autoPlay
-                loop
-                muted
-                playsInline
-                disablePictureInPicture
-                controls={false}
-                preload="auto"
-                onCanPlay={(e) => {
-                  e.currentTarget.muted = true;
-                  void e.currentTarget.play().catch(() => {});
-                }}
-                onError={() => setBannerFailed(true)}
-                className="pd-live-video h-full w-full object-cover opacity-50"
-              />
-            )}
+            <LiveMediaSurface
+              url={artistBanner.url}
+              mediaKind={artistBanner.mediaKind}
+              active={showArtistBanner}
+              onFallback={() => setBannerFailed(true)}
+              className="h-full w-full"
+              mediaClassName="pd-live-video h-full w-full object-cover opacity-50"
+            />
             <div className="pd-artist-banner-scrim-desktop absolute inset-0" />
           </div>
         )}

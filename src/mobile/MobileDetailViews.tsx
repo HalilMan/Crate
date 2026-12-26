@@ -25,10 +25,12 @@ import {
   ArtworkLightbox,
   Badge,
   Button,
+  Card,
   CoverImage,
   EmptyState,
   Icon,
   IconButton,
+  LiveMediaSurface,
   MarqueeText,
   Skeleton,
   copyTextWithToast,
@@ -132,9 +134,9 @@ function MobileLongPressTrackRow({
             : undefined,
         WebkitTouchCallout: 'none',
       }}
-      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 rounded-[12px] px-2 transition-colors ${
-        muted ? 'opacity-70' : ''
-      }`}
+      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 px-2 transition-colors ${
+        pressing || active ? 'rounded-[12px]' : ''
+      } ${muted ? 'opacity-70' : ''}`}
     >
       <button
         type="button"
@@ -143,9 +145,9 @@ function MobileLongPressTrackRow({
           if (consumeLongPress()) return;
           if (canPlay && onTap) onTap();
         }}
-        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 rounded-[12px] py-2.5 text-left transition-colors ${
+        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 py-2.5 text-left transition-colors ${
           canPlay
-            ? 'cursor-pointer active:bg-[var(--pd-surface-2)]/70'
+            ? 'cursor-pointer active:rounded-[12px] active:bg-[var(--pd-surface-2)]/70'
             : 'cursor-default'
         }`}
       >
@@ -231,6 +233,10 @@ export function MobileAlbumView({
   const [coverBust, setCoverBust] = useState(0);
   const [mergeSheetOpen, setMergeSheetOpen] = useState(false);
   const [auditingTrackId, setAuditingTrackId] = useState<number | null>(null);
+  const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
+  useEffect(() => {
+    setFallbackCatalog(null);
+  }, [localAlbumId, catalogProvider, catalogId]);
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
     subtitle?: string;
@@ -247,11 +253,52 @@ export function MobileAlbumView({
   const resolvedProvider =
     mode === 'catalog' || mode === 'offline'
       ? catalogProvider
-      : (localQuery.data?.album.catalog_provider ?? undefined);
+      : (fallbackCatalog?.provider ?? localQuery.data?.album.catalog_provider ?? undefined);
   const resolvedId =
     mode === 'catalog' || mode === 'offline'
       ? catalogId
-      : (localQuery.data?.album.catalog_id ?? undefined);
+      : (fallbackCatalog?.id ?? localQuery.data?.album.catalog_id ?? undefined);
+
+  const matchCatalogMut = useMutation({
+    mutationFn: async () => {
+      const qTitle = (localQuery.data?.album.title ?? '').trim();
+      const qArtist = (localQuery.data?.album.artist_name ?? '').trim();
+      if (!qTitle) return null;
+      const primary = await api.searchCatalog(`${qArtist} ${qTitle}`.trim());
+      let candidates = primary.albums ?? [];
+      if (candidates.length === 0 && qArtist) {
+        const secondary = await api.searchCatalog(qTitle);
+        candidates = secondary.albums ?? [];
+      }
+      if (candidates.length === 0) return null;
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const nTitle = norm(qTitle);
+      const nArtist = norm(qArtist);
+      const best =
+        candidates.find((c) => norm(c.title) === nTitle && (!nArtist || norm(c.artist_name) === nArtist)) ??
+        candidates.find((c) => norm(c.title).includes(nTitle) || nTitle.includes(norm(c.title))) ??
+        candidates[0]!;
+      return { provider: best.provider, id: best.id };
+    },
+    onSuccess: (hit) => {
+      if (hit) {
+        setFallbackCatalog(hit);
+      } else {
+        pushToast({
+          title: 'No catalog match found',
+          subtitle: 'Could not find this release in catalog',
+          tone: 'default',
+        });
+      }
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Catalog lookup failed',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
 
   const catalogQuery = useQuery({
     queryKey: [
@@ -905,9 +952,9 @@ export function MobileAlbumView({
                         type="button"
                         aria-label={`Unmerge ${p.title}`}
                         onClick={() => removePairMut.mutate(p.album_id)}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--pd-ink-3)] active:text-[var(--pd-err)]"
+                        className="-my-1.5 -mr-1.5 inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--pd-ink-3)] active:text-[var(--pd-err)]"
                       >
-                        <Icon name="close" size={14} />
+                        <Icon name="close" size={16} />
                       </button>
                     )}
                   </span>
@@ -1018,7 +1065,57 @@ export function MobileAlbumView({
           }
         />
       ) : (
-        <section>
+        <section className="space-y-3">
+          {catTracks.length === 0 &&
+            !catalogQuery.isLoading &&
+            isOnline &&
+            ((localQuery.data?.album.expected_tracks ?? 0) > localTracks.length ||
+              (Boolean(resolvedProvider && resolvedId) && catalogQuery.isError)) && (
+              <Card radius="xl" padding="md" surface="surface-1" className="space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <Icon
+                    name={catalogQuery.isError ? 'cloud_off' : 'manage_search'}
+                    size={20}
+                    style={{ color: 'var(--pd-warn)' }}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                      {catalogQuery.isError
+                        ? 'Catalog tracklist could not be loaded'
+                        : `Showing ${localTracks.length} of ${localQuery.data?.album.expected_tracks} expected tracks`}
+                    </p>
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                      {catalogQuery.isError
+                        ? ((catalogQuery.error as Error | null)?.message ?? 'Tap Retry to load missing tracks.')
+                        : 'Match against the catalog to see and grab missing tracks.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {Boolean(resolvedProvider && resolvedId) && catalogQuery.isError && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      icon="refresh"
+                      loading={catalogQuery.isFetching}
+                      onClick={() => void catalogQuery.refetch()}
+                    >
+                      Retry
+                    </Button>
+                  )}
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    icon="manage_search"
+                    loading={matchCatalogMut.isPending}
+                    onClick={() => matchCatalogMut.mutate()}
+                  >
+                    Match Catalog
+                  </Button>
+                </div>
+              </Card>
+            )}
           {catTracks.length > 0 ? (
             <div className="divide-y divide-[var(--pd-hairline)]">
               {catTracks.map((t) => {
@@ -1422,6 +1519,7 @@ export function MobileArtistView({
   catalogId,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
+  onOpenCert,
   onRegisterHeaderAction,
 }: {
   mode: 'local' | 'catalog';
@@ -1430,10 +1528,13 @@ export function MobileArtistView({
   catalogId?: string;
   onOpenLocalAlbum: (id: number) => void;
   onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
+  onOpenCert?: (cert: MobileCertPayload) => void;
   onRegisterHeaderAction?: (action: MobileHeaderActionConfig | null) => void;
 }) {
   const qc = useQueryClient();
   const enqueueMut = useEnqueueDownloads();
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const [auditingSongId, setAuditingSongId] = useState<number | null>(null);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const artistLayout = useUiPrefsStore((s) => s.artistLayout);
   const setArtistLayout = useUiPrefsStore((s) => s.setArtistLayout);
@@ -1783,14 +1884,14 @@ export function MobileArtistView({
   }, [onRegisterHeaderAction, artistName]);
 
   const openRelease = (rel: UnifiedArtistRelease) => {
-    if (rel.localAlbum) {
-      onOpenLocalAlbum(rel.localAlbum.id);
-    } else if (rel.catalogAlbum) {
+    if (rel.catalogAlbum) {
       onOpenCatalogAlbum(
         rel.catalogAlbum.provider,
         rel.catalogAlbum.id,
-        rel.catalogAlbum.local_album_id,
+        rel.localAlbum?.id ?? rel.catalogAlbum.local_album_id,
       );
+    } else if (rel.localAlbum) {
+      onOpenLocalAlbum(rel.localAlbum.id);
     }
   };
 
@@ -1881,68 +1982,71 @@ export function MobileArtistView({
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         {items.map((rel) => (
           <div key={rel.key} className="min-w-0">
-            <button
-              type="button"
-              onClick={() => openRelease(rel)}
-              className="pd-press w-full min-w-0 text-left"
-            >
-              <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
-                <CoverImage
-                  src={rel.coverPrimary}
-                  fallbackSrc={rel.coverFallback}
-                  alt={rel.title}
-                  radius="md"
-                  className="h-full w-full object-cover"
-                />
-                {rel.inLibrary && rel.missingCount > 0 && (
-                  <span className="absolute bottom-2 left-2">
-                    <Badge tone="accent">{rel.missingCount} missing</Badge>
-                  </span>
-                )}
-                {!rel.isComplete && rel.catalogAlbum && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => openRelease(rel)}
+                className="pd-press w-full min-w-0 text-left"
+              >
+                <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
+                  <CoverImage
+                    src={rel.coverPrimary}
+                    fallbackSrc={rel.coverFallback}
+                    alt={rel.title}
+                    radius="md"
+                    className="h-full w-full object-cover"
+                  />
+                  {rel.inLibrary && rel.missingCount > 0 && (
+                    <span
+                      style={{
+                        borderRadius: 'var(--r-pill)',
+                        backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
+                        color: 'var(--pd-warn)',
+                        border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
+                      }}
+                      className="pd-micro pd-tabular absolute bottom-2 left-2 inline-flex items-center px-2 py-0.5 backdrop-blur-md"
+                    >
+                      {rel.missingCount} missing
+                    </span>
+                  )}
+                </div>
+                <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
+                  {rel.title}
+                </p>
+                <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                  {[
+                    rel.year,
+                    rel.releaseTypeLabel,
+                    rel.totalTracks > 0
+                      ? rel.inLibrary && rel.missingCount > 0
+                        ? `${rel.ownedTracks}/${rel.totalTracks}`
+                        : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </button>
+              {!rel.isComplete && rel.catalogAlbum && (
+                <button
+                  type="button"
+                  onClick={() => void grabReleaseMissing(rel.catalogAlbum!)}
+                  aria-label={`Grab missing tracks for ${rel.title}`}
+                  className="pd-press absolute right-1 top-[calc(100%-3.5rem)] -translate-y-full flex h-11 w-11 items-center justify-center"
+                >
                   <span
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void grabReleaseMissing(rel.catalogAlbum!);
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Grab missing tracks for ${rel.title}`}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        void grabReleaseMissing(rel.catalogAlbum!);
-                      }
-                    }}
                     style={{
                       borderRadius: 'var(--r-pill)',
                       backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 86%, transparent)',
                       border: '1px solid var(--pd-hairline-strong)',
                     }}
-                    className="pd-press absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center text-[var(--pd-ink-1)] backdrop-blur-md"
+                    className="flex h-9 w-9 items-center justify-center text-[var(--pd-ink-1)] backdrop-blur-md"
                   >
                     <Icon name="download" size={18} />
                   </span>
-                )}
-              </div>
-              <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                {rel.title}
-              </p>
-              <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                {[
-                  rel.year,
-                  rel.releaseTypeLabel,
-                  rel.totalTracks > 0
-                    ? rel.inLibrary && rel.missingCount > 0
-                      ? `${rel.ownedTracks}/${rel.totalTracks}`
-                      : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </button>
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -2028,32 +2132,14 @@ export function MobileArtistView({
         >
           {showArtistBanner && artistBanner.url && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-              {artistBanner.mediaKind === 'gif' ? (
-                <img
-                  src={artistBanner.url}
-                  alt=""
-                  onError={() => setBannerFailed(true)}
-                  className="pd-live-video h-full w-full object-cover opacity-55"
-                />
-              ) : (
-                <video
-                  key={artistBanner.url}
-                  src={artistBanner.url}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  disablePictureInPicture
-                  controls={false}
-                  preload="auto"
-                  onCanPlay={(e) => {
-                    e.currentTarget.muted = true;
-                    void e.currentTarget.play().catch(() => {});
-                  }}
-                  onError={() => setBannerFailed(true)}
-                  className="pd-live-video h-full w-full object-cover opacity-55"
-                />
-              )}
+              <LiveMediaSurface
+                url={artistBanner.url}
+                mediaKind={artistBanner.mediaKind}
+                active={showArtistBanner}
+                onFallback={() => setBannerFailed(true)}
+                className="h-full w-full"
+                mediaClassName="pd-live-video h-full w-full object-cover opacity-55"
+              />
               <div className="pd-artist-banner-scrim-mobile absolute inset-0" />
             </div>
           )}
@@ -2334,6 +2420,62 @@ export function MobileArtistView({
                   t.sample_rate,
                   t.bitrate_kbps,
                 );
+                const openSongCert = async () => {
+                  if (!onOpenCert || auditingSongId === t.id) return;
+                  if (t.audit_json) {
+                    try {
+                      const report = JSON.parse(t.audit_json) as ForensicsReport;
+                      onOpenCert({
+                        title: t.title,
+                        artist: t.artist_name || artistName,
+                        album: t.album_title,
+                        report,
+                      });
+                      return;
+                    } catch {
+                      // fall through to live audit
+                    }
+                  }
+                  setAuditingSongId(t.id);
+                  try {
+                    const res = await api.auditLocalTrack(t.id);
+                    onOpenCert({
+                      title: t.title,
+                      artist: t.artist_name || artistName,
+                      album: t.album_title,
+                      report: res.report,
+                    });
+                  } catch (err) {
+                    pushToast({
+                      title: 'Mastering audit failed',
+                      subtitle: (err as Error).message,
+                      tone: 'error',
+                    });
+                  } finally {
+                    setAuditingSongId(null);
+                  }
+                };
+
+                const upgradeSong = () => {
+                  hapticMedium();
+                  enqueueMut.mutate({
+                    items: [
+                      {
+                        target_artist: t.artist_name || artistName,
+                        target_album: t.album_title,
+                        target_track: t.title,
+                        target_track_number: t.track_number,
+                        target_disc_number: t.disc_number,
+                        target_duration_ms: t.duration_ms,
+                        target_isrc: t.isrc,
+                        replace_local_track_id: t.id,
+                      },
+                    ],
+                    toastTitle: `Upgrading ${t.title}`,
+                    toastSubtitle: `${t.artist_name || artistName} · Lossless hunt`,
+                  });
+                };
+
                 return (
                   <MobileLongPressTrackRow
                     key={t.id}
@@ -2361,6 +2503,24 @@ export function MobileArtistView({
                                 },
                               ]
                             : []),
+                          ...(onOpenCert
+                            ? [
+                                {
+                                  label: 'Mastering Certificate',
+                                  icon: 'graphic_eq',
+                                  onSelect: () => void openSongCert(),
+                                },
+                              ]
+                            : []),
+                          ...(isLossy || isSuspect
+                            ? [
+                                {
+                                  label: isSuspect ? 'Replace with Verified Master' : 'Upgrade to Lossless',
+                                  icon: isSuspect ? 'swap_horiz' : 'upgrade',
+                                  onSelect: upgradeSong,
+                                },
+                              ]
+                            : []),
                           {
                             label: 'Open Album',
                             icon: 'album',
@@ -2377,20 +2537,41 @@ export function MobileArtistView({
                     }}
                     trailing={
                       isSuspect ? (
-                        <Badge tone="warn" icon="warning">
-                          Suspect
-                        </Badge>
-                      ) : isLossy ? (
-                        <Badge tone="warn" icon="upgrade">
-                          Upgrade
-                        </Badge>
-                      ) : studioTelemetry ? (
-                        <Badge
-                          tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
-                          icon="graphic_eq"
+                        <button
+                          type="button"
+                          onClick={() => void openSongCert()}
+                          aria-label={`Inspect mastering details for ${t.title}`}
+                          className="pd-press inline-flex min-h-[44px] min-w-[44px] items-center justify-end"
                         >
-                          {specLabel}
-                        </Badge>
+                          <Badge tone="warn" icon={auditingSongId === t.id ? 'progress_activity' : 'warning'}>
+                            Suspect
+                          </Badge>
+                        </button>
+                      ) : isLossy ? (
+                        <button
+                          type="button"
+                          onClick={() => void openSongCert()}
+                          aria-label={`Inspect mastering details for ${t.title}`}
+                          className="pd-press inline-flex min-h-[44px] min-w-[44px] items-center justify-end"
+                        >
+                          <Badge tone="warn" icon={auditingSongId === t.id ? 'progress_activity' : 'upgrade'}>
+                            Upgrade
+                          </Badge>
+                        </button>
+                      ) : studioTelemetry ? (
+                        <button
+                          type="button"
+                          onClick={() => void openSongCert()}
+                          aria-label={`Inspect mastering details for ${t.title}`}
+                          className="pd-press inline-flex min-h-[44px] min-w-[44px] items-center justify-end"
+                        >
+                          <Badge
+                            tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                            icon={auditingSongId === t.id ? 'progress_activity' : 'graphic_eq'}
+                          >
+                            {specLabel}
+                          </Badge>
+                        </button>
                       ) : null
                     }
                   />

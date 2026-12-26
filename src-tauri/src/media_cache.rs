@@ -8,8 +8,11 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
-const NEGATIVE_CACHE_PREFIX: &str = "v2:";
+const NEGATIVE_CACHE_PREFIX: &str = "v3:";
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024; // 25 MiB cap for cached loops
+const APPLE_REFERER: &str = "https://music.apple.com/";
+const META_TIMEOUT: Duration = Duration::from_secs(8);
+const BINARY_TRANSFER_TIMEOUT: Duration = Duration::from_secs(25);
 
 const LOCAL_ALBUM_CANDIDATES: [&str; 3] = ["cover.mp4", "cover.webm", "cover.gif"];
 const LOCAL_ARTIST_CANDIDATES: [&str; 6] = [
@@ -342,10 +345,26 @@ fn http_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-            .timeout(Duration::from_secs(6))
+            .connect_timeout(Duration::from_secs(5))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
+}
+
+fn apple_get(url: &str) -> reqwest::RequestBuilder {
+    http_client()
+        .get(url)
+        .header(reqwest::header::REFERER, APPLE_REFERER)
+}
+
+pub fn is_valid_mp4_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[4..8] == b"ftyp"
+}
+
+enum RemoteFetchOutcome {
+    Hit(CachedMediaEntry),
+    DefinitiveMiss,
+    TransientError,
 }
 
 async fn download_to_cache(
@@ -354,13 +373,21 @@ async fn download_to_cache(
     cache_key: &str,
     source: MediaSource,
     default_ext: &str,
-) -> Option<CachedMediaEntry> {
-    let res = tokio::time::timeout(Duration::from_secs(10), http_client().get(url).send())
-        .await
-        .ok()?
-        .ok()?;
+) -> Result<Option<CachedMediaEntry>, ()> {
+    let req = if source == MediaSource::AppleMusic {
+        apple_get(url)
+    } else {
+        http_client().get(url)
+    };
+    let res = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, req.send()).await {
+        Ok(Ok(r)) => r,
+        _ => return Err(()),
+    };
+    if res.status().is_server_error() || res.status().as_u16() == 429 {
+        return Err(());
+    }
     if !res.status().is_success() {
-        return None;
+        return Ok(None);
     }
 
     let content_type = res
@@ -382,37 +409,46 @@ async fn download_to_cache(
 
     if let Some(len) = res.content_length() {
         if len == 0 || (len as usize) > MAX_DOWNLOAD_BYTES {
-            return None;
+            return Ok(None);
         }
     }
 
-    let bytes = tokio::time::timeout(Duration::from_secs(10), res.bytes())
-        .await
-        .ok()?
-        .ok()?;
+    let bytes = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, res.bytes()).await {
+        Ok(Ok(b)) => b,
+        _ => return Err(()),
+    };
     if bytes.is_empty() || bytes.len() > MAX_DOWNLOAD_BYTES {
-        return None;
+        return Ok(None);
+    }
+    if ext == "mp4" && !is_valid_mp4_bytes(&bytes) {
+        return Ok(None);
     }
 
     let dir = files_dir(cache_root);
-    fs::create_dir_all(&dir).ok()?;
+    if fs::create_dir_all(&dir).is_err() {
+        return Err(());
+    }
     let filename = format!("{}_{}.{}", cache_key, source_tag(source), ext);
     let tmp_path = dir.join(format!("{}.tmp", filename));
     let final_path = dir.join(&filename);
-    fs::write(&tmp_path, &bytes).ok()?;
+    if fs::write(&tmp_path, &bytes).is_err() {
+        return Err(());
+    }
     if fs::rename(&tmp_path, &final_path).is_err() {
         let _ = fs::remove_file(&tmp_path);
-        return None;
+        return Err(());
     }
 
-    let (mime, media_kind) = classify_media_path(&final_path)?;
-    Some(CachedMediaEntry {
+    let Some((mime, media_kind)) = classify_media_path(&final_path) else {
+        return Ok(None);
+    };
+    Ok(Some(CachedMediaEntry {
         filename,
         path: final_path,
         mime,
         media_kind,
         source,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,18 +477,45 @@ pub enum HlsVariantMedia {
 }
 
 pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
-    let unescaped = html.replace("\\u002F", "/").replace("\\/", "/");
+    let unescaped = html
+        .replace("\\u002F", "/")
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&");
     let mut direct_mp4s = Vec::new();
     let mut hls_masters = Vec::new();
+
+    let push_unique = |list: &mut Vec<String>, s: String| {
+        if !list.contains(&s) {
+            list.push(s);
+        }
+    };
+
+    // 1. Prioritize explicit editorialVideo keys first (animated artwork / artist motion banners)
+    if let Ok(ed_re) = Regex::new(
+        r#""editorialVideo"\s*:\s*\{.{0,12000}?\}"#,
+    ) {
+        if let Ok(url_re) = Regex::new(
+            r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.(?:m3u8|mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
+        ) {
+            for block in ed_re.find_iter(&unescaped) {
+                for m in url_re.find_iter(block.as_str()) {
+                    let s = m.as_str().to_string();
+                    if s.contains(".m3u8") {
+                        push_unique(&mut hls_masters, s);
+                    } else {
+                        push_unique(&mut direct_mp4s, s);
+                    }
+                }
+            }
+        }
+    }
 
     if let Ok(mp4_re) = Regex::new(
         r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.(?:mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
     ) {
         for m in mp4_re.find_iter(&unescaped) {
-            let s = m.as_str().to_string();
-            if !direct_mp4s.contains(&s) {
-                direct_mp4s.push(s);
-            }
+            push_unique(&mut direct_mp4s, m.as_str().to_string());
         }
     }
 
@@ -460,10 +523,7 @@ pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
         r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.m3u8(?:\?[^"'\s\\<>]*)?"#,
     ) {
         for m in m3u8_re.find_iter(&unescaped) {
-            let s = m.as_str().to_string();
-            if !hls_masters.contains(&s) {
-                hls_masters.push(s);
-            }
+            push_unique(&mut hls_masters, m.as_str().to_string());
         }
     }
 
@@ -549,25 +609,22 @@ pub fn parse_hls_master_variants(master_m3u8: &str, base_url: &str) -> Vec<HlsVa
     variants
 }
 
-/// Select the best browser-compatible H.264 (`avc1`) SDR variant for smooth looping `<video>`
+/// Rank browser-compatible SDR H.264 (`avc1`) variants for smooth looping `<video>`
 /// playback on Desktop WebView2, Linux WebKitGTK, and Android Capacitor WebView.
-pub fn select_best_hls_variant<'a>(
-    variants: &'a [HlsVariant],
-    kind: &str,
-) -> Option<&'a HlsVariant> {
-    if variants.is_empty() {
-        return None;
-    }
-
+/// Strictly excludes HEVC (`hvc1`/`hev1`) and HDR (`PQ`/`HLG`) streams that render black/blank.
+pub fn rank_hls_variants<'a>(variants: &'a [HlsVariant], kind: &str) -> Vec<&'a HlsVariant> {
     let is_artist = kind.eq_ignore_ascii_case("artist");
     let target_width: i32 = if is_artist { 1024 } else { 960 };
 
-    variants.iter().max_by_key(|v| {
-        let codecs_lower = v.codecs.to_ascii_lowercase();
-        let is_avc = codecs_lower.contains("avc1") || codecs_lower.is_empty();
-        let codec_score: i64 = if is_avc { 100_000 } else { 0 };
-        let sdr_score: i64 = if v.is_sdr { 20_000 } else { 0 };
+    let mut eligible: Vec<&'a HlsVariant> = variants
+        .iter()
+        .filter(|v| {
+            let codecs_lower = v.codecs.to_ascii_lowercase();
+            v.is_sdr && codecs_lower.contains("avc1")
+        })
+        .collect();
 
+    eligible.sort_by_key(|v| {
         let aspect_score: i64 = if v.width > 0 && v.height > 0 {
             let ratio = v.width as f32 / v.height as f32;
             if is_artist {
@@ -587,7 +644,6 @@ pub fn select_best_hls_variant<'a>(
             0
         };
 
-        // Prefer crisp 720px-1080px streams (~2-6 MB); penalize tiny (<450px) or huge (>1440px) loops
         let w = v.width as i32;
         let res_score: i64 = if w == 0 {
             0
@@ -597,15 +653,23 @@ pub fn select_best_hls_variant<'a>(
             5_000 - (w - target_width).abs() as i64 * 4
         };
 
-        // Mild tie-breaker favoring ~2.5 Mbps bitrate (good quality without multi-10MB downloads)
         let bw_score: i64 = if v.bandwidth > 0 && v.bandwidth <= 6_000_000 {
             ((v.bandwidth / 100_000) as i64).min(40)
         } else {
             0
         };
 
-        codec_score + sdr_score + aspect_score + res_score + bw_score
-    })
+        std::cmp::Reverse(aspect_score + res_score + bw_score)
+    });
+
+    eligible
+}
+
+pub fn select_best_hls_variant<'a>(
+    variants: &'a [HlsVariant],
+    kind: &str,
+) -> Option<&'a HlsVariant> {
+    rank_hls_variants(variants, kind).into_iter().next()
 }
 
 pub fn extract_mp4_from_hls_variant(
@@ -658,6 +722,15 @@ pub fn extract_mp4_from_hls_variant(
         }
     }
 
+    // Never concatenate MPEG-TS (.ts) segments into an .mp4 container
+    let has_ts_segments = segment_urls.iter().any(|u| {
+        let path_part = u.split('?').next().unwrap_or(u).to_ascii_lowercase();
+        path_part.ends_with(".ts")
+    });
+    if has_ts_segments {
+        return None;
+    }
+
     if init_url.is_some() && !segment_urls.is_empty() {
         return Some(HlsVariantMedia::Segments {
             init_url,
@@ -674,7 +747,7 @@ async fn download_segments_to_cache(
     cache_root: &Path,
     cache_key: &str,
     source: MediaSource,
-) -> Option<CachedMediaEntry> {
+) -> Result<Option<CachedMediaEntry>, ()> {
     let mut combined: Vec<u8> = Vec::new();
     let mut urls: Vec<&str> = Vec::new();
     if let Some(init) = init_url {
@@ -686,50 +759,64 @@ async fn download_segments_to_cache(
         }
     }
     if urls.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     for url in urls {
-        let res = tokio::time::timeout(Duration::from_secs(8), http_client().get(url).send())
-            .await
-            .ok()?
-            .ok()?;
-        if !res.status().is_success() {
-            return None;
+        let req = if source == MediaSource::AppleMusic {
+            apple_get(url)
+        } else {
+            http_client().get(url)
+        };
+        let res = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, req.send()).await {
+            Ok(Ok(r)) => r,
+            _ => return Err(()),
+        };
+        if res.status().is_server_error() || res.status().as_u16() == 429 {
+            return Err(());
         }
-        let chunk = tokio::time::timeout(Duration::from_secs(8), res.bytes())
-            .await
-            .ok()?
-            .ok()?;
+        if !res.status().is_success() {
+            return Ok(None);
+        }
+        let chunk = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, res.bytes()).await {
+            Ok(Ok(b)) => b,
+            _ => return Err(()),
+        };
         if combined.len().saturating_add(chunk.len()) > MAX_DOWNLOAD_BYTES {
-            return None;
+            return Ok(None);
         }
         combined.extend_from_slice(&chunk);
     }
 
-    if combined.is_empty() {
-        return None;
+    if !is_valid_mp4_bytes(&combined) {
+        return Ok(None);
     }
 
     let dir = files_dir(cache_root);
-    fs::create_dir_all(&dir).ok()?;
+    if fs::create_dir_all(&dir).is_err() {
+        return Err(());
+    }
     let filename = format!("{}_{}.mp4", cache_key, source_tag(source));
     let tmp_path = dir.join(format!("{}.tmp", filename));
     let final_path = dir.join(&filename);
-    fs::write(&tmp_path, &combined).ok()?;
+    if fs::write(&tmp_path, &combined).is_err() {
+        return Err(());
+    }
     if fs::rename(&tmp_path, &final_path).is_err() {
         let _ = fs::remove_file(&tmp_path);
-        return None;
+        return Err(());
     }
 
-    let (mime, media_kind) = classify_media_path(&final_path)?;
-    Some(CachedMediaEntry {
+    let Some((mime, media_kind)) = classify_media_path(&final_path) else {
+        return Ok(None);
+    };
+    Ok(Some(CachedMediaEntry {
         filename,
         path: final_path,
         mime,
         media_kind,
         source,
-    })
+    }))
 }
 
 async fn resolve_apple_hls_masters_to_cache(
@@ -737,29 +824,38 @@ async fn resolve_apple_hls_masters_to_cache(
     kind: &str,
     cache_root: &Path,
     cache_key: &str,
-) -> Option<CachedMediaEntry> {
-    // Inspect up to 2 master playlists (e.g., Apple Artist pages often embed both square & 16:9 widescreen)
+) -> RemoteFetchOutcome {
     let mut all_variants: Vec<HlsVariant> = Vec::new();
-    for master_url in master_urls.iter().take(2) {
-        let Ok(Ok(res)) =
-            tokio::time::timeout(Duration::from_secs(5), http_client().get(master_url).send())
-                .await
-        else {
-            continue;
+    let mut had_transient = false;
+
+    for master_url in master_urls.iter().take(3) {
+        let res = match tokio::time::timeout(META_TIMEOUT, apple_get(master_url).send()).await {
+            Ok(Ok(r)) => r,
+            _ => {
+                had_transient = true;
+                continue;
+            }
         };
+        if res.status().is_server_error() || res.status().as_u16() == 429 {
+            had_transient = true;
+            continue;
+        }
         if !res.status().is_success() {
             continue;
         }
-        let Ok(Ok(text)) = tokio::time::timeout(Duration::from_secs(5), res.text()).await else {
-            continue;
+        let text = match tokio::time::timeout(META_TIMEOUT, res.text()).await {
+            Ok(Ok(t)) => t,
+            _ => {
+                had_transient = true;
+                continue;
+            }
         };
         let parsed = parse_hls_master_variants(&text, master_url);
         if parsed.is_empty() {
-            // Could already be a media variant playlist rather than a master playlist
             if let Some(media) = extract_mp4_from_hls_variant(&text, master_url) {
-                match media {
+                let res = match media {
                     HlsVariantMedia::DirectMp4(mp4_url) => {
-                        if let Some(hit) = download_to_cache(
+                        download_to_cache(
                             &mp4_url,
                             cache_root,
                             cache_key,
@@ -767,15 +863,12 @@ async fn resolve_apple_hls_masters_to_cache(
                             "mp4",
                         )
                         .await
-                        {
-                            return Some(hit);
-                        }
                     }
                     HlsVariantMedia::Segments {
                         init_url,
                         segment_urls,
                     } => {
-                        if let Some(hit) = download_segments_to_cache(
+                        download_segments_to_cache(
                             init_url.as_deref(),
                             &segment_urls,
                             cache_root,
@@ -783,10 +876,12 @@ async fn resolve_apple_hls_masters_to_cache(
                             MediaSource::AppleMusic,
                         )
                         .await
-                        {
-                            return Some(hit);
-                        }
                     }
+                };
+                match res {
+                    Ok(Some(hit)) => return RemoteFetchOutcome::Hit(hit),
+                    Err(()) => had_transient = true,
+                    Ok(None) => {}
                 }
             }
         } else {
@@ -794,37 +889,63 @@ async fn resolve_apple_hls_masters_to_cache(
         }
     }
 
-    let best = select_best_hls_variant(&all_variants, kind)?;
-    let variant_res =
-        tokio::time::timeout(Duration::from_secs(5), http_client().get(&best.url).send())
-            .await
-            .ok()?
-            .ok()?;
-    if !variant_res.status().is_success() {
-        return None;
+    let ranked = rank_hls_variants(&all_variants, kind);
+    for candidate in ranked.into_iter().take(3) {
+        let variant_res =
+            match tokio::time::timeout(META_TIMEOUT, apple_get(&candidate.url).send()).await {
+                Ok(Ok(r)) => r,
+                _ => {
+                    had_transient = true;
+                    continue;
+                }
+            };
+        if variant_res.status().is_server_error() || variant_res.status().as_u16() == 429 {
+            had_transient = true;
+            continue;
+        }
+        if !variant_res.status().is_success() {
+            continue;
+        }
+        let variant_text = match tokio::time::timeout(META_TIMEOUT, variant_res.text()).await {
+            Ok(Ok(t)) => t,
+            _ => {
+                had_transient = true;
+                continue;
+            }
+        };
+        let Some(media) = extract_mp4_from_hls_variant(&variant_text, &candidate.url) else {
+            continue;
+        };
+        let dl = match media {
+            HlsVariantMedia::DirectMp4(mp4_url) => {
+                download_to_cache(&mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4")
+                    .await
+            }
+            HlsVariantMedia::Segments {
+                init_url,
+                segment_urls,
+            } => {
+                download_segments_to_cache(
+                    init_url.as_deref(),
+                    &segment_urls,
+                    cache_root,
+                    cache_key,
+                    MediaSource::AppleMusic,
+                )
+                .await
+            }
+        };
+        match dl {
+            Ok(Some(hit)) => return RemoteFetchOutcome::Hit(hit),
+            Err(()) => had_transient = true,
+            Ok(None) => {}
+        }
     }
-    let variant_text = tokio::time::timeout(Duration::from_secs(5), variant_res.text())
-        .await
-        .ok()?
-        .ok()?;
-    let media = extract_mp4_from_hls_variant(&variant_text, &best.url)?;
-    match media {
-        HlsVariantMedia::DirectMp4(mp4_url) => {
-            download_to_cache(&mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4").await
-        }
-        HlsVariantMedia::Segments {
-            init_url,
-            segment_urls,
-        } => {
-            download_segments_to_cache(
-                init_url.as_deref(),
-                &segment_urls,
-                cache_root,
-                cache_key,
-                MediaSource::AppleMusic,
-            )
-            .await
-        }
+
+    if had_transient {
+        RemoteFetchOutcome::TransientError
+    } else {
+        RemoteFetchOutcome::DefinitiveMiss
     }
 }
 
@@ -834,14 +955,26 @@ async fn fetch_apple_music_animated(
     kind: &str,
     artist: &str,
     album: &str,
-) -> Option<CachedMediaEntry> {
+) -> RemoteFetchOutcome {
+    let cleaned_album = if kind == "artist" {
+        String::new()
+    } else {
+        let stripped = crate::library::pairs::strip_edition_suffix(album);
+        if stripped.trim().is_empty() {
+            album.trim().to_string()
+        } else {
+            stripped
+        }
+    };
     let query = if kind == "artist" {
         artist.trim().to_string()
     } else {
-        format!("{} {}", artist.trim(), album.trim()).trim().to_string()
+        format!("{} {}", artist.trim(), cleaned_album.trim())
+            .trim()
+            .to_string()
     };
     if query.is_empty() {
-        return None;
+        return RemoteFetchOutcome::DefinitiveMiss;
     }
 
     let entity = if kind == "artist" { "musicArtist" } else { "album" };
@@ -851,28 +984,29 @@ async fn fetch_apple_music_animated(
         entity
     );
 
-    let search_res = tokio::time::timeout(
-        Duration::from_secs(4),
-        http_client().get(&search_url).send(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let search_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&search_url).send()).await {
+        Ok(Ok(r)) => r,
+        _ => return RemoteFetchOutcome::TransientError,
+    };
 
-    if !search_res.status().is_success() {
-        return None;
+    if search_res.status().is_server_error() || search_res.status().as_u16() == 429 {
+        return RemoteFetchOutcome::TransientError;
     }
-    let json: serde_json::Value = tokio::time::timeout(Duration::from_secs(4), search_res.json())
-        .await
-        .ok()?
-        .ok()?;
-    let results = json.get("results")?.as_array()?;
+    if !search_res.status().is_success() {
+        return RemoteFetchOutcome::DefinitiveMiss;
+    }
+    let json: serde_json::Value =
+        match tokio::time::timeout(META_TIMEOUT, search_res.json()).await {
+            Ok(Ok(j)) => j,
+            _ => return RemoteFetchOutcome::TransientError,
+        };
+    let Some(results) = json.get("results").and_then(|v| v.as_array()) else {
+        return RemoteFetchOutcome::DefinitiveMiss;
+    };
 
     let norm_artist = normalize_key_part(artist);
-    let norm_album = normalize_key_part(album);
+    let norm_album = normalize_key_part(&cleaned_album);
 
-    // Collect up to 3 best-matching Apple Music page URLs (clean/alternate editions sometimes lack
-    // animated artwork while the main edition has it).
     let mut candidate_urls: Vec<String> = Vec::new();
     for item in results {
         let Some(url) = (if kind == "artist" {
@@ -919,7 +1053,6 @@ async fn fetch_apple_music_animated(
         }
     }
 
-    // Fallback to top result if strict title filter excluded everything (e.g., punctuation/subtitle diffs)
     if candidate_urls.is_empty() {
         if let Some(first_url) = results.iter().find_map(|item| {
             if kind == "artist" {
@@ -932,32 +1065,43 @@ async fn fetch_apple_music_animated(
         }
     }
 
+    let mut had_transient = false;
     for target_url in candidate_urls {
-        let Ok(Ok(page_res)) =
-            tokio::time::timeout(Duration::from_secs(5), http_client().get(&target_url).send())
-                .await
-        else {
-            continue;
+        let page_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&target_url).send()).await
+        {
+            Ok(Ok(r)) => r,
+            _ => {
+                had_transient = true;
+                continue;
+            }
         };
+        if page_res.status().is_server_error() || page_res.status().as_u16() == 429 {
+            had_transient = true;
+            continue;
+        }
         if !page_res.status().is_success() {
             continue;
         }
-        let Ok(Ok(html)) = tokio::time::timeout(Duration::from_secs(5), page_res.text()).await
-        else {
-            continue;
+        let html = match tokio::time::timeout(META_TIMEOUT, page_res.text()).await {
+            Ok(Ok(t)) => t,
+            _ => {
+                had_transient = true;
+                continue;
+            }
         };
 
         let media_urls = extract_apple_media_urls_from_html(&html);
-        if let Some(mp4_url) = media_urls.direct_mp4s.first() {
-            if let Some(hit) =
-                download_to_cache(mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4")
-                    .await
+        for mp4_url in media_urls.direct_mp4s.iter().take(2) {
+            match download_to_cache(mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4")
+                .await
             {
-                return Some(hit);
+                Ok(Some(hit)) => return RemoteFetchOutcome::Hit(hit),
+                Err(()) => had_transient = true,
+                Ok(None) => {}
             }
         }
         if !media_urls.hls_masters.is_empty() {
-            if let Some(hit) = resolve_apple_hls_masters_to_cache(
+            match resolve_apple_hls_masters_to_cache(
                 &media_urls.hls_masters,
                 kind,
                 cache_root,
@@ -965,12 +1109,18 @@ async fn fetch_apple_music_animated(
             )
             .await
             {
-                return Some(hit);
+                RemoteFetchOutcome::Hit(hit) => return RemoteFetchOutcome::Hit(hit),
+                RemoteFetchOutcome::TransientError => had_transient = true,
+                RemoteFetchOutcome::DefinitiveMiss => {}
             }
         }
     }
 
-    None
+    if had_transient {
+        RemoteFetchOutcome::TransientError
+    } else {
+        RemoteFetchOutcome::DefinitiveMiss
+    }
 }
 
 async fn fetch_ytdlp_backdrop(
@@ -1087,12 +1237,16 @@ pub async fn resolve_remote_media(
             NEGATIVE_CACHE_TTL_SECS,
         )
     {
-        if let Some(entry) =
-            fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title).await
+        match fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title).await
         {
-            return Some(entry);
+            RemoteFetchOutcome::Hit(entry) => return Some(entry),
+            RemoteFetchOutcome::DefinitiveMiss => {
+                write_negative_cache(cache_root, &cache_key, MediaSource::AppleMusic);
+            }
+            RemoteFetchOutcome::TransientError => {
+                // Never poison the 24h miss cache on transient timeouts or 5xx/network errors
+            }
         }
-        write_negative_cache(cache_root, &cache_key, MediaSource::AppleMusic);
     }
 
     // 3. Optional Music Video Backdrops (via local yt-dlp if installed & enabled)

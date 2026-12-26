@@ -15,6 +15,7 @@ import {
   CoverImage,
   Icon,
   IconButton,
+  LiveMediaSurface,
   MarqueeText,
   Slider,
   copyTextWithToast,
@@ -333,32 +334,24 @@ export function MobilePlayerSheet({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
         >
-          {liveMedia.mediaKind === 'gif' ? (
-            <img
-              src={liveMedia.url}
-              alt=""
-              onError={() => setLiveMediaFailed(true)}
-              className="pd-live-video h-full w-full object-cover"
-            />
-          ) : (
-            <video
-              key={liveMedia.url}
-              src={liveMedia.url}
-              autoPlay
-              loop
-              muted
-              playsInline
-              disablePictureInPicture
-              controls={false}
-              preload="auto"
-              onCanPlay={(e) => {
-                e.currentTarget.muted = true;
-                void e.currentTarget.play().catch(() => {});
-              }}
-              onError={() => setLiveMediaFailed(true)}
-              className="pd-live-video h-full w-full object-cover"
-            />
-          )}
+          <LiveMediaSurface
+            url={liveMedia.url}
+            mediaKind={liveMedia.mediaKind}
+            active={showFullBleedLive}
+            poster={resolvedCover}
+            onFallback={() => setLiveMediaFailed(true)}
+            className="h-full w-full"
+            mediaClassName="pd-live-video h-full w-full object-cover"
+            fallback={
+              resolvedCover ? (
+                <img
+                  src={resolvedCover}
+                  alt=""
+                  className="p1a-player-backdrop-img absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover"
+                />
+              ) : undefined
+            }
+          />
           <div className="p1a-live-cover-scrim absolute inset-0" />
         </div>
       ) : (
@@ -443,7 +436,7 @@ export function MobilePlayerSheet({
         </div>
       </div>
 
-      {/* Main Content — Apple Music style: full-bleed live cover pushes controls cleanly down, or square cover tucked close to top header */}
+      {/* Main Content — Apple Music style: full-bleed live cover pushes controls cleanly down, or square cover with natural shadow clearance */}
       <div
         ref={scrollRef}
         style={{
@@ -451,7 +444,7 @@ export function MobilePlayerSheet({
           paddingRight: 'var(--p1a-gutter, 16px)',
           paddingBottom: 'calc(var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + 20px)',
         }}
-        className={`pd-scrollbar-none relative z-10 mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col gap-5 overflow-y-auto pt-2 ${
+        className={`pd-scrollbar-none relative z-10 mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col gap-5 overflow-y-auto pt-6 ${
           showFullBleedLive ? 'justify-end' : 'justify-start'
         }`}
       >
@@ -466,11 +459,11 @@ export function MobilePlayerSheet({
               onClick={() => resolvedCover && setLightboxOpen(true)}
               aria-label={`View full size cover for ${displayTrack.title}`}
               style={{
-                width: 'min(100%, 46dvh)',
+                width: 'min(100%, 44dvh)',
                 borderRadius: 'var(--r-md)',
                 boxShadow: ambientRgb
-                  ? `0 22px 54px rgba(0, 0, 0, 0.52), 0 8px 28px rgba(${ambientRgb}, 0.24)`
-                  : '0 22px 54px rgba(0, 0, 0, 0.48)',
+                  ? `0 22px 44px -6px rgba(0, 0, 0, 0.52), 0 8px 24px -4px rgba(${ambientRgb}, 0.24)`
+                  : '0 22px 44px -6px rgba(0, 0, 0, 0.48)',
               }}
               className="pd-press aspect-square w-full cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
             >

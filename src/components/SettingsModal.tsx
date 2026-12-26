@@ -10,7 +10,6 @@ import {
   UI_ZOOM_STEPS,
   useUiPrefsStore,
   type CardSize,
-  type HomeRecentCols,
   type HomeSectionId,
   type PdDynamicColorMode,
   type SettingsTab,
@@ -32,7 +31,6 @@ import {
   SearchInput,
   Segmented,
   Select,
-  Toggle,
   ToggleRow,
   type BadgeTone,
 } from '../ui';
@@ -143,7 +141,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     setSidebarExpandOnHover,
     sidebarOrder,
     sidebarHidden,
-    moveSidebarItem,
+    setSidebarOrder,
     setSidebarItemVisible,
     resetSidebarCustomization,
     homeSectionOrder,
@@ -974,61 +972,19 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                   </Button>
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {sidebarOrder.map((id, idx) => {
-                    const info = SIDEBAR_LABELS[id];
-                    const visible = id === 'home' || !sidebarHidden.includes(id);
-                    return (
-                      <div
-                        key={id}
-                        className="flex items-center justify-between gap-4 py-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            style={{
-                              backgroundColor: 'var(--pd-surface-3)',
-                              borderRadius: 'var(--r-sm)',
-                            }}
-                            className="flex h-9 w-9 shrink-0 items-center justify-center text-[var(--pd-ink-2)]"
-                          >
-                            <Icon name={info.icon} size={20} filled={visible} />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
-                              {info.label}
-                            </p>
-                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">{info.desc}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            icon="arrow_upward"
-                            label={`Move ${info.label} up`}
-                            disabled={idx === 0}
-                            onClick={() => moveSidebarItem(id, -1)}
-                          />
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            icon="arrow_downward"
-                            label={`Move ${info.label} down`}
-                            disabled={idx === sidebarOrder.length - 1}
-                            onClick={() => moveSidebarItem(id, 1)}
-                          />
-                          <Toggle
-                            checked={visible}
-                            disabled={id === 'home'}
-                            onChange={(next) => setSidebarItemVisible(id, next)}
-                            aria-label={`Show ${info.label} in sidebar`}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <HomeLayoutList<SidebarNavId>
+                  items={sidebarOrder.map((id) => ({
+                    id,
+                    label: SIDEBAR_LABELS[id].label,
+                    icon: SIDEBAR_LABELS[id].icon,
+                    desc: SIDEBAR_LABELS[id].desc,
+                  }))}
+                  hiddenIds={sidebarHidden}
+                  disabledToggleIds={['home']}
+                  onReorder={setSidebarOrder}
+                  onToggleVisible={setSidebarItemVisible}
+                  toggleAriaContext="in sidebar"
+                />
               </Card>
 
               <Card radius="xl" padding="lg" className="space-y-5">
@@ -1052,40 +1008,32 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                 <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
                   <div>
                     <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
-                      Recently Added Columns
+                      Recently Added Density
                     </p>
                     <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
                       Choose grid density for Recently Added on Home.
                     </p>
                   </div>
-                  <Segmented<HomeRecentCols>
+                  <Segmented<'standard' | 'compact'>
                     size="md"
-                    value={homeRecentCols}
+                    value={homeRecentCols === 'compact' ? 'compact' : 'standard'}
                     onChange={setHomeRecentCols}
                     options={[
                       { value: 'standard', label: 'Standard' },
-                      { value: 'three-col', label: '3 Columns' },
                       { value: 'compact', label: 'Compact' },
                     ]}
                   />
                 </div>
 
                 <HomeLayoutList
-                  items={homeSectionOrder
-                    .filter((id) => id !== 'drops' && id !== 'imports')
-                    .map((id) => ({
-                      id,
-                      label: HOME_SECTION_LABELS[id].label,
-                      icon: HOME_SECTION_LABELS[id].icon,
-                      desc: HOME_SECTION_LABELS[id].desc,
-                    }))}
+                  items={homeSectionOrder.map((id) => ({
+                    id,
+                    label: HOME_SECTION_LABELS[id].label,
+                    icon: HOME_SECTION_LABELS[id].icon,
+                    desc: HOME_SECTION_LABELS[id].desc,
+                  }))}
                   hiddenIds={homeSectionHidden}
-                  onReorder={(nextVisibleIds) => {
-                    const tail = homeSectionOrder.filter(
-                      (id) => id === 'drops' || id === 'imports',
-                    );
-                    setHomeSectionOrder([...nextVisibleIds, ...tail]);
-                  }}
+                  onReorder={setHomeSectionOrder}
                   onToggleVisible={setHomeSectionVisible}
                 />
               </Card>

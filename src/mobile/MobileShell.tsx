@@ -845,6 +845,7 @@ export function MobileShell() {
                 onOpenCatalogAlbum={(provider, id, localAlbumId) =>
                   pushView({ tab: 'album_catalog', provider, id, localAlbumId })
                 }
+                onOpenCert={setCertTarget}
                 onRegisterHeaderAction={setHeaderAction}
               />
             )}
@@ -857,6 +858,7 @@ export function MobileShell() {
                 onOpenCatalogAlbum={(provider, id, localAlbumId) =>
                   pushView({ tab: 'album_catalog', provider, id, localAlbumId })
                 }
+                onOpenCert={setCertTarget}
                 onRegisterHeaderAction={setHeaderAction}
               />
             )}

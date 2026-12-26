@@ -992,7 +992,7 @@ export function DigPage({
                         <div
                           key={`${alb.provider}-${alb.id}`}
                           style={{ borderRadius: 'var(--r-xl)' }}
-                          className="group flex flex-col p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+                          className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
                         >
                           <button
                             type="button"
@@ -1072,12 +1072,28 @@ export function DigPage({
                                 radius="md"
                                 className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                               />
-                              <span
-                                style={{ borderRadius: 'var(--r-pill)' }}
-                                className="pd-micro absolute left-2 top-2 bg-black/75 px-2 py-0.5 text-white"
-                              >
-                                {alb.release_type}
-                              </span>
+                              {(() => {
+                                const rt = (alb.release_type ?? '').trim().toLowerCase();
+                                const label =
+                                  rt === 'ep'
+                                    ? 'EP'
+                                    : rt === 'album'
+                                      ? 'Album'
+                                      : rt === 'single'
+                                        ? 'Single'
+                                        : rt === 'compilation'
+                                          ? 'Compilation'
+                                          : '';
+                                if (!label) return null;
+                                return (
+                                  <span
+                                    style={{ borderRadius: 'var(--r-pill)' }}
+                                    className="pd-micro absolute left-2 top-2 bg-black/75 px-2 py-0.5 text-white"
+                                  >
+                                    {label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                               {alb.title}

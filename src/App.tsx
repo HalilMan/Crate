@@ -4,7 +4,7 @@ import { api } from './api/client';
 import { useBackendWebSocket } from './api/ws';
 import { CandidatePickerModal, useCandidatePickerStore } from './components/CandidatePickerModal';
 import { CommandPalette } from './components/CommandPalette';
-import { DesktopPlayerModal } from './components/DesktopPlayerModal';
+import { NowPlayingPage } from './pages/NowPlayingPage';
 import { FirstRunWizardModal } from './components/FirstRunWizardModal';
 import {
   MasteringCertificateModal,
@@ -80,6 +80,7 @@ type ViewState =
       searchText?: string;
     }
   | { tab: 'downloads' }
+  | { tab: 'now_playing' }
   | { tab: 'settings'; section?: SettingsTab }
   | { tab: 'artist_local'; id: number; discographyTab?: ArtistDiscographyTab }
   | { tab: 'artist_catalog'; provider: string; id: string; discographyTab?: ArtistDiscographyTab }
@@ -157,6 +158,8 @@ function hashForView(view: ViewState): string {
     }
     case 'downloads':
       return '#/downloads';
+    case 'now_playing':
+      return '#/now-playing';
     case 'settings':
       return view.section ? `#/settings/${view.section}` : '#/settings';
     case 'artist_local':
@@ -184,6 +187,8 @@ function viewKeyForAnimation(view: ViewState): string {
       return `shelf:${view.sub}`;
     case 'downloads':
       return 'downloads';
+    case 'now_playing':
+      return 'now_playing';
     case 'settings':
       return 'settings';
     case 'artist_local':
@@ -213,6 +218,9 @@ function parseHashToView(rawHash: string): ViewState {
   }
   if (segments[0] === 'downloads') {
     return { tab: 'downloads' };
+  }
+  if (segments[0] === 'now-playing') {
+    return { tab: 'now_playing' };
   }
   if (segments[0] === 'settings') {
     const rawSec = segments[1] as SettingsTab | undefined;
@@ -312,6 +320,7 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
     case 'desk':
     case 'explore':
     case 'downloads':
+    case 'now_playing':
       return true;
     case 'settings':
       return (
@@ -368,6 +377,8 @@ function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
       return 'library';
     case 'downloads':
       return 'downloads';
+    case 'now_playing':
+      return 'home';
     case 'settings':
       return 'settings';
   }
@@ -406,7 +417,6 @@ function Shell() {
   const [historyLen, setHistoryLen] = useState<number>(1);
   const [digFocusNonce, setDigFocusNonce] = useState(0);
   const [digPreset, setDigPreset] = useState<DigPreset | null>(null);
-  const [desktopPlayerOpen, setDesktopPlayerOpen] = useState(false);
 
   const drawerOpen = useDownloadsUiStore((s) => s.drawerOpen);
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
@@ -1078,6 +1088,57 @@ function Shell() {
                 />
               )}
               {view.tab === 'downloads' && <DownloadsPage />}
+              {view.tab === 'now_playing' && (
+                <NowPlayingPage
+                  onBack={goBack}
+                  onOpenAlbum={(track) => {
+                    if (track.localAlbumId) {
+                      pushView({ tab: 'album_local', id: track.localAlbumId });
+                    } else if (track.catalogProvider && track.catalogId) {
+                      pushView({
+                        tab: 'album_catalog',
+                        provider: track.catalogProvider,
+                        id: track.catalogId,
+                        localAlbumId: track.localAlbumId ?? null,
+                      });
+                    }
+                  }}
+                  onOpenArtist={(track) => {
+                    if (track.localArtistId) {
+                      pushView({ tab: 'artist_local', id: track.localArtistId });
+                      return;
+                    }
+                    if (track.catalogArtistProvider && track.catalogArtistId) {
+                      pushView({
+                        tab: 'artist_catalog',
+                        provider: track.catalogArtistProvider,
+                        id: track.catalogArtistId,
+                      });
+                      return;
+                    }
+                    const name = track.artist.trim();
+                    if (!name) return;
+                    void api
+                      .getArtists(name)
+                      .then((artists) => {
+                        const exact =
+                          artists.find(
+                            (a) => a.display_name.trim().toLowerCase() === name.toLowerCase(),
+                          ) ?? artists[0];
+                        if (exact) {
+                          pushView({ tab: 'artist_local', id: exact.id });
+                        } else {
+                          setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
+                          pushView({ tab: 'dig', mode: 'catalog', query: name });
+                        }
+                      })
+                      .catch(() => {
+                        setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
+                        pushView({ tab: 'dig', mode: 'catalog', query: name });
+                      });
+                  }}
+                />
+              )}
               {view.tab === 'settings' && <SettingsModal inline />}
               {view.tab === 'artist_local' && (
                 <ArtistDetailPage
@@ -1140,57 +1201,8 @@ function Shell() {
 
         {/* Floating Frosted Mini Player Capsule (Centered over Right Content Pane) */}
         <MiniPlayerBar
-          onExpand={() => setDesktopPlayerOpen(true)}
-          onOpenAlbum={(track) => {
-            if (track.localAlbumId) {
-              pushView({ tab: 'album_local', id: track.localAlbumId });
-            } else if (track.catalogProvider && track.catalogId) {
-              pushView({
-                tab: 'album_catalog',
-                provider: track.catalogProvider,
-                id: track.catalogId,
-                localAlbumId: track.localAlbumId ?? null,
-              });
-            }
-          }}
-          onOpenArtist={(track) => {
-            if (track.localArtistId) {
-              pushView({ tab: 'artist_local', id: track.localArtistId });
-              return;
-            }
-            if (track.catalogArtistProvider && track.catalogArtistId) {
-              pushView({
-                tab: 'artist_catalog',
-                provider: track.catalogArtistProvider,
-                id: track.catalogArtistId,
-              });
-              return;
-            }
-            const name = track.artist.trim();
-            if (!name) return;
-            void api
-              .getArtists(name)
-              .then((artists) => {
-                const exact =
-                  artists.find(
-                    (a) => a.display_name.trim().toLowerCase() === name.toLowerCase(),
-                  ) ?? artists[0];
-                if (exact) {
-                  pushView({ tab: 'artist_local', id: exact.id });
-                } else {
-                  setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
-                  pushView({ tab: 'dig', mode: 'catalog', query: name });
-                }
-              })
-              .catch(() => {
-                setDigPreset({ query: name, mode: 'catalog', nonce: Date.now() });
-                pushView({ tab: 'dig', mode: 'catalog', query: name });
-              });
-          }}
-        />
-        <DesktopPlayerModal
-          open={desktopPlayerOpen}
-          onClose={() => setDesktopPlayerOpen(false)}
+          hidden={view.tab === 'now_playing'}
+          onExpand={() => pushView({ tab: 'now_playing' })}
           onOpenAlbum={(track) => {
             if (track.localAlbumId) {
               pushView({ tab: 'album_local', id: track.localAlbumId });

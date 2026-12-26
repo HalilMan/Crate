@@ -1110,19 +1110,24 @@ impl CatalogService {
                     if parsed.album.track_count.unwrap_or(0) <= 0 && !parsed.tracks.is_empty() {
                         parsed.album.track_count = Some(parsed.tracks.len() as i64);
                     }
-                    if entry.is_stale {
-                        if let Some(guard) = self.begin_refresh_guard(&cache_key) {
-                            let svc = self.clone();
-                            let p_bg = norm_provider.clone();
-                            let id_bg = norm_id.clone();
-                            let k_bg = cache_key.clone();
-                            tokio::spawn(async move {
-                                let _guard = guard;
-                                let _ = svc.fetch_and_cache_album_detail(&p_bg, &id_bg, &k_bg).await;
-                            });
+                    // Auto-invalidate truncated Deezer cache entries from before track pagination
+                    let truncated_deezer_cache = parsed.album.provider == "deezer"
+                        && parsed.album.track_count.unwrap_or(0) > parsed.tracks.len() as i64;
+                    if !truncated_deezer_cache {
+                        if entry.is_stale {
+                            if let Some(guard) = self.begin_refresh_guard(&cache_key) {
+                                let svc = self.clone();
+                                let p_bg = norm_provider.clone();
+                                let id_bg = norm_id.clone();
+                                let k_bg = cache_key.clone();
+                                tokio::spawn(async move {
+                                    let _guard = guard;
+                                    let _ = svc.fetch_and_cache_album_detail(&p_bg, &id_bg, &k_bg).await;
+                                });
+                            }
                         }
+                        return Ok(parsed);
                     }
-                    return Ok(parsed);
                 }
             }
         }
@@ -1137,7 +1142,7 @@ impl CatalogService {
         cache_key: &str,
     ) -> Result<CatalogAlbumDetail> {
         let mut fetched = tokio::time::timeout(
-            CATALOG_HTTP_TIMEOUT + Duration::from_secs(1),
+            Duration::from_secs(15),
             self.fetch_album_detail_uncached(provider, id),
         )
         .await

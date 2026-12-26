@@ -953,7 +953,7 @@ export function MobileDigTab({
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Searches</h3>
-                <Button size="sm" variant="ghost" onClick={clearRecentSearches}>
+                <Button size="lg" variant="ghost" onClick={clearRecentSearches}>
                   Clear
                 </Button>
               </div>
@@ -964,11 +964,10 @@ export function MobileDigTab({
                     type="button"
                     onClick={() => runSearchTerm(term, 'catalog')}
                     style={{
-                      height: 'var(--pd-h-sm)',
                       borderRadius: 'var(--r-pill)',
                       color: 'var(--pd-ink-1)',
                     }}
-                    className="pd-press pd-body-sm inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 transition-colors active:bg-[var(--pd-surface-3)]"
+                    className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-4 transition-colors active:bg-[var(--pd-surface-3)]"
                   >
                     <Icon name="history" size={16} className="text-[var(--pd-ink-3)]" />
                     <span>{term}</span>

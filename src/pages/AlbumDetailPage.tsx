@@ -96,6 +96,10 @@ export function AlbumDetailPage({
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [coverBust, setCoverBust] = useState(0);
+  const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
+  useEffect(() => {
+    setFallbackCatalog(null);
+  }, [localAlbumId, catalogProvider, catalogId]);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
   const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
@@ -118,9 +122,54 @@ export function AlbumDetailPage({
   });
 
   const resolvedProvider =
-    mode === 'catalog' ? catalogProvider : (localQuery.data?.album.catalog_provider ?? undefined);
+    mode === 'catalog'
+      ? catalogProvider
+      : (fallbackCatalog?.provider ?? localQuery.data?.album.catalog_provider ?? undefined);
   const resolvedId =
-    mode === 'catalog' ? catalogId : (localQuery.data?.album.catalog_id ?? undefined);
+    mode === 'catalog'
+      ? catalogId
+      : (fallbackCatalog?.id ?? localQuery.data?.album.catalog_id ?? undefined);
+
+  const matchCatalogMut = useMutation({
+    mutationFn: async () => {
+      const qTitle = (localQuery.data?.album.title ?? '').trim();
+      const qArtist = (localQuery.data?.album.artist_name ?? '').trim();
+      if (!qTitle) return null;
+      const primary = await api.searchCatalog(`${qArtist} ${qTitle}`.trim());
+      let candidates = primary.albums ?? [];
+      if (candidates.length === 0 && qArtist) {
+        const secondary = await api.searchCatalog(qTitle);
+        candidates = secondary.albums ?? [];
+      }
+      if (candidates.length === 0) return null;
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const nTitle = norm(qTitle);
+      const nArtist = norm(qArtist);
+      const best =
+        candidates.find((c) => norm(c.title) === nTitle && (!nArtist || norm(c.artist_name) === nArtist)) ??
+        candidates.find((c) => norm(c.title).includes(nTitle) || nTitle.includes(norm(c.title))) ??
+        candidates[0]!;
+      return { provider: best.provider, id: best.id };
+    },
+    onSuccess: (hit) => {
+      if (hit) {
+        setFallbackCatalog(hit);
+      } else {
+        pushToast({
+          title: 'No catalog match found',
+          subtitle: 'Could not find this release on Deezer or iTunes',
+          tone: 'default',
+        });
+      }
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Catalog lookup failed',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
 
   const catalogQuery = useQuery({
     queryKey: [
@@ -646,6 +695,62 @@ export function AlbumDetailPage({
           </div>
         </div>
       </div>
+
+      {/* Inline Catalog Fallback / Retry Banner when tracks are missing or catalog failed */}
+      {catTracks.length === 0 &&
+        !catalogQuery.isLoading &&
+        ((localQuery.data?.album.expected_tracks ?? 0) > localTracks.length ||
+          (Boolean(resolvedProvider && resolvedId) && catalogQuery.isError)) && (
+          <Card
+            radius="lg"
+            padding="sm"
+            surface="surface-2"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Icon
+                name={catalogQuery.isError ? 'cloud_off' : 'manage_search'}
+                size={20}
+                style={{ color: 'var(--pd-warn)' }}
+                className="shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                  {catalogQuery.isError
+                    ? 'Catalog tracklist could not be loaded'
+                    : `Showing ${localTracks.length} of ${localQuery.data?.album.expected_tracks} expected tracks`}
+                </p>
+                <p className="pd-caption text-[var(--pd-ink-2)]">
+                  {catalogQuery.isError
+                    ? ((catalogQuery.error as Error | null)?.message ?? 'Retry loading missing tracks from catalog.')
+                    : 'Match this album against the catalog to view and grab missing tracks.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {Boolean(resolvedProvider && resolvedId) && catalogQuery.isError && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="refresh"
+                  loading={catalogQuery.isFetching}
+                  onClick={() => void catalogQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="manage_search"
+                loading={matchCatalogMut.isPending}
+                onClick={() => matchCatalogMut.mutate()}
+              >
+                Match Catalog
+              </Button>
+            </div>
+          </Card>
+        )}
 
       {/* Unified Tracklist on shared PD1 TrackRow */}
       <Card radius="xl" padding="none" className="overflow-hidden">
