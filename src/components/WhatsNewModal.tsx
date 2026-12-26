@@ -74,7 +74,7 @@ export function WhatsNewModal() {
     >
       {activeRelease && (
         <div className="space-y-5">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="pd-scrollbar-none flex flex-wrap items-center gap-2">
             {CHANGELOG_RELEASES.map((rel) => {
               const active = rel.version === activeRelease.version;
               return (

@@ -1405,7 +1405,11 @@ export function MiniPlayerBar({
                       playsInline
                       disablePictureInPicture
                       controls={false}
-                      preload="metadata"
+                      preload="auto"
+                      onCanPlay={(e) => {
+                        e.currentTarget.muted = true;
+                        void e.currentTarget.play().catch(() => {});
+                      }}
                       onError={() => setLiveCoverFailed(true)}
                       className="pd-live-video h-full w-full object-cover"
                     />
@@ -1476,7 +1480,7 @@ export function MiniPlayerBar({
           <button
             type="button"
             aria-label="Previous track"
-            title="Previous"
+            data-pd-tooltip="Previous"
             onClick={handlePrev}
             className="pd-press pd-glass-row inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)] cursor-pointer transition-colors"
           >
@@ -1486,7 +1490,7 @@ export function MiniPlayerBar({
           <button
             type="button"
             aria-label={playing ? 'Pause' : 'Play'}
-            title={playing ? 'Pause (Space)' : 'Play (Space)'}
+            data-pd-tooltip={playing ? 'Pause (Space)' : 'Play (Space)'}
             onClick={togglePlay}
             style={{
               width: '38px',
@@ -1503,7 +1507,7 @@ export function MiniPlayerBar({
           <button
             type="button"
             aria-label="Next track"
-            title="Next"
+            data-pd-tooltip="Next"
             disabled={!hasNext}
             onClick={nextTrack}
             className={`pd-press inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
@@ -1518,7 +1522,7 @@ export function MiniPlayerBar({
           <button
             type="button"
             aria-label="Stop playback"
-            title="Stop"
+            data-pd-tooltip="Stop"
             onClick={stop}
             className="pd-press pd-glass-row inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)] cursor-pointer transition-colors"
           >
@@ -1554,7 +1558,7 @@ export function MiniPlayerBar({
             type="button"
             aria-label="Output Device"
             aria-expanded={deviceMenuOpen}
-            title={
+            data-pd-tooltip={
               isRemoteControl
                 ? 'Playing on Phone — click to switch output'
                 : 'Output Device (PC / Phone)'
@@ -1671,7 +1675,7 @@ export function MiniPlayerBar({
         {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider) */}
         <div
           ref={volumeZoneRef}
-          title={
+          data-pd-tooltip={
             isRemoteControl
               ? 'Volume is controlled on Phone'
               : `Volume ${volPct}% — scroll mouse wheel to adjust`
@@ -1686,7 +1690,7 @@ export function MiniPlayerBar({
             type="button"
             disabled={isRemoteControl}
             aria-label={isRemoteControl ? 'Volume controlled on Phone' : muted ? 'Unmute' : 'Mute'}
-            title={isRemoteControl ? 'Volume is controlled on Phone' : muted ? 'Unmute' : 'Mute'}
+            data-pd-tooltip={isRemoteControl ? 'Volume is controlled on Phone' : muted ? 'Unmute' : 'Mute'}
             onClick={toggleMute}
             className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
               isRemoteControl

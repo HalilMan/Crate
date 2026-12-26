@@ -53,7 +53,7 @@ function fmtTotalDuration(totalMs: number): string | null {
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
-  if (!clean || clean === 'unknown') return 'Release';
+  if (!clean || clean === 'unknown' || clean === 'release') return '';
   if (clean === 'ep') return 'EP';
   if (clean === 'album') return 'Album';
   if (clean === 'single') return 'Single';
@@ -519,8 +519,10 @@ export function AlbumDetailPage({
           </button>
 
           <div className="min-w-0 flex-1">
-            <span className="pd-caption font-medium text-[var(--pd-ink-2)]">{releaseType}</span>
-            <h1 className="pd-display-lg selectable mt-1 truncate text-[var(--pd-ink-1)]">
+            {releaseType && (
+              <span className="pd-caption font-medium text-[var(--pd-ink-2)]">{releaseType}</span>
+            )}
+            <h1 className={`pd-display-lg selectable truncate text-[var(--pd-ink-1)] ${releaseType ? 'mt-1' : ''}`}>
               {title}
             </h1>
 
@@ -824,12 +826,15 @@ export function AlbumDetailPage({
                                     Suspect
                                   </Badge>
                                 ) : isLossy ? (
-                                  <Badge tone="warn">Upgrade</Badge>
+                                  <Badge tone="warn" icon="upgrade">
+                                    Upgrade
+                                  </Badge>
                                 ) : (
                                   <Badge
                                     tone={
                                       t.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'
                                     }
+                                    icon="verified"
                                   >
                                     {formatTelemetrySpec({
                                       codec: matchedLocal?.codec ?? t.local_codec,
@@ -1018,9 +1023,14 @@ export function AlbumDetailPage({
                             Suspect
                           </Badge>
                         ) : isLossy ? (
-                          <Badge tone="warn">Upgrade</Badge>
+                          <Badge tone="warn" icon="upgrade">
+                            Upgrade
+                          </Badge>
                         ) : (
-                          <Badge tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                          <Badge
+                            tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                            icon="verified"
+                          >
                             {specLabel}
                           </Badge>
                         )}

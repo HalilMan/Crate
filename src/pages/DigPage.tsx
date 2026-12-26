@@ -37,6 +37,7 @@ import {
   Select,
   Skeleton,
   ToggleRow,
+  TrackRow,
   copyTextWithToast,
   openCrateContextMenu,
 } from '../ui';
@@ -873,24 +874,24 @@ export function DigPage({
                 </Card>
               )}
 
-              {/* Catalog section, release-type, and sort filters */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Catalog section, release-type, and sort filters (aligned with Artist Detail tabs) */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <Segmented<CatalogSectionFilter>
-                  size="sm"
+                  size="md"
                   value={catalogSection}
                   onChange={setCatalogSection}
                   aria-label="Filter catalog section"
                   options={[
                     { value: 'all', label: 'All' },
                     { value: 'artists', label: 'Artists', badge: catalogData.artists.length },
-                    { value: 'albums', label: 'Releases', badge: filteredCatalogAlbums.length },
-                    { value: 'tracks', label: 'Tracks', badge: filteredCatalogTracks.length },
+                    { value: 'albums', label: 'Albums', badge: filteredCatalogAlbums.length },
+                    { value: 'tracks', label: 'Songs', badge: filteredCatalogTracks.length },
                   ]}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   {(catalogSection === 'all' || catalogSection === 'albums') && (
                     <Select<CatalogReleaseFilter>
-                      size="sm"
+                      size="md"
                       value={catalogReleaseType}
                       onChange={setCatalogReleaseType}
                       aria-label="Filter release type"
@@ -902,7 +903,7 @@ export function DigPage({
                     />
                   )}
                   <Select<CatalogSort>
-                    size="sm"
+                    size="md"
                     value={catalogSort}
                     onChange={setCatalogSort}
                     aria-label="Sort catalog results"
@@ -1128,7 +1129,7 @@ export function DigPage({
                             tr.local_codec?.toLowerCase() === 'mp3');
 
                         return (
-                          <div
+                          <TrackRow
                             key={`${tr.provider}-${tr.id}`}
                             onContextMenu={(e) =>
                               openCrateContextMenu(
@@ -1241,103 +1242,104 @@ export function DigPage({
                                 tr.title,
                               )
                             }
-                            className="flex min-h-[54px] items-center gap-3 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (tr.local_track_id) {
-                                  playTrack({
-                                    title: tr.title,
-                                    artist: tr.artist_name,
-                                    album: tr.album_title,
-                                    coverUrl: tr.cover_url,
-                                    srcUrl:
-                                      mediaUrl(`/api/v1/stream/local/${tr.local_track_id}`) ?? '',
-                                  });
-                                } else if (tr.preview_url) {
-                                  playTrack({
-                                    title: tr.title,
-                                    artist: tr.artist_name,
-                                    album: tr.album_title,
-                                    coverUrl: tr.cover_url,
-                                    srcUrl: tr.preview_url,
-                                    isPreview: true,
-                                  });
+                            leading={
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (tr.local_track_id) {
+                                    playTrack({
+                                      title: tr.title,
+                                      artist: tr.artist_name,
+                                      album: tr.album_title,
+                                      coverUrl: tr.cover_url,
+                                      srcUrl:
+                                        mediaUrl(`/api/v1/stream/local/${tr.local_track_id}`) ?? '',
+                                    });
+                                  } else if (tr.preview_url) {
+                                    playTrack({
+                                      title: tr.title,
+                                      artist: tr.artist_name,
+                                      album: tr.album_title,
+                                      coverUrl: tr.cover_url,
+                                      srcUrl: tr.preview_url,
+                                      isPreview: true,
+                                    });
+                                  }
+                                }}
+                                disabled={!tr.local_track_id && !tr.preview_url}
+                                style={{ borderRadius: 'var(--r-sm)' }}
+                                className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] disabled:opacity-40"
+                                aria-label={
+                                  tr.local_track_id
+                                    ? `Play ${tr.title}`
+                                    : `Play 30s preview of ${tr.title}`
                                 }
-                              }}
-                              disabled={!tr.local_track_id && !tr.preview_url}
-                              style={{ borderRadius: 'var(--r-sm)' }}
-                              className="pd-press group relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] disabled:opacity-40"
-                              aria-label={tr.local_track_id ? `Play ${tr.title}` : `Play 30s preview of ${tr.title}`}
-                              data-pd-tooltip={tr.local_track_id ? 'Play local file' : 'Play 30s preview'}
-                            >
-                              <CoverImage
-                                src={tr.cover_url}
-                                alt={tr.title}
-                                radius="sm"
-                                fallbackIconSize={18}
+                                data-pd-tooltip={
+                                  tr.local_track_id ? 'Play local file' : 'Play 30s preview'
+                                }
+                              >
+                                <CoverImage
+                                  src={tr.cover_url}
+                                  alt={tr.title}
+                                  radius="sm"
+                                  fallbackIconSize={18}
+                                />
+                                <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover/art:opacity-100">
+                                  <Icon name="play_arrow" size={18} filled className="text-white" />
+                                </div>
+                              </button>
+                            }
+                            title={tr.title}
+                            subtitle={`${tr.artist_name} · ${tr.album_title}`}
+                            duration={fmtMs(tr.duration_ms)}
+                            actions={
+                              <InlineTrackAction
+                                owned={!!tr.local_track_id}
+                                ownedSlot={
+                                  tr.local_track_id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openForLocalTrack({
+                                          localTrackId: tr.local_track_id!,
+                                          title: tr.title,
+                                          artist: tr.artist_name,
+                                          album: tr.album_title,
+                                        })
+                                      }
+                                      className="pd-press cursor-pointer"
+                                      data-pd-tooltip="Open Mastering Details"
+                                    >
+                                      {isLossyOwned ? (
+                                        <Badge tone="warn" icon="upgrade">
+                                          Upgrade
+                                        </Badge>
+                                      ) : studioTelemetry ? (
+                                        <Badge
+                                          tone={
+                                            tr.local_quality_tier === 'hires_verified'
+                                              ? 'hires'
+                                              : 'ok'
+                                          }
+                                          icon="verified"
+                                        >
+                                          {tr.local_codec?.toUpperCase() || 'FLAC'}
+                                        </Badge>
+                                      ) : (
+                                        <Badge tone="ok" icon="check_circle">
+                                          Owned
+                                        </Badge>
+                                      )}
+                                    </button>
+                                  ) : undefined
+                                }
+                                job={job}
+                                optimisticQueued={!!optimisticKeys[tKey]}
+                                onDownload={() => enqueueTrack(tr)}
+                                onChooseSource={() => enqueueTrack(tr, true)}
                               />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
-                                <Icon name="play_arrow" size={18} filled className="text-white" />
-                              </div>
-                            </button>
-
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                {tr.title}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {tr.artist_name} · {tr.album_title}
-                              </p>
-                            </div>
-
-                            <span className="pd-caption pd-tabular hidden w-12 text-right text-[var(--pd-ink-3)] sm:inline">
-                              {fmtMs(tr.duration_ms)}
-                            </span>
-
-                            <InlineTrackAction
-                              owned={!!tr.local_track_id}
-                              ownedSlot={
-                                tr.local_track_id ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      openForLocalTrack({
-                                        localTrackId: tr.local_track_id!,
-                                        title: tr.title,
-                                        artist: tr.artist_name,
-                                        album: tr.album_title,
-                                      })
-                                    }
-                                    className="pd-press"
-                                  >
-                                    {isLossyOwned ? (
-                                      <Badge tone="warn">Upgrade</Badge>
-                                    ) : studioTelemetry ? (
-                                      <Badge
-                                        tone={
-                                          tr.local_quality_tier === 'hires_verified'
-                                            ? 'hires'
-                                            : 'ok'
-                                        }
-                                      >
-                                        {tr.local_codec?.toUpperCase() || 'FLAC'}
-                                      </Badge>
-                                    ) : (
-                                      <Badge tone="ok" icon="check">
-                                        Owned
-                                      </Badge>
-                                    )}
-                                  </button>
-                                ) : undefined
-                              }
-                              job={job}
-                              optimisticQueued={!!optimisticKeys[tKey]}
-                              onDownload={() => enqueueTrack(tr)}
-                              onChooseSource={() => enqueueTrack(tr, true)}
-                            />
-                          </div>
+                            }
+                          />
                         );
                       })}
                     </div>

@@ -6,18 +6,48 @@ export interface HumanizedJobError {
   showDetails: boolean;
 }
 
+export interface HumanizeJobErrorOptions {
+  studioTelemetry?: boolean;
+  chosenPeer?: string | null;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scrubPeerUsernames(text: string, chosenPeer?: string | null): string {
+  let out = text;
+  if (chosenPeer && chosenPeer.trim()) {
+    const peerRe = new RegExp(`\\b${escapeRegExp(chosenPeer.trim())}\\b`, 'gi');
+    out = out.replace(peerRe, 'peer');
+  }
+  // Scrub common Soulseek/slskd error phrasings that include a raw peer handle
+  out = out
+    .replace(/\b(?:from|on|by|with)\s+peer\s+[A-Za-z0-9._-]{3,}/gi, 'from peer')
+    .replace(/\bpeer\s+[A-Za-z0-9._-]{3,}(?=\s*[:(\-]|\s+(?:rejected|failed|timed|went|aborted|disconnected|offline|closed|busy|refused))/gi, 'Peer')
+    .replace(/\buser\s+[A-Za-z0-9._-]{3,}\b/gi, 'peer')
+    .replace(/\[[A-Za-z0-9._-]{3,}\]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return out;
+}
+
 export function humanizeJobError(
   raw: string,
   status: DownloadJob['status'],
+  opts?: HumanizeJobErrorOptions,
 ): HumanizedJobError {
+  const studioTelemetry = Boolean(opts?.studioTelemetry);
+  const chosenPeer = opts?.chosenPeer ?? null;
   const cleaned = raw.trim();
+  const safeRaw = studioTelemetry ? cleaned : scrubPeerUsernames(cleaned, chosenPeer);
   const cutoffMatch = cleaned.match(/SUSPECT[_\s-](\d+)(?:[_\.](\d+))?KHZ[_\s-]?CUTOFF/i);
   if (cutoffMatch) {
     const khz = cutoffMatch[2] ? `${cutoffMatch[1]}.${cutoffMatch[2]}` : cutoffMatch[1];
     return {
       summary: `Possible 320k transcode (~${khz} kHz cutoff)`,
-      raw: cleaned,
-      showDetails: true,
+      raw: safeRaw,
+      showDetails: studioTelemetry,
     };
   }
 
@@ -89,17 +119,21 @@ export function humanizeJobError(
   }
 
   if (summary) {
-    return { summary, raw: cleaned, showDetails: cleaned !== summary };
+    return {
+      summary,
+      raw: safeRaw,
+      showDetails: studioTelemetry && cleaned !== summary,
+    };
   }
 
-  // Strip common verbose exception prefixes for a calmer 1-line display
-  const firstLine = cleaned.split(/\r?\n/)[0] ?? cleaned;
+  // Strip common verbose exception prefixes (and peer usernames when Studio Telemetry is OFF)
+  const firstLine = safeRaw.split(/\r?\n/)[0] ?? safeRaw;
   const withoutPrefix = firstLine.replace(/^[A-Za-z0-9_.]*Exception:\s*/i, '').trim();
-  const isLong = withoutPrefix.length > 84 || cleaned.includes('\n');
+  const isLong = withoutPrefix.length > 84 || safeRaw.includes('\n');
   const shortened = isLong ? `${withoutPrefix.slice(0, 81).trimEnd()}…` : withoutPrefix;
   return {
-    summary: shortened,
-    raw: cleaned,
-    showDetails: isLong || withoutPrefix !== cleaned,
+    summary: shortened || 'Transfer failed — try again or pick another source',
+    raw: safeRaw,
+    showDetails: studioTelemetry && (isLong || withoutPrefix !== cleaned),
   };
 }

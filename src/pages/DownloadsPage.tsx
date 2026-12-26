@@ -248,7 +248,7 @@ export function DownloadsPage() {
           j.target_track.toLowerCase().includes(q) ||
           j.target_artist.toLowerCase().includes(q) ||
           j.target_album.toLowerCase().includes(q) ||
-          (j.chosen_peer ?? '').toLowerCase().includes(q);
+          (studioTelemetry && (j.chosen_peer ?? '').toLowerCase().includes(q));
         if (!match) return false;
       }
       return true;
@@ -445,7 +445,7 @@ export function DownloadsPage() {
       onSelect: () =>
         void copyTextWithToast(`${job.target_artist} - ${job.target_track}`, 'Track title'),
     });
-    if (job.chosen_peer) {
+    if (studioTelemetry && job.chosen_peer) {
       entries.push({
         type: 'item',
         label: `Copy Peer (${job.chosen_peer})`,
@@ -473,7 +473,12 @@ export function DownloadsPage() {
       (job.status === 'downloading' || job.progress > 0) && job.status !== 'completed';
     const pct = Math.min(100, Math.max(0, Math.round(job.progress || 0)));
     const isSuspect = job.status === 'needs_review';
-    const errInfo = job.error_msg ? humanizeJobError(job.error_msg, job.status) : null;
+    const errInfo = job.error_msg
+      ? humanizeJobError(job.error_msg, job.status, {
+          studioTelemetry,
+          chosenPeer: job.chosen_peer,
+        })
+      : null;
     const isErrExpanded = !!expandedErrors[job.id];
 
     return (
@@ -492,7 +497,7 @@ export function DownloadsPage() {
           />
           {isPinned && (
             <span
-              title="Pinned to top"
+              data-pd-tooltip="Pinned to top"
               style={{
                 backgroundColor: 'var(--pd-accent)',
                 color: 'var(--pd-accent-ink)',
@@ -822,7 +827,9 @@ export function DownloadsPage() {
           size="md"
           value={search}
           onValueChange={setSearch}
-          placeholder="Filter tracks, artists, peers…"
+          placeholder={
+            studioTelemetry ? 'Filter tracks, artists, peers…' : 'Filter tracks, artists…'
+          }
           wrapperClassName="min-w-0 flex-1"
         />
 

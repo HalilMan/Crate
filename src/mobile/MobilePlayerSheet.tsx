@@ -351,6 +351,10 @@ export function MobilePlayerSheet({
               disablePictureInPicture
               controls={false}
               preload="auto"
+              onCanPlay={(e) => {
+                e.currentTarget.muted = true;
+                void e.currentTarget.play().catch(() => {});
+              }}
               onError={() => setLiveMediaFailed(true)}
               className="pd-live-video h-full w-full object-cover"
             />

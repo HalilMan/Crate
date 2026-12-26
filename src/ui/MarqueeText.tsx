@@ -56,7 +56,7 @@ export function MarqueeText({
   }, [children]);
 
   const hasOverflow = overflowPx > 0;
-  const shiftPx = hasOverflow ? overflowPx + 16 : 0;
+  const shiftPx = hasOverflow ? overflowPx + 6 : 0;
   const durationSec = hasOverflow ? Math.max(8, Math.min(20, 5 + shiftPx / 24)) : 0;
 
   const mergedStyle: CSSProperties = hasOverflow
@@ -71,7 +71,7 @@ export function MarqueeText({
     <Tag
       ref={hostRef as never}
       data-overflow={hasOverflow ? 'true' : 'false'}
-      title={title}
+      data-pd-tooltip={title}
       style={mergedStyle}
       className={`pd-marquee-host ${className}`}
     >

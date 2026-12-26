@@ -254,11 +254,11 @@ function DesktopHighlightCard({
 
       {/* Editorial body: sharp aligned artwork thumbnail cleanly integrated with title & metadata */}
       <div className="relative z-10 mt-auto space-y-4 pt-5">
-        <div className="flex items-center gap-3.5">
+        <div className="flex items-center gap-3">
           {card.coverSrc && (
             <div
               style={{ borderRadius: 'var(--r-md)' }}
-              className="h-[68px] w-[68px] shrink-0 overflow-hidden shadow-lg"
+              className="h-14 w-14 shrink-0 overflow-hidden shadow-lg"
             >
               <CoverImage
                 src={card.coverSrc}
@@ -271,7 +271,7 @@ function DesktopHighlightCard({
           )}
           <div className="min-w-0 flex-1">
             <h2
-              className={`pd-display-md line-clamp-2 text-[20px] leading-[1.15] ${
+              className={`pd-display-md line-clamp-2 text-[17px] leading-[1.18] [text-wrap:balance] ${
                 isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
               }`}
             >

@@ -123,10 +123,17 @@ export function Sidebar({
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 959px)');
-    const sync = () => setAutoNarrow(mq.matches);
+    const sync = () => {
+      const narrow = window.innerWidth < 960 || mq.matches;
+      setAutoNarrow(narrow);
+    };
     sync();
     mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
   }, []);
 
   // Base collapsed state (what layout reserves)

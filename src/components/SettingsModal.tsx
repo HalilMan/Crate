@@ -1313,12 +1313,21 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                     <p className="pd-caption mb-1.5 text-[var(--pd-ink-2)]">Listen Port</p>
                     <Input
                       size="md"
-                      type="number"
-                      min={1024}
-                      max={65535}
+                      type="text"
                       inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={5}
                       value={String(listenPort)}
-                      onChange={(e) => setListenPort(Number(e.target.value) || 50300)}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D+/g, '');
+                        const parsed = digits ? Number.parseInt(digits, 10) : 0;
+                        setListenPort(Math.min(65535, parsed));
+                      }}
+                      onBlur={() => {
+                        if (listenPort < 1024 || listenPort > 65535) {
+                          setListenPort(50300);
+                        }
+                      }}
                     />
                   </div>
                 </div>

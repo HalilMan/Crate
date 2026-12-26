@@ -68,7 +68,7 @@ function normalizeReleaseTitle(raw: string): string {
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
-  if (!clean || clean === 'unknown') return 'Release';
+  if (!clean || clean === 'unknown' || clean === 'release') return '';
   if (clean === 'ep') return 'EP';
   if (clean === 'album') return 'Album';
   if (clean === 'single') return 'Single';
@@ -616,7 +616,9 @@ export function ArtistDetailPage({
                 />
                 {rel.inLibrary && rel.missingCount > 0 && (
                   <span className="absolute bottom-2 right-2">
-                    <Badge tone="accent">{rel.missingCount} missing</Badge>
+                    <Badge tone="accent" icon="playlist_add">
+                      {rel.missingCount} missing
+                    </Badge>
                   </span>
                 )}
               </div>
@@ -864,6 +866,10 @@ export function ArtistDetailPage({
                 disablePictureInPicture
                 controls={false}
                 preload="auto"
+                onCanPlay={(e) => {
+                  e.currentTarget.muted = true;
+                  void e.currentTarget.play().catch(() => {});
+                }}
                 onError={() => setBannerFailed(true)}
                 className="pd-live-video h-full w-full object-cover opacity-50"
               />
@@ -1189,9 +1195,14 @@ export function ArtistDetailPage({
                               Suspect
                             </Badge>
                           ) : isLossy ? (
-                            <Badge tone="warn">Upgrade</Badge>
+                            <Badge tone="warn" icon="upgrade">
+                              Upgrade
+                            </Badge>
                           ) : (
-                            <Badge tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                            <Badge
+                              tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                              icon="verified"
+                            >
                               {formatTelemetrySpec(t)}
                             </Badge>
                           )}

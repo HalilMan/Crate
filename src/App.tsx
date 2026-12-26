@@ -814,7 +814,12 @@ function Shell() {
         )
       : 0;
 
-  const canGoBack = historyIdx > 0;
+  const isDetailView =
+    view.tab === 'artist_local' ||
+    view.tab === 'album_local' ||
+    view.tab === 'artist_catalog' ||
+    view.tab === 'album_catalog';
+  const canGoBack = historyIdx > 0 || isDetailView;
   const canGoForward = historyIdx < historyLen - 1;
   const activeSidebarNav = activeSidebarNavForView(view);
 
@@ -909,7 +914,7 @@ function Shell() {
                 <button
                   type="button"
                   onClick={() => openSettingsPage('soulseek')}
-                  title={
+                  data-pd-tooltip={
                     slskd?.error
                       ? `Soulseek daemon: ${slskd.error}`
                       : 'Soulseek daemon status & Nicotine+ pause'
@@ -942,7 +947,7 @@ function Shell() {
                   <button
                     type="button"
                     onClick={() => openSettingsPage('updates')}
-                    title={`Update available: Crate v${updaterInfo.version}`}
+                    data-pd-tooltip={`Update available: Crate v${updaterInfo.version}`}
                     style={{
                       height: 'var(--pd-h-sm)',
                       borderRadius: 'var(--r-pill)',

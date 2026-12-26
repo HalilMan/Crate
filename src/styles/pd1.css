@@ -364,6 +364,18 @@ pre,
 }
 
 /* Smooth fade-masked auto-scroll marquee for overflowing titles */
+@property --pd-marquee-left-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --pd-marquee-right-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 22px;
+}
+
 .pd-marquee-host {
   display: block;
   overflow: hidden;
@@ -372,18 +384,23 @@ pre,
 }
 
 .pd-marquee-host[data-overflow="true"] {
+  --pd-marquee-left-fade: 0px;
+  --pd-marquee-right-fade: 22px;
   -webkit-mask-image: linear-gradient(
     to right,
-    #000 0%,
-    #000 calc(100% - 22px),
+    transparent 0%,
+    #000 var(--pd-marquee-left-fade, 0px),
+    #000 calc(100% - var(--pd-marquee-right-fade, 22px)),
     transparent 100%
   );
   mask-image: linear-gradient(
     to right,
-    #000 0%,
-    #000 calc(100% - 22px),
+    transparent 0%,
+    #000 var(--pd-marquee-left-fade, 0px),
+    #000 calc(100% - var(--pd-marquee-right-fade, 22px)),
     transparent 100%
   );
+  animation: pd-marquee-mask var(--pd-marquee-dur, 10s) ease-in-out infinite;
 }
 
 .pd-marquee-track {
@@ -404,6 +421,34 @@ pre,
   94%,
   100% {
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pd-marquee-mask {
+  0%,
+  20% {
+    --pd-marquee-left-fade: 0px;
+    --pd-marquee-right-fade: 22px;
+  }
+  24%,
+  44% {
+    --pd-marquee-left-fade: 18px;
+    --pd-marquee-right-fade: 18px;
+  }
+  48%,
+  68% {
+    --pd-marquee-left-fade: 22px;
+    --pd-marquee-right-fade: 0px;
+  }
+  72%,
+  90% {
+    --pd-marquee-left-fade: 18px;
+    --pd-marquee-right-fade: 18px;
+  }
+  94%,
+  100% {
+    --pd-marquee-left-fade: 0px;
+    --pd-marquee-right-fade: 22px;
   }
 }
 
@@ -993,6 +1038,7 @@ html[data-pd-theme="light"] .p1a-live-cover-scrim,
     animation: none !important;
   }
 
+  .pd-marquee-host[data-overflow="true"],
   .pd-marquee-host[data-overflow="true"] .pd-marquee-track {
     animation: none !important;
     transform: none !important;
@@ -1065,6 +1111,8 @@ html[data-pd-reduce-motion="true"] .pd-skeleton,
   animation: none !important;
 }
 
+html[data-pd-reduce-motion="true"] .pd-marquee-host[data-overflow="true"],
+.pd1-root[data-pd-reduce-motion="true"] .pd-marquee-host[data-overflow="true"],
 html[data-pd-reduce-motion="true"] .pd-marquee-host[data-overflow="true"] .pd-marquee-track,
 .pd1-root[data-pd-reduce-motion="true"] .pd-marquee-host[data-overflow="true"] .pd-marquee-track {
   animation: none !important;

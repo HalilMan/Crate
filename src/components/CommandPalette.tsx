@@ -416,7 +416,14 @@ export function CommandPalette({
                     className="pd-press flex w-full items-center gap-3 px-3 py-2 text-left transition-colors cursor-pointer"
                   >
                     {item.thumb ? (
-                      <CoverImage src={item.thumb} alt="" radius="sm" className="h-9 w-9 shrink-0" />
+                      <CoverImage
+                        src={item.thumb}
+                        alt=""
+                        radius={item.section === 'Artists' ? 'pill' : 'sm'}
+                        className={`h-9 w-9 shrink-0 ${
+                          item.section === 'Artists' ? 'aspect-square rounded-full' : ''
+                        }`}
+                      />
                     ) : (
                       <div
                         style={{

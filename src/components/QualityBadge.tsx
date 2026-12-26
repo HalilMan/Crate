@@ -79,6 +79,7 @@ export function QualityBadge({
       ? `${(codec ?? 'MP3').toUpperCase()} ${bitrateKbps}k`
       : `${(codec ?? 'MP3').toUpperCase()}`;
     tone = 'warn';
+    icon = 'upgrade';
   } else if (tier === 'suspect') {
     label = `Suspect · ${label}`;
     tone = 'err';

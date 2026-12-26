@@ -98,7 +98,7 @@ export function WindowControls() {
         type="button"
         onClick={handleMinimize}
         aria-label="Minimize"
-        title="Minimize"
+        data-pd-tooltip="Minimize"
         className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
       >
         <Icon name="remove" size={18} />
@@ -107,7 +107,7 @@ export function WindowControls() {
         type="button"
         onClick={handleToggleMaximize}
         aria-label={maximized ? 'Restore' : 'Maximize'}
-        title={maximized ? 'Restore' : 'Maximize'}
+        data-pd-tooltip={maximized ? 'Restore' : 'Maximize'}
         className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
       >
         <Icon name={maximized ? 'filter_none' : 'crop_square'} size={15} />
@@ -116,7 +116,7 @@ export function WindowControls() {
         type="button"
         onClick={handleClose}
         aria-label="Close"
-        title="Close"
+        data-pd-tooltip="Close"
         className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-err)] hover:text-white cursor-pointer"
       >
         <Icon name="close" size={18} />

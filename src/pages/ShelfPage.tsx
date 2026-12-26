@@ -76,7 +76,7 @@ type MasteringFilter = 'suspect' | 'lossy' | 'all';
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
-  if (!clean || clean === 'unknown') return 'Release';
+  if (!clean || clean === 'unknown' || clean === 'release') return '';
   if (clean === 'ep') return 'EP';
   if (clean === 'album') return 'Album';
   if (clean === 'single') return 'Single';
@@ -527,7 +527,7 @@ export function ShelfPage({
               />
             )}
 
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[152px] flex-1">
               <SearchInput
                 size="md"
                 data-crate-search="true"
@@ -680,24 +680,38 @@ export function ShelfPage({
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                              {alb.title}
-                            </p>
-                            {missingCount > 0 && (
-                              <Badge tone="accent">{missingCount} missing</Badge>
-                            )}
-                            {isLossy && <Badge tone="warn">Upgrade</Badge>}
-                            {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
-                              <Badge tone={alb.hires_count > 0 ? 'hires' : 'ok'}>
-                                {alb.quality_summary}
-                              </Badge>
-                            )}
-                          </div>
+                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                            {alb.title}
+                          </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                             {alb.artist_name}
                           </p>
                         </div>
+
+                        {(missingCount > 0 ||
+                          isLossy ||
+                          (studioTelemetry && alb.quality_summary)) && (
+                          <div className="flex shrink-0 items-center justify-end gap-1.5">
+                            {missingCount > 0 && (
+                              <Badge tone="accent" icon="playlist_add">
+                                {missingCount} missing
+                              </Badge>
+                            )}
+                            {isLossy && (
+                              <Badge tone="warn" icon="upgrade">
+                                Upgrade
+                              </Badge>
+                            )}
+                            {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
+                              <Badge
+                                tone={alb.hires_count > 0 ? 'hires' : 'ok'}
+                                icon="verified"
+                              >
+                                {alb.quality_summary}
+                              </Badge>
+                            )}
+                          </div>
+                        )}
 
                         <span className="pd-caption pd-tabular hidden shrink-0 text-[var(--pd-ink-2)] sm:inline">
                           {alb.release_year ?? '—'}
@@ -810,11 +824,20 @@ export function ShelfPage({
                           (studioTelemetry && alb.quality_summary)) && (
                           <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-end gap-1.5">
                             {missingCount > 0 && (
-                              <Badge tone="accent">{missingCount} missing</Badge>
+                              <Badge tone="accent" icon="playlist_add">
+                                {missingCount} missing
+                              </Badge>
                             )}
-                            {isLossy && <Badge tone="warn">Upgrade</Badge>}
+                            {isLossy && (
+                              <Badge tone="warn" icon="upgrade">
+                                Upgrade
+                              </Badge>
+                            )}
                             {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
-                              <Badge tone={alb.hires_count > 0 ? 'hires' : 'ok'}>
+                              <Badge
+                                tone={alb.hires_count > 0 ? 'hires' : 'ok'}
+                                icon="verified"
+                              >
                                 {alb.quality_summary}
                               </Badge>
                             )}
@@ -1191,8 +1214,13 @@ export function ShelfPage({
                               {group.album_title}
                             </p>
                             <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                              {group.artist_name} · {formatReleaseType(group.release_type)} ·{' '}
-                              {group.owned_count}/{group.total_count} owned
+                              {[
+                                group.artist_name,
+                                formatReleaseType(group.release_type),
+                                `${group.owned_count}/${group.total_count} owned`,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </p>
                           </div>
                         </button>
@@ -1629,7 +1657,11 @@ export function ShelfPage({
                                 </p>
                               </button>
                               <div className="flex shrink-0 items-center justify-end gap-2">
-                                {codecLabel && <Badge tone="warn">{codecLabel}</Badge>}
+                                {codecLabel && (
+                                  <Badge tone="warn" icon="upgrade">
+                                    {codecLabel}
+                                  </Badge>
+                                )}
                                 <IconButton
                                   size="sm"
                                   variant="secondary"
