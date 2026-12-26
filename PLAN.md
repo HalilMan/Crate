@@ -135,3 +135,95 @@
   - `MobileDigTab.tsx` & `MobileShelfTab.tsx`: `24px` segmented tabs sit next to `30.5px` (`Playlist`) and `36px` icon buttons (`12px` height mismatch).
   - `MobileSheets.tsx:324`: Settings modal header shows `"UNPAIRED"` while the card directly below shows green `"PC CONNECTED"`.
 - **Gaps vs. PD1 4-Tab Mobile Spec (`DESIGN_SYSTEM.md` §10)**: Tabs still use legacy labels/icons (`Desk`/`Dig`/`Shelf`/`Deck`) instead of `Home`/`Search`/`Library`/`Downloads`; no `.pd-glass` frosted bottom bar; no Dynamic Color; still on `Instrument Sans` + `IBM Plex Mono` + Phosphor/v1 SVGs instead of `Cabinet Grotesk` + `Clash Grotesk` + `Material Symbols Rounded` + `Icon1`.
+
+---
+
+## Pre-v2.2.0 Live Audit
+
+> Audited live against `http://localhost:5173` (Desktop `1280×800` & `900×720`) and `http://localhost:5173/?mobile=1` (Mobile `360×780`) with `studioTelemetry` OFF. Zero `src/` edits made during audit.
+
+### Desktop (`1280×800` & `900×720`)
+
+#### P0 — Critical
+- None. Zero horizontal overflow (`scrollWidth === clientWidth`), zero MiniPlayerBar overlap over scrolled bottom content, and zero dead primary screens across all 13 desktop views (`Home`, `Explore`, `Search`, `Library`, `Wanted`, `Mastering`, `Downloads`, `Album Detail`, `Artist Detail`, `MiniPlayerBar`, `DesktopPlayerModal`, `Settings`, `CommandPalette`).
+
+#### P1 — Locked Rule & Native Control Violations
+1. **Native HTML `title=` tooltip leaks on `MiniPlayerBar` & Window Chrome**
+   - **Files:** `src/components/MiniPlayerBar.tsx:1479, 1489, 1506, 1521, 1557, 1674, 1689` (also `src/App.tsx:912, 945` and `src/components/Titlebar.tsx:101, 110`).
+   - **Evidence (`1280×800` & `900×720`):** 7 rendered controls inside `MiniPlayerBar` expose native browser `title` attributes (`Previous`, `Pause (Space)`, `Next`, `Stop`, `Output Device (PC / Phone)`, `Volume 85% — scroll mouse wheel to adjust`, `Mute`).
+2. **Native `<input type="number">` spinner control in `Settings > Downloads & Soulseek`**
+   - **File:** `src/components/SettingsModal.tsx:1316` (`Listen Port`, `min=1024`, `max=65535`).
+   - **Evidence (`1280×800` & `900×720`):** Renders `role="spinbutton"` (`192×36px`) while all other inputs/controls across all 7 Settings categories are custom primitives.
+3. **Non-circular Artist avatars in `CommandPalette` (`Ctrl+K`)**
+   - **File:** `src/components/CommandPalette.tsx:419` (`<CoverImage ... radius="sm" className="h-9 w-9 shrink-0" />`).
+   - **Evidence (`1280×800` & `900×720`):** Under the `Artists` section (`2Hollis`, `2slimey`, `Atlus Sound Team`, `B0YG1RL`), artist thumbnails render as square `radius="sm"` tiles instead of strictly circular (`radius="pill"` / `aspect-square rounded-full`).
+4. **`studioTelemetry` OFF leaks raw Soulseek peer usernames on `Downloads` & `Wanted`**
+   - **Files:** `src/lib/jobError.ts:9` (`humanizeJobError`), `src/pages/DownloadsPage.tsx:825` (`placeholder="Filter tracks, artists, peers…"`), and `Wanted` error button `aria-label`.
+   - **Evidence (`1280×800` & `900×720`):** With Studio Telemetry OFF, failed job `My Speakers` visibly renders `"Peer edideaur2 stalled — switching peer"`, exposing raw peer username `edideaur2`, and the search placeholder references `peers`.
+
+#### P2 — Geometry, Alignment & Interaction Polish
+5. **`Home` Highlights cards truncate subtitles & awkwardly wrap titles in 4-col grid (`1280×800`)**
+   - **File:** `src/pages/DeskPage.tsx:185` (`.pd-highlight-card`, `~234×224px` at `1280×800`).
+   - **Evidence (`1280×800`):** Card 1 subtitle truncates to `"4 followed artists · All..."`, Card 2 truncates to `"nine vicious · 0/1 ow..."`, Card 4 wraps `"JACKBOYS 2"` awkwardly as `"JACKBOYS"` / `"2"`. (Resolves cleanly at `900×720` in 2×2 layout.)
+6. **`Library` `Albums` filter input squeezes to `93.8px` at `900×720`**
+   - **File:** `src/pages/ShelfPage.tsx:537` (`Filter albums...`).
+   - **Evidence (`900×720`):** Single-row toolbar compresses `textbox "Filter albums..."` (`x:641.2, h:36`) to `w: 93.8px` (vs `285.8px` at `1280×800`), causing typed queries to clip almost immediately.
+7. **`MiniPlayerBar` Seek bar narrows to `80px` at `900×720`**
+   - **File:** `src/components/MiniPlayerBar.tsx:1535, 1544` (`min-w-[80px] flex-1`).
+   - **Evidence (`900×720`):** `[role="slider"][aria-label="Seek"]` shrinks to `w: 80px`, matching the `80px` volume slider width.
+8. **`Search` `TrackRow` duration horizontal shift & slow initial remote artist images**
+   - **File:** `src/pages/DigPage.tsx:1296-1329`.
+   - **Evidence (`1280×800`):** Rows with an `Owned` pill (`74px` wide) vs a single `Grab` icon (`32px` wide) shift the duration column horizontally instead of aligning on a fixed right column; 6/8 `dzcdn.net` artist circles initially rendered blank dark circles before populating.
+9. **Top-bar `Back` button no-op from `Artist Detail` & sticky collapsed sidebar after resize**
+   - **File:** `src/App.tsx:866` (Back button & `< 960px` sidebar auto-collapse).
+   - **Evidence:** Clicking enabled `Back (Mouse 4 / Alt+Left)` on `#/artist/local/12` did not return to `#/album/local/87`. Resizing from `900×720` (auto-collapsed `68px` rail) back to `1280×800` left the sidebar stuck at `68px` until manually expanded.
+10. **Broken album artwork `404` (`/api/v1/artwork/album/196112`)**
+    - **Evidence (`1280×800`, `900×720`, & Mobile `360×780`):** `GET /api/v1/artwork/album/196112?size=320` (and `?size=160` on Mobile) returns `HTTP 404 Not Found` across Library, Wanted, and Mastering.
+
+---
+
+### Mobile (`360×780`, `?mobile=1`)
+
+#### P0 — Critical
+1. **`Artist Detail` transparent top bar overlaps scrolled content (no backdrop on scroll)**
+   - **File:** `src/mobile/MobileShell.tsx:513-521, 625` (`className={isDetailView ? 'absolute left-0 right-0 top-0 z-30' : ...}` + scroll state sync).
+   - **Evidence (`360×780`, `step_82_shot_1_artist_songs_bottom.png`):** `<header>` (`360×57px`) is transparent at `y=0` (expected), but remains transparent with no opaque/frosted backdrop when scrolling `Artist Detail` (`Songs` tab), causing track text (`39 Grey / Days Before Rodeo`) to collide directly behind `← Artist` and `⋮`. (`Album Detail` clips cleanly below `y=57`.)
+
+#### P1 — Accessibility, Touch Floor (`< 44px`) & Interactive Structure
+2. **Invalid nested `<button>` inside track row `<button>` on `Album Detail`**
+   - **File:** `src/mobile/MobileDetailViews.tsx:1108, 1271` (`aria-label="Inspect mastering details for ..."`).
+   - **Evidence (`360×780`):** Tracks with a mastering badge (e.g., `VELOUR`, `FLORIDA FLOW` on `JACKBOYS 2`) render a `<button>` (`78.8×44px`) nested inside the outer track-row `<button>` (invalid HTML / unpredictable tap dispatch).
+3. **Widespread `< 44px` touch targets across Mobile screens (P1A touch floor violation)**
+   - **`Segmented` tabs (`34px` tall across `Home`, `Search`, `Library`, `Downloads`, `Settings`):** `src/ui/Segmented.tsx:29` — all mobile segmented pills measure `34px` height (`Catalog` `73.4×34`, `Soulseek` `81.2×34`, `Albums` `76.1×34`, `Artists` `69.6×34`, `Wanted` `77.4×34`, `Mastering` `88.9×34`, `All`/`Active`/`Issues`/`Done` `34px`, `Incomplete`/`Discographies` `34px`, and 7 Settings segmented tabs `34px`).
+   - **`SearchInput` clear button (`24×24px`) & `42px` mobile toolbars:** `src/ui/SearchInput.tsx:44` (`Clear search` is `24×24px`); `src/mobile/MobileDigTab.tsx:768, 779, 806` (`Import playlist` `44×42`, `Switch to list view` `44×42`, `Sort and filter` `32×44`, `All` pill `39.5×44`, search input `42px`); `src/mobile/MobileShelfTab.tsx:495` & `src/mobile/MobileDeckTab.tsx:828, 856` (`42px`-tall inputs & toolbar buttons, Mastering row `220×40.2px`).
+   - **`Home` Highlights CTAs (`40px`) & `Recommended For You` label buttons (`34.4px`):** `src/mobile/MobileDeskTab.tsx:600, 629, 1021` (`Complete Record` `165.8×40`, `Upgrade to Lossless` `180.9×40`, `Open Record` `140.1×40`).
+   - **`Artist Detail` `See all` button (`32px`):** `src/mobile/MobileDetailViews.tsx:2210, 2229` (`87.5×32px`).
+   - **`MobilePlayerSheet` header album button (`16.2px`) & Seek input (`16px`):** `src/mobile/MobilePlayerSheet.tsx:411, 510` (`JACKBOYS 2` `69.5×16.2px`, `.pd-range` `328×16px`).
+   - **`Settings` switches (`44×24px`):** `role="switch"` inputs measure `24px` tall (relying on outer `cursor-pointer` row wrapper).
+
+#### P2 — Truncation, Alignment, Telemetry & Copy Polish
+4. **`Settings > Home Layout` section labels truncate with `...` at `360px`**
+   - **File:** `src/mobile/MobileSheets.tsx:1000, 1036`.
+   - **Evidence (`360×780`, `step_236_shot_1_settings_bottom.png`):** Labels clip to `"Recommended Fo..."` and `"Finish These Reco..."`.
+5. **`Downloads` leaks raw Soulseek peer username when `studioTelemetry` is OFF**
+   - **Files:** `src/mobile/MobileDeckTab.tsx:615, 828` & `src/lib/jobError.ts:9`.
+   - **Evidence (`360×780`):** Failed item (`My Speakers`) displays `"Peer edideaur2 stalled — switching peer"`, and filter input says `"Filter track or peer…"`.
+6. **`Search` sibling toolbar height mismatch (`42px` vs `44px`)**
+   - **File:** `src/mobile/MobileDigTab.tsx` (top search row).
+   - **Evidence (`360×780`):** Search input (`h: 42px, y: 70`) sits beside `Go` button (`h: 44px, y: 69`).
+7. **`Library > Artists` singular/plural copy bug**
+   - **File:** `src/mobile/MobileShelfTab.tsx:764, 821`.
+   - **Evidence (`360×780`):** Renders `"1 releases · 1 tracks"` (`B0YG1RL`, `Don Toliver`, `Glo`).
+8. **`What's New in Crate` modal shows horizontal scrollbar under version pills at `360px`**
+   - **File:** `src/components/WhatsNewModal.tsx:77` (`overflow-x-auto pb-1`, missing `pd-scrollbar-none`).
+   - **Evidence (`360×780`):** Visible scrollbar renders beneath version pill strip on mobile.
+9. **`PairingScreen` (`src/mobile/PairingScreen.tsx`) — Live Unreachable (Static Check Passed)**
+   - **Note:** Non-destructive URL overrides redirected to `Home` because live PC pairing is active (did not click `Disconnect` to preserve live pairing). Static audit of `src/mobile/PairingScreen.tsx` found `0` native `<select>`/checkbox/number-spinner/`title=` leaks and `0` `more_vert` buttons.
+
+#### Mobile Locked Rules Verified Passing (`360×780`)
+- **`Explore`** passed completely clean (`0` defects, `104×104` circular artist avatars, `0` `< 44px` targets, `0` overflow).
+- **Zero `⋮` (`more_vert`) on mobile track/download rows** (`Album Detail`, `Artist Detail`, `Downloads`, `Search`, `Library` all clean).
+- **`MobileSettings`** hides both Bottom Navigation Bar (`navCount: 0`) and Floating Mini Player (`miniExpandCount: 0`) even during active playback.
+- **`MobilePlayerSheet`** hides volume slider (`0` volume controls) and centers `Prev | Play | Next` (`Certificate` left, borderless `Stop` right).
+- **`ArtworkLightbox`** is strictly square (`288×288px`, `rounded-[16px]`) on both Album and Artist Detail.
+- **Zero horizontal overflow** (`scrollWidth === 360`) and **zero native `<select>` / checkbox / `[title]` leaks** across all audited mobile screens.

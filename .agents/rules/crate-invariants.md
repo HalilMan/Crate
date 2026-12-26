@@ -21,4 +21,4 @@ description: Core architecture invariants, reverse proxy setup, and Noctis libra
 
 ## 4. Repo & Security Hygiene
 - **Never commit** secrets, `.keystore`, `.key`, `*.db`, `config.toml`, `dist/`, `release/`, or `app/` (keep `android/app/`).
-- **UI & Theme:** Warm Hi-Fi Hardware identity (anodized charcoal `#0E0D0C`/`#151412`, warm alabaster `#F3EFE6`, Vermilion `#E8482C`, Brass `#D4A853`; `Instrument Sans` for UI copy, `IBM Plex Mono` / `JetBrains Mono` for technical readouts).
+- **UI & Design System:** **Platter 1 Dynamic (P1D)** on Desktop (`DESIGN_SYSTEM.md`) and **Platter 1 Adaptive (P1A)** on Mobile (`PLATTER_ADAPTIVE.md`) — `Cabinet Grotesk` + `Rethink Sans` (`tabular-nums`, zero monospace in UI), `Material Symbols Rounded`, zero native `<select>`/checkbox/number-spinner/`title=` leaks, circular artist avatars, square `ArtworkLightbox`, mobile long-press rows (zero `⋮`). Before any UI commit, check `.agents/skills/crate-ui-check/SKILL.md` and run a live browser + DOM audit at `1280×800`, `900×720`, and `360×780` (`?mobile=1`).
