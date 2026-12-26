@@ -31,6 +31,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const spec = CONTROL_SIZE_MAP[size];
   const isNumber = rest.type === 'number';
 
+  const isLg = size === 'lg';
+
   return (
     <div
       data-error={error ? 'true' : undefined}
@@ -38,7 +40,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         height: spec.height,
         borderRadius: spec.radius,
         backgroundColor: 'var(--pd-surface-2)',
-        border: `1px solid ${error ? 'var(--pd-err)' : 'var(--pd-hairline-strong)'}`,
+        border: isLg ? 'none' : `1px solid ${error ? 'var(--pd-err)' : 'var(--pd-hairline-strong)'}`,
+        boxShadow: isLg
+          ? `inset 0 0 0 1px ${error ? 'var(--pd-err)' : 'var(--pd-hairline-strong)'}`
+          : undefined,
         paddingLeft: icon ? '10px' : '12px',
         paddingRight: trailing ? '8px' : '12px',
       }}

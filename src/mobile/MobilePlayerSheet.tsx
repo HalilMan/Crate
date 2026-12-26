@@ -331,7 +331,7 @@ export function MobilePlayerSheet({
       {showFullBleedLive && liveMedia.url ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
         >
           {liveMedia.mediaKind === 'gif' ? (
             <img
@@ -365,12 +365,12 @@ export function MobilePlayerSheet({
         resolvedCover && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+            className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
           >
             <img
               src={resolvedCover}
               alt=""
-              className="p1a-player-backdrop-img h-full w-full object-cover"
+              className="p1a-player-backdrop-img absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover"
             />
             <div className="p1a-player-backdrop-scrim absolute inset-0" />
           </div>
@@ -384,12 +384,12 @@ export function MobilePlayerSheet({
           paddingLeft: 'var(--p1a-gutter, 16px)',
           paddingRight: 'var(--p1a-gutter, 16px)',
         }}
-        className="mx-auto w-full max-w-lg shrink-0"
+        className="relative z-10 mx-auto w-full max-w-lg shrink-0"
       >
         <div className="flex justify-center pb-0.5">
           <span className="h-1 w-9 rounded-full bg-[var(--pd-ink-3)]/45" />
         </div>
-        <div className="flex h-11 items-center justify-between gap-2">
+        <div className="flex min-h-[44px] items-center justify-between gap-2">
           <IconButton
             icon="keyboard_arrow_down"
             size="lg"
@@ -401,28 +401,34 @@ export function MobilePlayerSheet({
           />
 
           <div className="min-w-0 flex-1 text-center">
-            <p className="pd-micro truncate text-[var(--pd-ink-2)]">
-              {displayTrack.isPreview ? '30s Catalog Preview' : 'Now Playing'}
-            </p>
-            {displayTrack.album &&
-              (canOpenAlbum ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenAlbum(displayTrack);
-                  }}
-                  className="mx-auto block max-w-full cursor-pointer text-[var(--pd-ink-1)]/85 transition-opacity active:opacity-70"
-                >
-                  <MarqueeText as="span" className="pd-caption">
-                    {displayTrack.album}
-                  </MarqueeText>
-                </button>
-              ) : (
-                <MarqueeText as="p" className="pd-caption text-[var(--pd-ink-2)]">
+            {displayTrack.album && canOpenAlbum ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAlbum(displayTrack);
+                }}
+                className="mx-auto flex min-h-[44px] max-w-full flex-col items-center justify-center px-2 cursor-pointer text-[var(--pd-ink-1)]/85 transition-opacity active:opacity-70"
+              >
+                <span className="pd-micro block max-w-full truncate text-[var(--pd-ink-2)]">
+                  {displayTrack.isPreview ? '30s Catalog Preview' : 'Now Playing'}
+                </span>
+                <MarqueeText as="span" className="pd-caption max-w-full">
                   {displayTrack.album}
                 </MarqueeText>
-              ))}
+              </button>
+            ) : (
+              <div className="flex min-h-[44px] flex-col items-center justify-center">
+                <p className="pd-micro truncate text-[var(--pd-ink-2)]">
+                  {displayTrack.isPreview ? '30s Catalog Preview' : 'Now Playing'}
+                </p>
+                {displayTrack.album && (
+                  <MarqueeText as="p" className="pd-caption text-[var(--pd-ink-2)]">
+                    {displayTrack.album}
+                  </MarqueeText>
+                )}
+              </div>
+            )}
           </div>
 
           <IconButton
@@ -445,7 +451,7 @@ export function MobilePlayerSheet({
           paddingRight: 'var(--p1a-gutter, 16px)',
           paddingBottom: 'calc(var(--p1a-safe-bottom, env(safe-area-inset-bottom, 0px)) + 20px)',
         }}
-        className={`pd-scrollbar-none mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col gap-5 overflow-y-auto pt-2 ${
+        className={`pd-scrollbar-none relative z-10 mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col gap-5 overflow-y-auto pt-2 ${
           showFullBleedLive ? 'justify-end' : 'justify-start'
         }`}
       >
@@ -508,8 +514,8 @@ export function MobilePlayerSheet({
         </div>
 
         {/* Scrub Bar + 100% Symmetrical 5-Button Transport Cluster */}
-        <div className="space-y-4">
-          <div className="space-y-1.5">
+        <div className="space-y-3">
+          <div className="-mt-2 space-y-0">
             <Slider
               aria-label="Seek playback position"
               min={0}
@@ -520,9 +526,9 @@ export function MobilePlayerSheet({
                 if (duration <= 0) return;
                 seek(val);
               }}
-              className="w-full"
+              className="pd-range-touch w-full"
             />
-            <div className="pd-micro pd-tabular flex items-center justify-between text-[var(--pd-ink-2)]">
+            <div className="pd-micro pd-tabular -mt-2 flex items-center justify-between text-[var(--pd-ink-2)]">
               <span>{fmtSec(progress)}</span>
               <span className="text-[var(--pd-ink-3)]">{fmtSec(duration)}</span>
             </div>
@@ -593,40 +599,40 @@ export function MobilePlayerSheet({
               <Icon name="stop" size={28} filled />
             </button>
           </div>
+        </div>
 
-          {/* Centered Output Device Pill Button (Connect: This Phone <-> PC Desktop) */}
-          <div className="flex justify-center pt-1">
-            <button
-              type="button"
-              onClick={() => setDeviceSheetOpen(true)}
-              aria-label={`Output Device: ${activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}`}
-              className="pd-press inline-flex min-h-[44px] items-center justify-center cursor-pointer"
+        {/* Bottom-Anchored Output Device Pill Button (Connect: This Phone <-> PC Desktop) */}
+        <div className="mt-auto flex justify-center pt-2">
+          <button
+            type="button"
+            onClick={() => setDeviceSheetOpen(true)}
+            aria-label={`Output Device: ${activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}`}
+            className="pd-press inline-flex min-h-[44px] items-center justify-center cursor-pointer"
+          >
+            <span
+              style={{
+                borderRadius: 'var(--r-pill)',
+                backgroundColor:
+                  activeDevice === 'desktop'
+                    ? 'var(--pd-accent-soft)'
+                    : 'color-mix(in srgb, var(--pd-surface-2) 76%, transparent)',
+                border:
+                  activeDevice === 'desktop'
+                    ? '1px solid color-mix(in srgb, var(--pd-accent) 36%, transparent)'
+                    : '1px solid var(--pd-hairline-strong)',
+                color:
+                  activeDevice === 'desktop' ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+              }}
+              className="pd-caption inline-flex h-9 items-center gap-2 px-3.5 font-medium"
             >
-              <span
-                style={{
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor:
-                    activeDevice === 'desktop'
-                      ? 'var(--pd-accent-soft)'
-                      : 'color-mix(in srgb, var(--pd-surface-2) 76%, transparent)',
-                  border:
-                    activeDevice === 'desktop'
-                      ? '1px solid color-mix(in srgb, var(--pd-accent) 36%, transparent)'
-                      : '1px solid var(--pd-hairline-strong)',
-                  color:
-                    activeDevice === 'desktop' ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                }}
-                className="pd-caption inline-flex h-9 items-center gap-2 px-3.5 font-medium"
-              >
-                <Icon
-                  name="devices"
-                  size={18}
-                  filled={activeDevice === 'desktop'}
-                />
-                <span>{activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}</span>
-              </span>
-            </button>
-          </div>
+              <Icon
+                name="devices"
+                size={18}
+                filled={activeDevice === 'desktop'}
+              />
+              <span>{activeDevice === 'desktop' ? 'PC (Desktop)' : 'This Phone'}</span>
+            </span>
+          </button>
         </div>
       </div>
 

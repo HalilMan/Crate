@@ -43,9 +43,11 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
             type="button"
             aria-label="Clear search"
             onClick={handleClear}
-            className="pd-press inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--pd-ink-3)] hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
+            className={`pd-press inline-flex items-center justify-center rounded-full text-[var(--pd-ink-3)] hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer ${
+              rest.size === 'lg' ? '-mr-2 h-11 w-11' : 'h-6 w-6'
+            }`}
           >
-            <Icon name="close" size={16} />
+            <Icon name="close" size={rest.size === 'lg' ? 18 : 16} />
           </button>
         ) : shortcutHint ? (
           <kbd

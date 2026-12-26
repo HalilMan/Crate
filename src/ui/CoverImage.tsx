@@ -144,9 +144,11 @@ export function CoverImage({
   const hasExplicitSize = /\bh-(?:\d+|\[[^\]]+\])\b/.test(className) && !/\bh-full\b/.test(className);
   const appliedRatioClass = hasExplicitSize ? '' : ratioClass;
   const pillGuardClass = isPill ? 'aspect-square rounded-full overflow-hidden' : '';
-  const resolvedFallbackClassName = appliedRatioClass
-    ? fallbackClassName.replace(/\bh-full\b/g, '').trim()
-    : fallbackClassName;
+  const resolvedFallbackClassName = hasExplicitSize
+    ? fallbackClassName.replace(/\b(?:h-full|w-full)\b/g, '').replace(/\s{2,}/g, ' ').trim()
+    : appliedRatioClass
+      ? fallbackClassName.replace(/\bh-full\b/g, '').trim()
+      : fallbackClassName;
 
   if (!activeUrl) {
     return (

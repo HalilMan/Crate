@@ -73,22 +73,15 @@ function MobileHighlightCard({
   const dotColor = artworkRgb ? `rgb(${artworkRgb})` : card.accentDot;
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       onClick={card.onOpen}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          card.onOpen();
-        }
-      }}
       style={{
         borderRadius: 'var(--r-lg)',
         background: bgGradient,
         border: 'none',
       }}
-      className={`pd-highlight-card relative flex min-h-[196px] w-[86%] max-w-[320px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden p-4 text-left ${
+      className={`pd-highlight-card pd-press relative flex min-h-[168px] w-[86%] max-w-[320px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden p-4 text-left ${
         isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
       }`}
     >
@@ -97,7 +90,7 @@ function MobileHighlightCard({
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 z-0 ${
-            isLight ? 'opacity-[0.22]' : 'opacity-[0.34]'
+            isLight ? 'opacity-[0.24]' : 'opacity-[0.38]'
           }`}
         >
           <CoverImage
@@ -106,7 +99,7 @@ function MobileHighlightCard({
             alt=""
             radius="none"
             ratio="none"
-            className="h-full w-full scale-110 object-cover blur-[22px] saturate-150"
+            className="h-full w-full scale-115 object-cover blur-[22px] saturate-150"
           />
         </div>
       )}
@@ -114,82 +107,65 @@ function MobileHighlightCard({
         aria-hidden="true"
         style={{
           background: isLight
-            ? 'linear-gradient(168deg, rgba(244,242,237,0.34) 0%, rgba(244,242,237,0.74) 52%, rgba(244,242,237,0.92) 100%)'
-            : 'linear-gradient(168deg, rgba(14,14,20,0.22) 0%, rgba(14,14,20,0.68) 54%, rgba(14,14,20,0.90) 100%)',
+            ? 'linear-gradient(168deg, rgba(244,242,237,0.34) 0%, rgba(244,242,237,0.72) 52%, rgba(244,242,237,0.90) 100%)'
+            : 'linear-gradient(168deg, rgba(14,14,20,0.20) 0%, rgba(14,14,20,0.62) 54%, rgba(14,14,20,0.88) 100%)',
         }}
         className="pointer-events-none absolute inset-0 z-[1]"
       />
 
+      {/* Top-left category badge */}
       <div className="relative z-10 flex items-center gap-1.5">
         <span
-          className="h-2 w-2 shrink-0 rounded-full"
-          style={{ backgroundColor: dotColor }}
-        />
-        <span className={`pd-micro ${isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/85'}`}>
-          {card.eyebrow}
+          style={{
+            borderRadius: 'var(--r-pill)',
+            backgroundColor: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(12, 12, 16, 0.48)',
+          }}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 backdrop-blur-xs"
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: dotColor }}
+          />
+          <span className={`pd-micro ${isLight ? 'text-[var(--pd-ink-1)]' : 'text-white/90'}`}>
+            {card.eyebrow}
+          </span>
         </span>
       </div>
 
-      {/* Editorial body: sharp aligned thumbnail paired cleanly beside bold Cabinet Grotesk title */}
-      <div className="relative z-10 mt-auto space-y-3.5 pt-4">
-        <div className="flex items-center gap-3">
-          {card.coverUrl && (
-            <div
-              style={{ borderRadius: 'var(--r-md)' }}
-              className="h-[68px] w-[68px] shrink-0 overflow-hidden shadow-lg"
-            >
-              <CoverImage
-                src={card.coverUrl}
-                fallbackSrc={card.coverFallback}
-                alt={card.title}
-                radius="md"
-                className="h-full w-full object-cover"
-              />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <h3
-              className={`pd-display-md line-clamp-2 text-[19px] leading-[1.15] ${
-                isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
-              }`}
-            >
-              {card.title}
-            </h3>
-            <p
-              className={`pd-caption mt-1 truncate ${
-                isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
-              }`}
-            >
-              {card.subtitle}
-            </p>
-          </div>
-        </div>
-
-        <div>
-          <Button
-            variant={isLight ? 'secondary' : 'glassOnDark'}
-            size="md"
-            icon={card.ctaIcon}
-            className="min-h-[40px]"
-            style={
-              isLight
-                ? {
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: 'rgba(255, 255, 255, 0.84)',
-                    color: 'var(--pd-ink-1)',
-                  }
-                : { borderRadius: 'var(--r-pill)' }
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              card.onAction();
-            }}
+      {/* Editorial body: bold title + subtitle beside clean cover art (whole card tappable, no inner CTA button) */}
+      <div className="relative z-10 mt-auto flex items-end justify-between gap-3 pt-4">
+        <div className="min-w-0 flex-1">
+          <h3
+            className={`pd-display-md line-clamp-2 text-[20px] leading-[1.15] ${
+              isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
+            }`}
           >
-            {card.ctaLabel}
-          </Button>
+            {card.title}
+          </h3>
+          <p
+            className={`pd-caption mt-1 truncate ${
+              isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
+            }`}
+          >
+            {card.subtitle}
+          </p>
         </div>
+        {card.coverUrl && (
+          <div
+            style={{ borderRadius: 'var(--r-md)' }}
+            className="h-[80px] w-[80px] shrink-0 overflow-hidden shadow-lg"
+          >
+            <CoverImage
+              src={card.coverUrl}
+              fallbackSrc={card.coverFallback}
+              alt={card.title}
+              radius="md"
+              className="h-full w-full object-cover"
+            />
+          </div>
+        )}
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -1084,50 +1060,42 @@ export function MobileDeskTab({
                         {recommendedAlbums.slice(0, 10).map((item) => (
                           <div
                             key={`${item.provider}-${item.id}`}
-                            className="w-[144px] shrink-0"
+                            className="relative w-[144px] shrink-0"
                           >
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                                className="pd-press block w-full text-left"
-                              >
-                                <CoverImage
-                                  src={item.cover_url}
-                                  alt={item.title}
-                                  radius="md"
-                                  className="aspect-square w-full"
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Grab ${item.title}`}
-                                disabled={grabbingRecId === item.id}
-                                onClick={() => void grabRecommendation(item)}
-                                className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-                              >
-                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                                  <Icon
-                                    name={
-                                      grabbingRecId === item.id ? 'progress_activity' : 'download'
-                                    }
-                                    size={19}
-                                    className={grabbingRecId === item.id ? 'animate-spin' : ''}
-                                  />
-                                </span>
-                              </button>
-                            </div>
                             <button
                               type="button"
                               onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                              className="mt-2 block w-full text-left"
+                              className="pd-press block w-full text-left"
                             >
-                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                              <CoverImage
+                                src={item.cover_url}
+                                alt={item.title}
+                                radius="md"
+                                className="aspect-square w-full"
+                              />
+                              <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
                                 {item.title}
                               </p>
                               <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                                 {item.artist_name}
                               </p>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Grab ${item.title}`}
+                              disabled={grabbingRecId === item.id}
+                              onClick={() => void grabRecommendation(item)}
+                              className="pd-press absolute right-1 top-[96px] z-10 flex h-11 w-11 items-end justify-end p-1"
+                            >
+                              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
+                                <Icon
+                                  name={
+                                    grabbingRecId === item.id ? 'progress_activity' : 'download'
+                                  }
+                                  size={19}
+                                  className={grabbingRecId === item.id ? 'animate-spin' : ''}
+                                />
+                              </span>
                             </button>
                           </div>
                         ))}
@@ -1207,7 +1175,7 @@ export function MobileDeskTab({
                                 fallbackSrc={g.cover_url}
                                 alt={g.album_title}
                                 radius="sm"
-                                className="h-12 w-12 shrink-0"
+                                className="aspect-square h-12 w-12 shrink-0"
                               />
                               <div className="min-w-0">
                                 <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
@@ -1248,7 +1216,7 @@ export function MobileDeskTab({
                                 src={item.cover_url}
                                 alt={item.title}
                                 radius="sm"
-                                className="h-12 w-12 shrink-0"
+                                className="aspect-square h-12 w-12 shrink-0"
                               />
                               <div className="min-w-0">
                                 <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">

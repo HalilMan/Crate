@@ -757,7 +757,7 @@ export function MobileDigTab({
               height: 'var(--pd-h-lg)',
               borderRadius: 'var(--r-pill)',
               backgroundColor: 'var(--pd-surface-2)',
-              border: '1px solid var(--pd-hairline-strong)',
+              boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
             }}
             className="inline-flex shrink-0 items-center overflow-hidden"
           >
@@ -806,7 +806,7 @@ export function MobileDigTab({
               aria-label="Sort and filter"
               aria-pressed={hasActiveFilter}
               onClick={() => setFilterSheetOpen(true)}
-              className="group inline-flex shrink-0 cursor-pointer items-center py-1.5"
+              className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
             >
               <span
                 style={{
@@ -850,7 +850,7 @@ export function MobileDigTab({
                               : item.value,
                         )
                       }
-                      className="group inline-flex shrink-0 cursor-pointer items-center py-1.5"
+                      className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
                     >
                       <span
                         style={{

@@ -458,7 +458,7 @@ export function MobileShelfTab({
               height: 'var(--pd-h-lg)',
               borderRadius: 'var(--r-pill)',
               backgroundColor: 'var(--pd-surface-2)',
-              border: '1px solid var(--pd-hairline-strong)',
+              boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
             }}
             className="inline-flex shrink-0 items-center overflow-hidden"
           >
@@ -578,7 +578,7 @@ export function MobileShelfTab({
                     fallbackSrc={alb.cover_url}
                     alt={alb.title}
                     radius="sm"
-                    className="h-12 w-12 shrink-0"
+                    className="aspect-square h-12 w-12 shrink-0"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
@@ -761,7 +761,8 @@ export function MobileShelfTab({
                       )}
                     </div>
                     <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                      {ar.album_count} releases · {ar.track_count} tracks
+                      {ar.album_count} {ar.album_count === 1 ? 'release' : 'releases'} ·{' '}
+                      {ar.track_count} {ar.track_count === 1 ? 'track' : 'tracks'}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -818,7 +819,8 @@ export function MobileShelfTab({
                     )}
                   </div>
                   <p className="pd-caption pd-tabular w-full truncate text-[var(--pd-ink-2)]">
-                    {ar.album_count} releases · {ar.track_count} tracks
+                    {ar.album_count} {ar.album_count === 1 ? 'release' : 'releases'} ·{' '}
+                    {ar.track_count} {ar.track_count === 1 ? 'track' : 'tracks'}
                   </p>
                 </button>
               ))}
@@ -872,7 +874,7 @@ export function MobileShelfTab({
                       fallbackSrc={g.cover_url}
                       alt={g.album_title}
                       radius="sm"
-                      className="h-12 w-12 shrink-0"
+                      className="aspect-square h-12 w-12 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
                       <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
@@ -917,72 +919,9 @@ export function MobileShelfTab({
 
       {isOnline && sub === 'lab' && (
         <div className="space-y-4">
-          {/* Clickable KPI Filter Chips */}
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                {
-                  key: 'hires',
-                  label: 'Hi-Res',
-                  count: audit?.verified_hires_count ?? 0,
-                  color: 'var(--pd-hires)',
-                  target: 'all' as LabFilter,
-                  active: effectiveLabFilter === 'all',
-                },
-                {
-                  key: 'verified',
-                  label: 'Verified',
-                  count: audit?.verified_cd_count ?? 0,
-                  color: 'var(--pd-ok)',
-                  target: 'all' as LabFilter,
-                  active: effectiveLabFilter === 'all',
-                },
-                {
-                  key: 'lossy',
-                  label: 'Lossy',
-                  count: totalLossyCount,
-                  color: 'var(--pd-warn)',
-                  target: 'lossy' as LabFilter,
-                  active: effectiveLabFilter === 'lossy',
-                },
-                {
-                  key: 'suspect',
-                  label: 'Suspect',
-                  count: suspectCount,
-                  color: 'var(--pd-err)',
-                  target: 'suspect' as LabFilter,
-                  active: effectiveLabFilter === 'suspect',
-                },
-              ] as const
-            ).map((kpi) => (
-              <button
-                key={kpi.key}
-                type="button"
-                aria-pressed={kpi.active}
-                onClick={() => setLabFilter(kpi.target)}
-                style={{
-                  borderRadius: 'var(--r-lg)',
-                  backgroundColor: 'var(--pd-surface-1)',
-                  boxShadow: kpi.active
-                    ? `inset 0 0 0 1.5px ${kpi.color}`
-                    : 'inset 0 0 0 1px var(--pd-hairline)',
-                }}
-                className="pd-press flex min-h-[60px] items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors"
-              >
-                <span className="pd-caption font-medium text-[var(--pd-ink-2)]">{kpi.label}</span>
-                <span
-                  style={{ color: kpi.color }}
-                  className="pd-heading-sm pd-tabular font-bold"
-                >
-                  {kpi.count.toLocaleString()}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {/* Mastering Triggers */}
+          {/* Single-row Mastering Actions: Audit unverified (N) + compact Hunt (N) */}
           {(unverifiedFlacCount > 0 || totalLossyCount > 0) && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-nowrap items-center gap-2">
               {unverifiedFlacCount > 0 && (
                 <Button
                   size="lg"
@@ -990,7 +929,8 @@ export function MobileShelfTab({
                   icon="graphic_eq"
                   loading={batchAuditMut.isPending}
                   onClick={() => batchAuditMut.mutate()}
-                  className="flex-1"
+                  style={{ paddingLeft: '14px', paddingRight: '14px', fontSize: '13px' }}
+                  className="min-w-0 flex-1 whitespace-nowrap"
                 >
                   Audit unverified ({unverifiedFlacCount})
                 </Button>
@@ -1019,9 +959,14 @@ export function MobileShelfTab({
                       toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
                     });
                   }}
-                  className="flex-1"
+                  style={{ paddingLeft: '14px', paddingRight: '14px', fontSize: '13px' }}
+                  className={
+                    unverifiedFlacCount > 0
+                      ? 'shrink-0 whitespace-nowrap'
+                      : 'min-w-0 flex-1 whitespace-nowrap'
+                  }
                 >
-                  Hunt Upgrades ({totalLossyCount})
+                  Hunt ({totalLossyCount})
                 </Button>
               )}
             </div>
@@ -1060,21 +1005,18 @@ export function MobileShelfTab({
                           src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
                           alt={t.album_title}
                           radius="sm"
-                          className="h-11 w-11"
+                          className="aspect-square h-11 w-11 shrink-0"
                         />
                       </button>
                       <button
                         type="button"
                         onClick={() => void openMasteringCert(t)}
-                        className="min-w-0 flex-1 text-left"
+                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center text-left"
                       >
-                        <div className="flex items-center gap-1.5">
-                          <p className="pd-body-sm min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
-                            {t.title}
-                          </p>
-                          <Badge tone="warn">Suspect</Badge>
-                        </div>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
+                          {t.title}
+                        </p>
+                        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
                           {t.artist_name} · {t.album_title}
                         </p>
                         {studioTelemetry && t.bit_depth && t.sample_rate && (
@@ -1083,35 +1025,40 @@ export function MobileShelfTab({
                           </p>
                         )}
                       </button>
-                      <IconButton
-                        icon="swap_horiz"
-                        size="lg"
-                        variant="ghost"
-                        pill
-                        label={`Replace suspect ${t.title}`}
-                        style={{
-                          backgroundColor: 'color-mix(in srgb, var(--pd-warn) 14%, transparent)',
-                          color: 'var(--pd-warn)',
-                        }}
-                        className="shrink-0 hover:brightness-110"
-                        onClick={() => {
-                          hapticMedium();
-                          enqueueMut.mutate({
-                            items: [
-                              {
-                                target_artist: t.artist_name,
-                                target_album: t.album_title,
-                                target_track: t.title,
-                                target_track_number: t.track_number,
-                                target_disc_number: t.disc_number,
-                                target_duration_ms: t.duration_ms,
-                                target_isrc: t.isrc,
-                                replace_local_track_id: t.id,
-                              },
-                            ],
-                          });
-                        }}
-                      />
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge tone="warn" icon="warning">
+                          Suspect
+                        </Badge>
+                        <IconButton
+                          icon="swap_horiz"
+                          size="lg"
+                          variant="ghost"
+                          pill
+                          label={`Replace suspect ${t.title}`}
+                          style={{
+                            backgroundColor: 'color-mix(in srgb, var(--pd-warn) 14%, transparent)',
+                            color: 'var(--pd-warn)',
+                          }}
+                          className="shrink-0 hover:brightness-110"
+                          onClick={() => {
+                            hapticMedium();
+                            enqueueMut.mutate({
+                              items: [
+                                {
+                                  target_artist: t.artist_name,
+                                  target_album: t.album_title,
+                                  target_track: t.title,
+                                  target_track_number: t.track_number,
+                                  target_disc_number: t.disc_number,
+                                  target_duration_ms: t.duration_ms,
+                                  target_isrc: t.isrc,
+                                  replace_local_track_id: t.id,
+                                },
+                              ],
+                            });
+                          }}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1159,18 +1106,18 @@ export function MobileShelfTab({
                           src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
                           alt={t.album_title}
                           radius="sm"
-                          className="h-11 w-11"
+                          className="aspect-square h-11 w-11 shrink-0"
                         />
                       </button>
                       <button
                         type="button"
                         onClick={() => void openMasteringCert(t)}
-                        className="min-w-0 flex-1 text-left"
+                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center text-left"
                       >
-                        <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
                           {t.title}
                         </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
                           {t.artist_name} · {t.album_title}
                         </p>
                         {studioTelemetry && t.codec && (
@@ -1180,35 +1127,40 @@ export function MobileShelfTab({
                           </p>
                         )}
                       </button>
-                      <IconButton
-                        icon="upgrade"
-                        size="lg"
-                        variant="ghost"
-                        pill
-                        label={`Upgrade ${t.title} to lossless`}
-                        style={{
-                          backgroundColor: 'var(--pd-accent-soft)',
-                          color: 'var(--pd-accent)',
-                        }}
-                        className="shrink-0 hover:brightness-110"
-                        onClick={() => {
-                          hapticMedium();
-                          enqueueMut.mutate({
-                            items: [
-                              {
-                                target_artist: t.artist_name,
-                                target_album: t.album_title,
-                                target_track: t.title,
-                                target_track_number: t.track_number,
-                                target_disc_number: t.disc_number,
-                                target_duration_ms: t.duration_ms,
-                                target_isrc: t.isrc,
-                                replace_local_track_id: t.id,
-                              },
-                            ],
-                          });
-                        }}
-                      />
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge tone="warn" icon="upgrade">
+                          Upgrade
+                        </Badge>
+                        <IconButton
+                          icon="upgrade"
+                          size="lg"
+                          variant="ghost"
+                          pill
+                          label={`Upgrade ${t.title} to lossless`}
+                          style={{
+                            backgroundColor: 'var(--pd-accent-soft)',
+                            color: 'var(--pd-accent)',
+                          }}
+                          className="shrink-0 hover:brightness-110"
+                          onClick={() => {
+                            hapticMedium();
+                            enqueueMut.mutate({
+                              items: [
+                                {
+                                  target_artist: t.artist_name,
+                                  target_album: t.album_title,
+                                  target_track: t.title,
+                                  target_track_number: t.track_number,
+                                  target_disc_number: t.disc_number,
+                                  target_duration_ms: t.duration_ms,
+                                  target_isrc: t.isrc,
+                                  replace_local_track_id: t.id,
+                                },
+                              ],
+                            });
+                          }}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1353,25 +1305,94 @@ export function MobileShelfTab({
           )}
 
           {sub === 'lab' && (
-            <div className="space-y-2">
-              <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Sort By</p>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    { value: 'artist', label: 'Artist (A–Z)' },
-                    { value: 'title', label: 'Track (A–Z)' },
-                    { value: 'bitrate', label: 'Lowest Bitrate' },
-                  ] as const
-                ).map((opt) => (
-                  <FilterChip
-                    key={opt.value}
-                    active={labSort === opt.value}
-                    label={opt.label}
-                    onClick={() => setLabSort(opt.value)}
-                  />
-                ))}
+            <>
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Filter</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        key: 'hires',
+                        label: 'Hi-Res',
+                        count: audit?.verified_hires_count ?? 0,
+                        color: 'var(--pd-hires)',
+                        target: 'all' as LabFilter,
+                        active: effectiveLabFilter === 'all',
+                      },
+                      {
+                        key: 'verified',
+                        label: 'Verified',
+                        count: audit?.verified_cd_count ?? 0,
+                        color: 'var(--pd-ok)',
+                        target: 'all' as LabFilter,
+                        active: effectiveLabFilter === 'all',
+                      },
+                      {
+                        key: 'lossy',
+                        label: 'Lossy',
+                        count: totalLossyCount,
+                        color: 'var(--pd-warn)',
+                        target: 'lossy' as LabFilter,
+                        active: effectiveLabFilter === 'lossy',
+                      },
+                      {
+                        key: 'suspect',
+                        label: 'Suspect',
+                        count: suspectCount,
+                        color: 'var(--pd-err)',
+                        target: 'suspect' as LabFilter,
+                        active: effectiveLabFilter === 'suspect',
+                      },
+                    ] as const
+                  ).map((kpi) => (
+                    <button
+                      key={kpi.key}
+                      type="button"
+                      aria-pressed={kpi.active}
+                      onClick={() => setLabFilter(kpi.target)}
+                      style={{
+                        borderRadius: 'var(--r-lg)',
+                        backgroundColor: 'var(--pd-surface-1)',
+                        boxShadow: kpi.active
+                          ? `inset 0 0 0 1.5px ${kpi.color}`
+                          : 'inset 0 0 0 1px var(--pd-hairline)',
+                      }}
+                      className="pd-press flex min-h-[52px] items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors"
+                    >
+                      <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
+                        {kpi.label}
+                      </span>
+                      <span
+                        style={{ color: kpi.color }}
+                        className="pd-body-md pd-tabular font-bold"
+                      >
+                        {kpi.count.toLocaleString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Sort By</p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { value: 'artist', label: 'Artist (A–Z)' },
+                      { value: 'title', label: 'Track (A–Z)' },
+                      { value: 'bitrate', label: 'Lowest Bitrate' },
+                    ] as const
+                  ).map((opt) => (
+                    <FilterChip
+                      key={opt.value}
+                      active={labSort === opt.value}
+                      label={opt.label}
+                      onClick={() => setLabSort(opt.value)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </>
           )}
 
           <div

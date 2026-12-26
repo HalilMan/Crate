@@ -345,7 +345,7 @@ export function MobileDeckTab({
         j.target_track.toLowerCase().includes(q) ||
         j.target_artist.toLowerCase().includes(q) ||
         j.target_album.toLowerCase().includes(q) ||
-        (j.chosen_peer ?? '').toLowerCase().includes(q)
+        (studioTelemetry && (j.chosen_peer ?? '').toLowerCase().includes(q))
       );
     });
   }, [jobs, filter, search]);
@@ -612,7 +612,12 @@ export function MobileDeckTab({
     }
 
     const statusLabel = formatJobStatus(j.status, pct);
-    const errInfo = j.error_msg ? humanizeJobError(j.error_msg, j.status) : null;
+    const errInfo = j.error_msg
+      ? humanizeJobError(j.error_msg, j.status, {
+          studioTelemetry,
+          chosenPeer: j.chosen_peer,
+        })
+      : null;
     const isErrExpanded = !!expandedErrors[j.id];
     const isSuspect = j.status === 'needs_review';
     const showErrSummary =
@@ -825,7 +830,7 @@ export function MobileDeckTab({
             size="lg"
             value={search}
             onValueChange={setSearch}
-            placeholder="Filter track or peer…"
+            placeholder={studioTelemetry ? 'Filter track or peer…' : 'Filter tracks or albums…'}
             wrapperClassName="min-w-0 flex-1"
           />
           <div
@@ -833,7 +838,7 @@ export function MobileDeckTab({
               height: 'var(--pd-h-lg)',
               borderRadius: 'var(--r-pill)',
               backgroundColor: 'var(--pd-surface-2)',
-              border: '1px solid var(--pd-hairline-strong)',
+              boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
             }}
             className="inline-flex shrink-0 items-center overflow-hidden"
           >

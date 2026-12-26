@@ -85,11 +85,11 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       style={{
-        height: spec.height,
+        height: size === 'lg' ? '46px' : spec.height,
         borderRadius: 'var(--r-pill)',
         backgroundColor: 'var(--pd-surface-2)',
         border: '1px solid var(--pd-hairline)',
-        padding: '4px',
+        padding: size === 'lg' ? '0 3px' : '4px',
       }}
       className={`pd-scrollbar-none relative inline-flex max-w-full shrink-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden ${fullWidth ? 'w-full' : ''} ${className}`}
     >

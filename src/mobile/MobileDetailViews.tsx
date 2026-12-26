@@ -74,7 +74,7 @@ function fmtTotalDuration(totalMs: number): string | null {
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
-  if (!clean || clean === 'unknown') return 'Release';
+  if (!clean || clean === 'unknown' || clean === 'release') return '';
   if (clean === 'ep') return 'EP';
   if (clean === 'album') return 'Album';
   if (clean === 'single') return 'Single';
@@ -124,60 +124,65 @@ function MobileLongPressTrackRow({
   return (
     <div
       {...handlers}
-      role="button"
-      tabIndex={0}
-      onClick={() => {
-        if (consumeLongPress()) return;
-        if (canPlay && onTap) onTap();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          if (canPlay && onTap) onTap();
-        }
-      }}
       style={{
-        backgroundColor: pressing ? 'var(--pd-surface-2)' : undefined,
+        backgroundColor: pressing
+          ? 'var(--pd-surface-2)'
+          : active
+            ? 'color-mix(in srgb, var(--pd-accent-soft) 45%, transparent)'
+            : undefined,
         WebkitTouchCallout: 'none',
       }}
-      className={`flex min-h-[54px] w-full select-none items-center gap-3 py-2.5 text-left transition-colors ${
-        canPlay ? 'cursor-pointer active:bg-[var(--pd-surface-2)]/70' : ''
-      } ${muted ? 'opacity-70' : ''}`}
+      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 rounded-[12px] px-2 transition-colors ${
+        muted ? 'opacity-70' : ''
+      }`}
     >
-      <div className="pd-caption pd-tabular flex w-7 shrink-0 items-center justify-center text-[var(--pd-ink-3)]">
-        {active ? (
-          <span
-            className="pd-eq-bars"
-            data-playing={playing ? 'true' : 'false'}
-            aria-label={playing ? 'Playing' : 'Paused'}
-          >
-            <span className="pd-eq-bar" />
-            <span className="pd-eq-bar" />
-            <span className="pd-eq-bar" />
-            <span className="pd-eq-bar" />
-            <span className="pd-eq-bar" />
-          </span>
-        ) : (
-          <span>{trackNumber}</span>
-        )}
-      </div>
+      <button
+        type="button"
+        disabled={!canPlay}
+        onClick={() => {
+          if (consumeLongPress()) return;
+          if (canPlay && onTap) onTap();
+        }}
+        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 rounded-[12px] py-2.5 text-left transition-colors ${
+          canPlay
+            ? 'cursor-pointer active:bg-[var(--pd-surface-2)]/70'
+            : 'cursor-default'
+        }`}
+      >
+        <div className="pd-caption pd-tabular flex w-7 shrink-0 items-center justify-center text-[var(--pd-ink-3)]">
+          {active ? (
+            <span
+              className="pd-eq-bars"
+              data-playing={playing ? 'true' : 'false'}
+              aria-label={playing ? 'Playing' : 'Paused'}
+            >
+              <span className="pd-eq-bar" />
+              <span className="pd-eq-bar" />
+              <span className="pd-eq-bar" />
+              <span className="pd-eq-bar" />
+              <span className="pd-eq-bar" />
+            </span>
+          ) : (
+            <span>{trackNumber}</span>
+          )}
+        </div>
 
-      <div className="min-w-0 flex-1">
-        <MarqueeText
-          as="p"
-          className={`pd-body-md font-medium ${
-            active ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
-          }`}
-        >
-          {title}
-        </MarqueeText>
-        <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">{subtitle}</p>
-      </div>
+        <div className="min-w-0 flex-1">
+          <MarqueeText
+            as="p"
+            className={`pd-body-md font-medium ${
+              active ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
+            }`}
+          >
+            {title}
+          </MarqueeText>
+          <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">{subtitle}</p>
+        </div>
+      </button>
 
       {trailing && (
         <div
           data-longpress-ignore="true"
-          onClick={(e) => e.stopPropagation()}
           className="flex shrink-0 items-center gap-1.5"
         >
           {trailing}
@@ -624,7 +629,7 @@ export function MobileAlbumView({
 
   const metaParts: string[] = [];
   if (releaseYear) metaParts.push(releaseYear);
-  if (releaseType) metaParts.push(releaseType);
+  if (releaseType && releaseType.toLowerCase() !== 'release') metaParts.push(releaseType);
   if (totalCount > 0) metaParts.push(`${totalCount} ${totalCount === 1 ? 'track' : 'tracks'}`);
   if (totalDurationLabel) metaParts.push(totalDurationLabel);
 
@@ -1112,9 +1117,14 @@ export function MobileAlbumView({
                             Suspect
                           </Badge>
                         ) : isLossy ? (
-                          <Badge tone="warn">Upgrade</Badge>
+                          <Badge tone="warn" icon="upgrade">
+                            Upgrade
+                          </Badge>
                         ) : (
-                          <Badge tone={t.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                          <Badge
+                            tone={t.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                            icon="graphic_eq"
+                          >
                             {specLabel}
                           </Badge>
                         )}
@@ -1126,7 +1136,7 @@ export function MobileAlbumView({
                     <Button
                       variant="secondary"
                       size="sm"
-                      style={{ minHeight: '40px' }}
+                      style={{ minHeight: '44px' }}
                       onClick={() => onOpenPicker(job)}
                     >
                       {job.status === 'downloading'
@@ -1275,9 +1285,14 @@ export function MobileAlbumView({
                           Suspect
                         </Badge>
                       ) : isLossy ? (
-                        <Badge tone="warn">Upgrade</Badge>
+                        <Badge tone="warn" icon="upgrade">
+                          Upgrade
+                        </Badge>
                       ) : (
-                        <Badge tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                        <Badge
+                          tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                          icon="graphic_eq"
+                        >
                           {specLabel}
                         </Badge>
                       )}
@@ -2131,7 +2146,7 @@ export function MobileArtistView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(item.value)}
-                className="group inline-flex shrink-0 cursor-pointer items-center py-1.5"
+                className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
               >
                 <span
                   style={{
@@ -2209,6 +2224,7 @@ export function MobileArtistView({
                       size="sm"
                       variant="ghost"
                       iconRight="arrow_forward"
+                      className="-mr-2 min-h-[44px]"
                       onClick={() => setTab('albums')}
                     >
                       See all
@@ -2228,6 +2244,7 @@ export function MobileArtistView({
                       size="sm"
                       variant="ghost"
                       iconRight="arrow_forward"
+                      className="-mr-2 min-h-[44px]"
                       onClick={() => setTab('not_in_library')}
                     >
                       See all ({notInLibraryReleases.length})
@@ -2364,9 +2381,14 @@ export function MobileArtistView({
                           Suspect
                         </Badge>
                       ) : isLossy ? (
-                        <Badge tone="warn">Upgrade</Badge>
+                        <Badge tone="warn" icon="upgrade">
+                          Upgrade
+                        </Badge>
                       ) : studioTelemetry ? (
-                        <Badge tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                        <Badge
+                          tone={t.quality_tier === 'hires_verified' ? 'hires' : 'ok'}
+                          icon="graphic_eq"
+                        >
                           {specLabel}
                         </Badge>
                       ) : null

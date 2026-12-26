@@ -312,7 +312,8 @@ export function MobileShell() {
       const el = mainScrollRef.current;
       if (!el) return;
       el.scrollTo({ top: target, behavior: 'instant' as ScrollBehavior });
-      setScrolled(el.scrollTop > 4);
+      const next = el.scrollTop > 12;
+      setScrolled((prev) => (prev === next ? prev : next));
     };
     apply();
     const r1 = window.requestAnimationFrame(() => {
@@ -323,6 +324,19 @@ export function MobileShell() {
     });
     return () => window.cancelAnimationFrame(r1);
   }, [stack]);
+
+  // Passive native scroll listener ensures scrolled header state stays in sync across all detail tabs
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const sync = () => {
+      const next = el.scrollTop > 12;
+      setScrolled((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    el.addEventListener('scroll', sync, { passive: true });
+    return () => el.removeEventListener('scroll', sync);
+  }, [hydrated, isPaired, stack]);
 
   const pushView = useCallback(
     (next: MobileView) => {
@@ -518,7 +532,9 @@ export function MobileShell() {
               : 'var(--pd-surface-0)',
           borderBottom: scrolled ? '1px solid var(--pd-hairline)' : '1px solid transparent',
         }}
-        className={isDetailView ? 'absolute left-0 right-0 top-0 z-30' : 'z-30 shrink-0'}
+        className={`${
+          isDetailView ? 'absolute left-0 right-0 top-0 z-40' : 'z-40 shrink-0'
+        } transition-[background-color,border-color] duration-150`}
       >
         <div
           style={{
@@ -621,8 +637,8 @@ export function MobileShell() {
       <main
         ref={mainScrollRef}
         onScroll={(e) => {
-          const next = e.currentTarget.scrollTop > 4;
-          if (next !== scrolled) setScrolled(next);
+          const next = e.currentTarget.scrollTop > 12;
+          setScrolled((prev) => (prev === next ? prev : next));
         }}
         style={{
           paddingLeft: 'var(--p1a-gutter)',

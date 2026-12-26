@@ -24,7 +24,7 @@ function scrubPeerUsernames(text: string, chosenPeer?: string | null): string {
   // Scrub common Soulseek/slskd error phrasings that include a raw peer handle
   out = out
     .replace(/\b(?:from|on|by|with)\s+peer\s+[A-Za-z0-9._-]{3,}/gi, 'from peer')
-    .replace(/\bpeer\s+[A-Za-z0-9._-]{3,}(?=\s*[:(\-]|\s+(?:rejected|failed|timed|went|aborted|disconnected|offline|closed|busy|refused))/gi, 'Peer')
+    .replace(/\bpeer\s+[A-Za-z0-9._-]{3,}(?=\s*[:(\-]|\s+(?:rejected|failed|timed|went|aborted|disconnected|offline|closed|busy|refused|stalled|dropped|errored|reset|unreachable|cancelled|canceled))/gi, 'Peer')
     .replace(/\buser\s+[A-Za-z0-9._-]{3,}\b/gi, 'peer')
     .replace(/\[[A-Za-z0-9._-]{3,}\]/g, '')
     .replace(/\s{2,}/g, ' ')
