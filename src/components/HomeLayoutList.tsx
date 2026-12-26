@@ -1,0 +1,217 @@
+import { useRef, useState } from 'react';
+import type { HomeSectionId } from '../state/uiPrefs';
+import { Icon, Toggle } from '../ui';
+
+export interface HomeLayoutRowMeta {
+  id: HomeSectionId;
+  label: string;
+  icon: string;
+  desc?: string;
+}
+
+export interface HomeLayoutListProps {
+  items: HomeLayoutRowMeta[];
+  hiddenIds: HomeSectionId[];
+  onReorder: (nextIds: HomeSectionId[]) => void;
+  onToggleVisible: (id: HomeSectionId, visible: boolean) => void;
+  compact?: boolean;
+}
+
+export function HomeLayoutList({
+  items,
+  hiddenIds,
+  onReorder,
+  onToggleVisible,
+  compact = false,
+}: HomeLayoutListProps) {
+  const [draggingId, setDraggingId] = useState<HomeSectionId | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  const rowRefs = useRef<Map<HomeSectionId, HTMLDivElement>>(new Map());
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const dragStateRef = useRef<{
+    id: HomeSectionId;
+    pointerId: number;
+    originY: number;
+  } | null>(null);
+
+  const moveByIndex = (fromIdx: number, toIdx: number) => {
+    const cur = itemsRef.current;
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= cur.length || toIdx >= cur.length || fromIdx === toIdx) {
+      return;
+    }
+    const nextIds = cur.map((item) => item.id);
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    onReorder(nextIds);
+  };
+
+  const endDrag = (el: HTMLButtonElement | null, pointerId: number) => {
+    if (el) {
+      try {
+        if (el.hasPointerCapture(pointerId)) {
+          el.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore if pointer capture was already released
+      }
+    }
+    dragStateRef.current = null;
+    setDraggingId(null);
+    setDragOffsetY(0);
+  };
+
+  return (
+    <div className="divide-y divide-[var(--pd-hairline)]">
+      {items.map((item, idx) => {
+        const visible = !hiddenIds.includes(item.id);
+        const isDragging = draggingId === item.id;
+
+        return (
+          <div
+            key={item.id}
+            ref={(node) => {
+              if (node) rowRefs.current.set(item.id, node);
+              else rowRefs.current.delete(item.id);
+            }}
+            style={
+              isDragging
+                ? {
+                    transform: `translateY(${dragOffsetY}px) scale(1.01)`,
+                    backgroundColor: 'var(--pd-surface-2)',
+                    borderRadius: 'var(--r-md)',
+                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
+                    position: 'relative',
+                    zIndex: 20,
+                  }
+                : undefined
+            }
+            className={`flex items-center justify-between transition-[background-color,box-shadow] ${
+              compact ? 'min-h-[52px] gap-2 py-1.5' : 'gap-4 py-3'
+            }`}
+          >
+            <div className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-2' : 'gap-3'}`}>
+              <button
+                type="button"
+                aria-label={`Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`}
+                style={{ touchAction: 'none' }}
+                className={`flex shrink-0 cursor-grab items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
+                  compact ? '-ml-2.5 h-11 w-11' : '-ml-1.5 h-9 w-9'
+                }`}
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  dragStateRef.current = {
+                    id: item.id,
+                    pointerId: e.pointerId,
+                    originY: e.clientY,
+                  };
+                  setDraggingId(item.id);
+                  setDragOffsetY(0);
+                }}
+                onPointerMove={(e) => {
+                  const st = dragStateRef.current;
+                  if (!st || st.id !== item.id || st.pointerId !== e.pointerId) return;
+
+                  const curItems = itemsRef.current;
+                  const curIdx = curItems.findIndex((entry) => entry.id === item.id);
+                  if (curIdx < 0) return;
+
+                  const dy = e.clientY - st.originY;
+
+                  if (dy < 0 && curIdx > 0) {
+                    const prevId = curItems[curIdx - 1].id;
+                    const prevRect = rowRefs.current.get(prevId)?.getBoundingClientRect();
+                    if (prevRect && e.clientY < prevRect.top + prevRect.height / 2) {
+                      moveByIndex(curIdx, curIdx - 1);
+                      st.originY -= prevRect.height;
+                    }
+                  } else if (dy > 0 && curIdx < curItems.length - 1) {
+                    const nextId = curItems[curIdx + 1].id;
+                    const nextRect = rowRefs.current.get(nextId)?.getBoundingClientRect();
+                    if (nextRect && e.clientY > nextRect.top + nextRect.height / 2) {
+                      moveByIndex(curIdx, curIdx + 1);
+                      st.originY += nextRect.height;
+                    }
+                  }
+
+                  setDragOffsetY(e.clientY - st.originY);
+                }}
+                onPointerUp={(e) => {
+                  if (dragStateRef.current?.pointerId === e.pointerId) {
+                    endDrag(e.currentTarget, e.pointerId);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (dragStateRef.current?.pointerId === e.pointerId) {
+                    endDrag(e.currentTarget, e.pointerId);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    moveByIndex(idx, idx - 1);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    moveByIndex(idx, idx + 1);
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    moveByIndex(idx, 0);
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    moveByIndex(idx, items.length - 1);
+                  }
+                }}
+              >
+                <Icon name="drag_indicator" size={20} />
+              </button>
+
+              {compact ? (
+                <>
+                  <Icon
+                    name={item.icon}
+                    size={20}
+                    filled={visible}
+                    className="shrink-0 text-[var(--pd-ink-2)]"
+                  />
+                  <span className="pd-body-sm whitespace-nowrap font-medium text-[var(--pd-ink-1)]">
+                    {item.label}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      backgroundColor: 'var(--pd-surface-3)',
+                      borderRadius: 'var(--r-sm)',
+                    }}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center text-[var(--pd-ink-2)]"
+                  >
+                    <Icon name={item.icon} size={20} filled={visible} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">{item.label}</p>
+                    {item.desc && (
+                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">{item.desc}</p>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="shrink-0">
+              <Toggle
+                checked={visible}
+                onChange={(next) => onToggleVisible(item.id, next)}
+                aria-label={`Show ${item.label} on Home`}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

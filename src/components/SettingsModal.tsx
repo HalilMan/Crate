@@ -36,6 +36,7 @@ import {
   ToggleRow,
   type BadgeTone,
 } from '../ui';
+import { HomeLayoutList } from './HomeLayoutList';
 import { getInitialCustomTitlebar, isTauriDesktop } from './Titlebar';
 
 const APP_ICON_OPTIONS = [
@@ -148,7 +149,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     homeSectionOrder,
     homeSectionHidden,
     homeRecentCols,
-    moveHomeSection,
+    setHomeSectionOrder,
     setHomeSectionVisible,
     setHomeRecentCols,
     resetHomeCustomization,
@@ -211,7 +212,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
   const { data: mediaCacheStats, refetch: refetchMediaCacheStats } = useQuery({
     queryKey: ['media-cache-stats'],
     queryFn: api.getMediaCacheStats,
-    enabled: isOpen && activeSection === 'audio',
+    enabled: isOpen && activeSection === 'appearance',
   });
 
   const {
@@ -821,6 +822,119 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                   </div>
                 </div>
               </Card>
+
+              <Card radius="xl" padding="lg" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                      Live Artwork &amp; Video Backdrops
+                    </h2>
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                      Looping album covers, artist hero banners, and local media caching.
+                    </p>
+                  </div>
+                  {effectiveReduceMotion && (
+                    <Badge tone="warn">Paused by Reduce Motion</Badge>
+                  )}
+                </div>
+
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Live Covers & Videos in Player"
+                      description="Show looping animated covers or video backdrops during playback. Automatically paused when Reduce Motion is enabled."
+                      checked={liveCoversInPlayer}
+                      onChange={setLiveCoversInPlayer}
+                    />
+                  </div>
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Animated Artist Banners"
+                      description="Play subtle looping video banners behind Artist Detail headers. Automatically paused when Reduce Motion is enabled."
+                      checked={animatedArtistBanners}
+                      onChange={setAnimatedArtistBanners}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
+                  className="space-y-2 pt-3"
+                >
+                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Media Sources</p>
+                  <div className="divide-y divide-[var(--pd-hairline)]">
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Local Library Media"
+                        description="Detect cover.mp4/.webm/.gif and banner.mp4/artist.mp4 inside album and artist folders without modifying library files."
+                        checked={liveMediaLocal}
+                        onChange={(v) => {
+                          setLiveMediaLocal(v);
+                          patchMut.mutate({ live_media_local_enabled: v, _section: 'appearance' });
+                        }}
+                      />
+                    </div>
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Apple Music Animated Artwork"
+                        description="Look up public animated editorial album and artist loops and cache them locally."
+                        checked={liveMediaApple}
+                        onChange={(v) => {
+                          setLiveMediaApple(v);
+                          patchMut.mutate({ live_media_apple_enabled: v, _section: 'appearance' });
+                        }}
+                      />
+                    </div>
+                    <div className="py-2">
+                      <ToggleRow
+                        title="Music Video Backdrops (yt-dlp)"
+                        description={
+                          mediaCacheStats
+                            ? mediaCacheStats.ytdlp_available
+                              ? 'Fetch short muted video backdrops via local yt-dlp (detected on PATH).'
+                              : 'Optional provider via local yt-dlp (not currently installed; safely skipped).'
+                            : 'Optional provider via local yt-dlp if installed on this PC.'
+                        }
+                        checked={liveMediaYtdlp}
+                        onChange={(v) => {
+                          setLiveMediaYtdlp(v);
+                          patchMut.mutate({ live_media_ytdlp_enabled: v, _section: 'appearance' });
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
+                  className="flex flex-wrap items-center justify-between gap-3 pt-3"
+                >
+                  <div className="min-w-0">
+                    <p className="pd-body-sm pd-tabular font-medium text-[var(--pd-ink-1)]">
+                      Local Media Cache{' '}
+                      <span className="font-normal text-[var(--pd-ink-2)]">
+                        ·{' '}
+                        {mediaCacheNotice ??
+                          (mediaCacheStats
+                            ? mediaCacheStats.file_count > 0
+                              ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} (${mediaCacheStats.file_count} ${mediaCacheStats.file_count === 1 ? 'file' : 'files'})`
+                              : 'Empty'
+                            : 'Checking…')}
+                      </span>
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="delete_sweep"
+                    style={{ borderRadius: 'var(--r-pill)' }}
+                    loading={clearMediaCacheMut.isPending}
+                    onClick={() => clearMediaCacheMut.mutate()}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </Card>
             </>
           )}
 
@@ -935,12 +1049,12 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                   </Button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
                   <div>
                     <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
                       Recently Added Columns
                     </p>
-                    <p className="pd-caption text-[var(--pd-ink-2)]">
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
                       Choose grid density for Recently Added on Home.
                     </p>
                   </div>
@@ -956,62 +1070,24 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                   />
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {homeSectionOrder
+                <HomeLayoutList
+                  items={homeSectionOrder
                     .filter((id) => id !== 'drops' && id !== 'imports')
-                    .map((id, idx, list) => {
-                    const info = HOME_SECTION_LABELS[id];
-                    const visible = !homeSectionHidden.includes(id);
-                    return (
-                      <div
-                        key={id}
-                        className="flex items-center justify-between gap-4 py-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            style={{
-                              backgroundColor: 'var(--pd-surface-3)',
-                              borderRadius: 'var(--r-sm)',
-                            }}
-                            className="flex h-9 w-9 shrink-0 items-center justify-center text-[var(--pd-ink-2)]"
-                          >
-                            <Icon name={info.icon} size={20} filled={visible} />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
-                              {info.label}
-                            </p>
-                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">{info.desc}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            icon="arrow_upward"
-                            label={`Move ${info.label} up`}
-                            disabled={idx === 0}
-                            onClick={() => moveHomeSection(id, -1)}
-                          />
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            icon="arrow_downward"
-                            label={`Move ${info.label} down`}
-                            disabled={idx === list.length - 1}
-                            onClick={() => moveHomeSection(id, 1)}
-                          />
-                          <Toggle
-                            checked={visible}
-                            onChange={(next) => setHomeSectionVisible(id, next)}
-                            aria-label={`Show ${info.label} on Home`}
-                          />
-                        </div>
-                      </div>
+                    .map((id) => ({
+                      id,
+                      label: HOME_SECTION_LABELS[id].label,
+                      icon: HOME_SECTION_LABELS[id].icon,
+                      desc: HOME_SECTION_LABELS[id].desc,
+                    }))}
+                  hiddenIds={homeSectionHidden}
+                  onReorder={(nextVisibleIds) => {
+                    const tail = homeSectionOrder.filter(
+                      (id) => id === 'drops' || id === 'imports',
                     );
-                  })}
-                </div>
+                    setHomeSectionOrder([...nextVisibleIds, ...tail]);
+                  }}
+                  onToggleVisible={setHomeSectionVisible}
+                />
               </Card>
             </div>
           )}
@@ -1898,117 +1974,6 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                       { value: 'strict', label: 'Strict' },
                     ]}
                   />
-                </div>
-              </Card>
-
-              <Card radius="xl" padding="lg" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                      Live Artwork &amp; Video Backdrops
-                    </h2>
-                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                      Looping album covers, artist hero banners, and local media caching.
-                    </p>
-                  </div>
-                  {effectiveReduceMotion && (
-                    <Badge tone="warn">Paused by Reduce Motion</Badge>
-                  )}
-                </div>
-
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  <div className="py-2">
-                    <ToggleRow
-                      title="Live Covers & Videos in Player"
-                      description="Show looping animated covers or video backdrops during playback. Automatically paused when Reduce Motion is enabled."
-                      checked={liveCoversInPlayer}
-                      onChange={setLiveCoversInPlayer}
-                    />
-                  </div>
-                  <div className="py-2">
-                    <ToggleRow
-                      title="Animated Artist Banners"
-                      description="Play subtle looping video banners behind Artist Detail headers. Automatically paused when Reduce Motion is enabled."
-                      checked={animatedArtistBanners}
-                      onChange={setAnimatedArtistBanners}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
-                  className="pt-3 space-y-2"
-                >
-                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Media Sources</p>
-                  <div className="divide-y divide-[var(--pd-hairline)]">
-                    <div className="py-2">
-                      <ToggleRow
-                        title="Local Library Media"
-                        description="Detect cover.mp4/.webm/.gif and banner.mp4/artist.mp4 inside album and artist folders without modifying library files."
-                        checked={liveMediaLocal}
-                        onChange={(v) => {
-                          setLiveMediaLocal(v);
-                          patchMut.mutate({ live_media_local_enabled: v, _section: 'audio' });
-                        }}
-                      />
-                    </div>
-                    <div className="py-2">
-                      <ToggleRow
-                        title="Apple Music Animated Artwork"
-                        description="Look up public animated editorial album and artist loops and cache them locally."
-                        checked={liveMediaApple}
-                        onChange={(v) => {
-                          setLiveMediaApple(v);
-                          patchMut.mutate({ live_media_apple_enabled: v, _section: 'audio' });
-                        }}
-                      />
-                    </div>
-                    <div className="py-2">
-                      <ToggleRow
-                        title="Music Video Backdrops (yt-dlp)"
-                        description={
-                          mediaCacheStats
-                            ? mediaCacheStats.ytdlp_available
-                              ? 'Fetch short muted video backdrops via local yt-dlp (detected on PATH).'
-                              : 'Optional provider via local yt-dlp (not currently installed; safely skipped).'
-                            : 'Optional provider via local yt-dlp if installed on this PC.'
-                        }
-                        checked={liveMediaYtdlp}
-                        onChange={(v) => {
-                          setLiveMediaYtdlp(v);
-                          patchMut.mutate({ live_media_ytdlp_enabled: v, _section: 'audio' });
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  style={{ borderTop: '1px solid var(--pd-hairline)' }}
-                  className="flex flex-wrap items-center justify-between gap-3 pt-3"
-                >
-                  <div>
-                    <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
-                      Local Media Cache
-                    </p>
-                    <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
-                      {mediaCacheNotice ??
-                        (mediaCacheStats
-                          ? mediaCacheStats.file_count > 0
-                            ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} across ${mediaCacheStats.file_count} cached ${mediaCacheStats.file_count === 1 ? 'file' : 'files'}`
-                            : 'Empty · Cached loops are stored in app data media-cache/'
-                          : 'Loading cache size…')}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="delete_sweep"
-                    loading={clearMediaCacheMut.isPending}
-                    onClick={() => clearMediaCacheMut.mutate()}
-                  >
-                    Clear Media Cache
-                  </Button>
                 </div>
               </Card>
             </div>

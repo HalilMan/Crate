@@ -45,6 +45,7 @@ import {
   MobilePickSourceSheet,
   MobileSettingsPage,
   type MobileCertPayload,
+  type MobileSettingsSection,
 } from './MobileSheets';
 import { MobileShelfTab, type MobileShelfSub } from './MobileShelfTab';
 import { PairingScreen } from './PairingScreen';
@@ -96,7 +97,7 @@ type MobileView =
   | { tab: 'dig' }
   | { tab: 'shelf'; sub: MobileShelfSub }
   | { tab: 'deck' }
-  | { tab: 'settings' }
+  | { tab: 'settings'; section?: MobileSettingsSection }
   | { tab: 'album_local'; id: number }
   | { tab: 'album_catalog'; provider: string; id: string; localAlbumId?: number | null }
   | { tab: 'album_offline'; provider: string; id: string }
@@ -107,6 +108,9 @@ function viewScrollKey(view: MobileView, depth: number): string {
   if (view.tab === 'shelf') return `root:shelf:${view.sub}`;
   if (view.tab === 'desk' || view.tab === 'dig' || view.tab === 'deck') {
     return `root:${view.tab}`;
+  }
+  if (view.tab === 'settings') {
+    return `stack:${depth}:settings:${view.section ?? 'index'}`;
   }
   return `stack:${depth}:${view.tab}:${'id' in view ? view.id : ''}`;
 }
@@ -124,7 +128,20 @@ function viewHeaderTitle(view: MobileView): string {
     case 'deck':
       return 'Downloads';
     case 'settings':
-      return 'Settings';
+      switch (view.section) {
+        case 'connection':
+          return 'Connection & PC';
+        case 'appearance':
+          return 'Appearance & Live Media';
+        case 'home':
+          return 'Home Layout';
+        case 'audio':
+          return 'Audio & Mastering';
+        case 'about':
+          return 'About & Updates';
+        default:
+          return 'Settings';
+      }
     case 'album_local':
     case 'album_catalog':
     case 'album_offline':
@@ -366,6 +383,29 @@ export function MobileShell() {
     if (cur?.tab === 'settings') return;
     pushView({ tab: 'settings' });
   }, [pushView]);
+
+  const openSettingsSection = useCallback(
+    (section: MobileSettingsSection) => {
+      pushView({ tab: 'settings', section });
+    },
+    [pushView],
+  );
+
+  const exitSettings = useCallback(() => {
+    saveCurrentScroll();
+    setStack((s) => {
+      const firstSettingsIdx = s.findIndex((v) => v.tab === 'settings');
+      if (firstSettingsIdx <= 0) {
+        const nextView: MobileView = { tab: 'desk' };
+        scheduleScrollRestore(nextView, 1);
+        return [nextView];
+      }
+      const nextStack = s.slice(0, firstSettingsIdx);
+      const prevView = nextStack[nextStack.length - 1];
+      if (prevView) scheduleScrollRestore(prevView, nextStack.length);
+      return nextStack;
+    });
+  }, [saveCurrentScroll, scheduleScrollRestore]);
 
   // Honor global openSettings() triggers (e.g. WhatsNewModal "Explore Appearance")
   useEffect(() => {
@@ -674,9 +714,11 @@ export function MobileShell() {
             key={
               currentView.tab === 'shelf'
                 ? `shelf-${currentView.sub ?? 'albums'}`
-                : 'id' in currentView
-                  ? `${currentView.tab}-${currentView.id}`
-                  : currentView.tab
+                : currentView.tab === 'settings'
+                  ? `settings-${currentView.section ?? 'index'}`
+                  : 'id' in currentView
+                    ? `${currentView.tab}-${currentView.id}`
+                    : currentView.tab
             }
             onReset={() => switchRootTab('desk')}
           >
@@ -750,7 +792,13 @@ export function MobileShell() {
                 onOpenCert={setCertTarget}
               />
             )}
-            {currentView.tab === 'settings' && <MobileSettingsPage onClose={goBack} />}
+            {currentView.tab === 'settings' && (
+              <MobileSettingsPage
+                section={currentView.section}
+                onSelectSection={openSettingsSection}
+                onExitSettings={exitSettings}
+              />
+            )}
             {currentView.tab === 'album_local' && (
               <MobileAlbumView
                 mode="local"

@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
 import { sanitizeSoulseekQuery } from '../components/CandidatePickerModal';
+import { HomeLayoutList } from '../components/HomeLayoutList';
+import { CHANGELOG_RELEASES } from '../data/changelog';
 import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
 import { useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
@@ -22,11 +24,10 @@ import {
   Card,
   CoverImage,
   Icon,
-  IconButton,
   SearchInput,
   Segmented,
-  Toggle,
   ToggleRow,
+  type BadgeTone,
 } from '../ui';
 import {
   MOBILE_APP_ICON_OPTIONS,
@@ -377,10 +378,43 @@ export function MobileCertSheet({
   );
 }
 
+export type MobileSettingsSection =
+  | 'connection'
+  | 'appearance'
+  | 'home'
+  | 'audio'
+  | 'about';
+
+const MOBILE_HOME_SECTION_META: Record<HomeSectionId, { label: string; icon: string }> = {
+  highlights: { label: 'Highlights', icon: 'auto_awesome' },
+  recent: { label: 'Recently Added', icon: 'album' },
+  recommended: { label: 'Recommended For You', icon: 'explore' },
+  finish: { label: 'Finish These Records', icon: 'library_add_check' },
+  drops: { label: 'New Drops', icon: 'podcasts' },
+  imports: { label: 'Recent Imports', icon: 'verified' },
+};
+
+function mobileChangelogCategoryTone(cat: string): BadgeTone {
+  switch (cat) {
+    case 'Design':
+      return 'hires';
+    case 'Speed & Engine':
+      return 'ok';
+    case 'Fixes':
+      return 'warn';
+    default:
+      return 'accent';
+  }
+}
+
 export function MobileSettingsPage({
-  onClose,
+  section,
+  onSelectSection,
+  onExitSettings,
 }: {
-  onClose: () => void;
+  section?: MobileSettingsSection;
+  onSelectSection: (section: MobileSettingsSection) => void;
+  onExitSettings: () => void;
 }) {
   const qc = useQueryClient();
   const { serverBaseUrl, pcStatus, clearConnection, checkHealth } = useConnectionStore();
@@ -405,12 +439,11 @@ export function MobileSettingsPage({
     homeSectionOrder,
     homeSectionHidden,
     homeRecentCols,
-    moveHomeSection,
+    setHomeSectionOrder,
     setHomeSectionVisible,
     setHomeRecentCols,
     resetHomeCustomization,
     startTour,
-    openWhatsNew,
   } = useUiPrefsStore();
   const offlineCount = useOfflineQueueStore((s) => s.items.length);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -418,10 +451,29 @@ export function MobileSettingsPage({
   const [repairing, setRepairing] = useState(false);
   const [appIcon, setAppIcon] = useState<MobileAppIconId>(() => readStoredMobileAppIcon());
   const [switchingIcon, setSwitchingIcon] = useState(false);
+  const [expandedReleases, setExpandedReleases] = useState<Set<string>>(() => {
+    const latest = CHANGELOG_RELEASES[0]?.version;
+    return latest ? new Set([latest]) : new Set();
+  });
 
   useEffect(() => {
     void getMobileAppIcon().then(setAppIcon);
   }, []);
+
+  useEffect(() => {
+    if (section !== 'connection' && repairing) {
+      setRepairing(false);
+    }
+  }, [section, repairing]);
+
+  const toggleReleaseExpanded = (version: string) => {
+    setExpandedReleases((prev) => {
+      const next = new Set(prev);
+      if (next.has(version)) next.delete(version);
+      else next.add(version);
+      return next;
+    });
+  };
 
   const handleSelectAppIcon = async (nextId: MobileAppIconId) => {
     if (switchingIcon || nextId === appIcon) return;
@@ -456,7 +508,7 @@ export function MobileSettingsPage({
   const { data: mediaCacheStats } = useQuery({
     queryKey: ['media-cache-stats'],
     queryFn: api.getMediaCacheStats,
-    enabled: isOnline,
+    enabled: isOnline && section === 'appearance',
   });
 
   const patchSettingsMut = useMutation({
@@ -490,7 +542,7 @@ export function MobileSettingsPage({
     onSuccess: () => qc.invalidateQueries({ queryKey: ['library'] }),
   });
 
-  if (repairing) {
+  if (section === 'connection' && repairing) {
     return (
       <div className="space-y-4 pb-4">
         <div className="flex items-center justify-between gap-2">
@@ -514,108 +566,218 @@ export function MobileSettingsPage({
       ? 'local origin'
       : 'no server saved';
 
-  return (
-    <div className="space-y-5 pb-4">
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
-        <div
-          style={{
-            borderRadius: 'var(--r-md)',
-            backgroundColor: `color-mix(in srgb, ${statusToneColor} 12%, transparent)`,
-            border: `1px solid color-mix(in srgb, ${statusToneColor} 26%, transparent)`,
-          }}
-          className="flex min-h-[52px] items-center justify-between gap-2.5 px-3 py-2"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <Icon
-              name={isOnline ? 'wifi' : 'cloud_off'}
-              size={20}
-              filled
-              style={{ color: statusToneColor }}
-              className="shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="pd-body-sm font-semibold leading-tight text-[var(--pd-ink-1)]">
-                <span style={{ color: statusToneColor }}>
-                  {isOnline ? 'PC Connected' : 'PC Offline'}
-                </span>
-                {!serverBaseUrl && (
-                  <span className="font-normal text-[var(--pd-ink-2)]"> · {connectionOrigin}</span>
-                )}
-              </p>
-              {serverBaseUrl && (
-                <p className="pd-caption selectable mt-0.5 truncate text-[var(--pd-ink-2)]">
-                  {connectionOrigin}
-                </p>
-              )}
-            </div>
+  // ── SETTINGS INDEX ──
+  if (!section) {
+    const visibleHomeCount = homeSectionOrder.filter((id) => !homeSectionHidden.includes(id)).length;
+    const dynamicSummary =
+      dynamicColorMode === 'off'
+        ? 'Custom Accent'
+        : dynamicColorMode === 'accent'
+          ? 'Dynamic Accent'
+          : 'Full Tint';
+    const indexItems: Array<{
+      id: MobileSettingsSection;
+      icon: string;
+      iconColor?: string;
+      title: string;
+      subtitle: string;
+    }> = [
+      {
+        id: 'connection',
+        icon: isOnline ? 'wifi' : 'cloud_off',
+        iconColor: statusToneColor,
+        title: 'Connection & PC',
+        subtitle: `${isOnline ? 'PC Connected' : 'PC Offline'}${
+          offlineCount > 0
+            ? ` · ${offlineCount} queued`
+            : slskd?.paused_by_user
+              ? ' · Soulseek paused'
+              : ''
+        }`,
+      },
+      {
+        id: 'appearance',
+        icon: 'palette',
+        title: 'Appearance & Live Media',
+        subtitle: `${theme === 'obsidian' ? 'Dark' : 'Light'} · ${dynamicSummary}${
+          liveCoversInPlayer || animatedArtistBanners ? ' · Live Media' : ''
+        }`,
+      },
+      {
+        id: 'home',
+        icon: 'dashboard_customize',
+        title: 'Home Layout',
+        subtitle: `${homeRecentCols === 'standard' ? '2 columns' : '3 columns'} · ${visibleHomeCount} of ${homeSectionOrder.length} sections`,
+      },
+      {
+        id: 'audio',
+        icon: 'graphic_eq',
+        title: 'Audio & Mastering',
+        subtitle: `${pcSettings?.prefer_hires_24bit === false ? '16-Bit' : '24-Bit Hi-Res'} · ${
+          pcSettings?.forensics_mode === 'strict' ? 'Strict FFT' : 'Smart FFT'
+        }${studioTelemetry ? ' · Telemetry' : ''}`,
+      },
+      {
+        id: 'about',
+        icon: 'info',
+        title: 'About & Updates',
+        subtitle: androidUpdate
+          ? `v${androidUpdate.version} available`
+          : `v${APP_VERSION} · Up to date`,
+      },
+    ];
+
+    return (
+      <div className="space-y-4 pb-6">
+        <Card surface="surface-1" radius="xl" padding="none" className="overflow-hidden">
+          <div className="divide-y divide-[var(--pd-hairline)]">
+            {indexItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectSection(item.id)}
+                className="pd-press flex min-h-[68px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-md)',
+                      backgroundColor: item.iconColor
+                        ? `color-mix(in srgb, ${item.iconColor} 14%, transparent)`
+                        : 'var(--pd-surface-2)',
+                      color: item.iconColor ?? 'var(--pd-ink-1)',
+                    }}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center"
+                  >
+                    <Icon name={item.icon} size={20} filled={item.id === 'connection'} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="pd-body-md font-semibold text-[var(--pd-ink-1)]">{item.title}</p>
+                    <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">
+                      {item.subtitle}
+                    </p>
+                  </div>
+                </div>
+                <Icon
+                  name="chevron_right"
+                  size={20}
+                  className="shrink-0 text-[var(--pd-ink-3)]"
+                />
+              </button>
+            ))}
           </div>
-          <Button
-            variant="ghost"
-            size="md"
-            style={{
-              height: '44px',
-              minHeight: '44px',
-              paddingLeft: '14px',
-              paddingRight: '14px',
-              borderRadius: 'var(--r-pill)',
-              backgroundColor: `color-mix(in srgb, ${statusToneColor} 18%, rgba(255, 255, 255, 0.08))`,
-              border: `1px solid color-mix(in srgb, ${statusToneColor} 32%, transparent)`,
-              color: 'var(--pd-ink-1)',
-            }}
-            className="shrink-0 font-medium"
-            onClick={() => void checkHealth()}
-          >
-            Ping
-          </Button>
-        </div>
+        </Card>
+      </div>
+    );
+  }
 
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            variant="primary"
-            size="md"
-            icon="qr_code_scanner"
-            fullWidth
+  // ── 1. CONNECTION & PC ──
+  if (section === 'connection') {
+    return (
+      <div className="space-y-4 pb-6">
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
+          <div
             style={{
-              height: 'var(--pd-h-lg)',
-              paddingLeft: '10px',
-              paddingRight: '10px',
-              gap: '6px',
+              borderRadius: 'var(--r-md)',
+              backgroundColor: `color-mix(in srgb, ${statusToneColor} 12%, transparent)`,
+              border: `1px solid color-mix(in srgb, ${statusToneColor} 26%, transparent)`,
             }}
-            onClick={() => setRepairing(true)}
+            className="flex min-h-[56px] items-center justify-between gap-2.5 px-3 py-2"
           >
-            Reconnect
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            icon="link_off"
-            fullWidth
-            style={{
-              height: 'var(--pd-h-lg)',
-              paddingLeft: '10px',
-              paddingRight: '10px',
-              gap: '6px',
-            }}
-            onClick={() => {
-              hapticMedium();
-              void clearConnection();
-              onClose();
-            }}
-          >
-            Disconnect
-          </Button>
-        </div>
-      </Card>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Icon
+                name={isOnline ? 'wifi' : 'cloud_off'}
+                size={20}
+                filled
+                style={{ color: statusToneColor }}
+                className="shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="pd-body-sm font-semibold leading-tight text-[var(--pd-ink-1)]">
+                  <span style={{ color: statusToneColor }}>
+                    {isOnline ? 'PC Connected' : 'PC Offline'}
+                  </span>
+                  {!serverBaseUrl && (
+                    <span className="font-normal text-[var(--pd-ink-2)]"> · {connectionOrigin}</span>
+                  )}
+                </p>
+                {serverBaseUrl && (
+                  <p className="pd-caption selectable mt-0.5 truncate text-[var(--pd-ink-2)]">
+                    {connectionOrigin}
+                  </p>
+                )}
+              </div>
+            </div>
+            <Button
+              variant="ghost"
+              size="md"
+              style={{
+                height: '44px',
+                minHeight: '44px',
+                paddingLeft: '14px',
+                paddingRight: '14px',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: `color-mix(in srgb, ${statusToneColor} 18%, rgba(255, 255, 255, 0.08))`,
+                border: `1px solid color-mix(in srgb, ${statusToneColor} 32%, transparent)`,
+                color: 'var(--pd-ink-1)',
+              }}
+              className="shrink-0 font-medium"
+              onClick={() => void checkHealth()}
+            >
+              Ping
+            </Button>
+          </div>
 
-      {isOnline && (
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-2.5">
-          <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Desktop Controls</p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button
+              variant="primary"
+              size="md"
+              icon="qr_code_scanner"
+              fullWidth
+              style={{
+                height: 'var(--pd-h-lg)',
+                paddingLeft: '10px',
+                paddingRight: '10px',
+                gap: '6px',
+              }}
+              onClick={() => setRepairing(true)}
+            >
+              Reconnect
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              icon="link_off"
+              fullWidth
+              style={{
+                height: 'var(--pd-h-lg)',
+                paddingLeft: '10px',
+                paddingRight: '10px',
+                gap: '6px',
+              }}
+              onClick={() => {
+                hapticMedium();
+                void clearConnection();
+                onExitSettings();
+              }}
+            >
+              Disconnect
+            </Button>
+          </div>
+        </Card>
+
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Desktop Controls</p>
+            {!isOnline && <span className="pd-caption text-[var(--pd-ink-3)]">PC offline</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
             <Button
               variant="secondary"
               size="md"
               icon={slskd?.paused_by_user ? 'play_arrow' : 'pause'}
               fullWidth
+              disabled={!isOnline}
               style={{
                 height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
@@ -624,13 +786,14 @@ export function MobileSettingsPage({
               }}
               onClick={() => pauseMut.mutate()}
             >
-              {slskd?.paused_by_user ? 'Resume' : 'Pause'}
+              {slskd?.paused_by_user ? 'Resume Soulseek' : 'Pause Soulseek'}
             </Button>
             <Button
               variant="secondary"
               size="md"
               icon="refresh"
               fullWidth
+              disabled={!isOnline}
               style={{
                 height: 'var(--pd-h-lg)',
                 paddingLeft: '10px',
@@ -643,160 +806,371 @@ export function MobileSettingsPage({
             </Button>
           </div>
         </Card>
-      )}
 
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
-        <div className="space-y-2">
-          <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Theme</span>
-          <div className="grid grid-cols-2 gap-2">
-            {SURFACE_THEMES.map((t) => {
-              const active = theme === t.id;
-              const themeLabel = t.id === 'obsidian' ? 'Dark' : 'Light';
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setTheme(t.id)}
-                  style={{
-                    borderRadius: 'var(--r-md)',
-                    border: active
-                      ? '1px solid var(--pd-accent)'
-                      : '1px solid var(--pd-hairline)',
-                    backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                  }}
-                  className="pd-press flex min-h-[44px] items-center justify-between gap-1.5 px-2.5 text-left"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-black/20"
-                      style={{ backgroundColor: t.canvas }}
-                    />
-                    <span className="pd-body-sm whitespace-nowrap font-medium text-[var(--pd-ink-1)]">
-                      {themeLabel}
-                    </span>
-                  </span>
-                  {active && (
-                    <Icon
-                      name="check"
-                      size={16}
-                      className="shrink-0 text-[var(--pd-accent)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-              Dynamic Color
+        <Card surface="surface-1" radius="xl" padding="md">
+          <div className="pd-body-sm pd-tabular flex min-h-[32px] items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-medium text-[var(--pd-ink-1)]">Offline Queue</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Auto-syncs to your PC when back online
+              </p>
+            </div>
+            <span className="pd-caption inline-flex shrink-0 items-center gap-1.5 font-medium text-[var(--pd-ink-1)]">
+              <Icon
+                name={offlineCount > 0 ? 'schedule' : 'check'}
+                size={16}
+                className={offlineCount > 0 ? 'text-[var(--pd-warn)]' : 'text-[var(--pd-ok)]'}
+              />
+              {offlineCount} waiting
             </span>
-            <span className="pd-caption text-[var(--pd-ink-3)]">From artwork</span>
           </div>
-          <Segmented<PdDynamicColorMode>
-            size="lg"
-            fullWidth
-            value={dynamicColorMode}
-            onChange={setDynamicColorMode}
-            options={[
-              { value: 'off', label: 'Off' },
-              { value: 'accent', label: 'Accent Only' },
-              { value: 'full-tint', label: 'Full Tint' },
-            ]}
-          />
-        </div>
+        </Card>
+      </div>
+    );
+  }
 
-        {dynamicColorMode === 'off' && (
-          <div className="space-y-2">
-            <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-              Accent Swatch
-            </span>
-            <div className="grid grid-cols-6 gap-2">
-              {CURATED_ACCENT_SWATCHES.map((sw) => {
-                const selected = accentSwatch === sw.id;
+  // ── 2. APPEARANCE & LIVE MEDIA ──
+  if (section === 'appearance') {
+    const cacheStatusText = !isOnline
+      ? 'Connect to PC'
+      : mediaCacheStats
+        ? mediaCacheStats.file_count > 0
+          ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} · ${mediaCacheStats.file_count} ${mediaCacheStats.file_count === 1 ? 'file' : 'files'}`
+          : 'Empty'
+        : 'Checking…';
+
+    return (
+      <div className="space-y-4 pb-6">
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-5">
+          <div className="space-y-3">
+            <span className="pd-body-sm block font-semibold text-[var(--pd-ink-1)]">Theme</span>
+            <div className="grid grid-cols-2 gap-2.5">
+              {SURFACE_THEMES.map((t) => {
+                const active = theme === t.id;
+                const themeLabel = t.id === 'obsidian' ? 'Dark' : 'Light';
                 return (
                   <button
-                    key={sw.id}
+                    key={t.id}
                     type="button"
-                    aria-label={sw.label}
+                    aria-pressed={active}
+                    onClick={() => setTheme(t.id)}
+                    style={{
+                      borderRadius: 'var(--r-md)',
+                      border: active
+                        ? '1px solid var(--pd-accent)'
+                        : '1px solid var(--pd-hairline)',
+                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                    }}
+                    className="pd-press flex min-h-[46px] items-center justify-between gap-1.5 px-3 text-left"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-black/20"
+                        style={{ backgroundColor: t.canvas }}
+                      />
+                      <span className="pd-body-sm whitespace-nowrap font-medium text-[var(--pd-ink-1)]">
+                        {themeLabel}
+                      </span>
+                    </span>
+                    {active && (
+                      <Icon
+                        name="check"
+                        size={16}
+                        className="shrink-0 text-[var(--pd-accent)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                Dynamic Color
+              </span>
+              <span className="pd-caption text-[var(--pd-ink-3)]">From artwork</span>
+            </div>
+            <Segmented<PdDynamicColorMode>
+              size="lg"
+              fullWidth
+              value={dynamicColorMode}
+              onChange={setDynamicColorMode}
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'accent', label: 'Accent Only' },
+                { value: 'full-tint', label: 'Full Tint' },
+              ]}
+            />
+          </div>
+
+          {dynamicColorMode === 'off' && (
+            <div className="space-y-3">
+              <span className="pd-body-sm block font-semibold text-[var(--pd-ink-1)]">
+                Accent Swatch
+              </span>
+              <div className="grid grid-cols-6 gap-2">
+                {CURATED_ACCENT_SWATCHES.map((sw) => {
+                  const selected = accentSwatch === sw.id;
+                  return (
+                    <button
+                      key={sw.id}
+                      type="button"
+                      aria-label={sw.label}
+                      aria-pressed={selected}
+                      onClick={() => setAccentSwatch(sw.id)}
+                      className="pd-press flex h-11 w-full items-center justify-center rounded-full"
+                    >
+                      <span
+                        style={{
+                          backgroundColor: sw.hex,
+                          boxShadow: selected
+                            ? `0 0 0 2px var(--pd-surface-1), 0 0 0 4px ${sw.hex}`
+                            : undefined,
+                        }}
+                        className="flex h-8 w-8 items-center justify-center rounded-full transition-transform"
+                      >
+                        {selected && (
+                          <Icon name="check" size={16} className="text-white" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">App Icon</span>
+              <span className="pd-caption text-[var(--pd-ink-3)]">Launcher icon</span>
+            </div>
+            <div className="grid grid-cols-4 gap-2 pt-0.5">
+              {MOBILE_APP_ICON_OPTIONS.map((opt) => {
+                const selected = appIcon === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={switchingIcon}
+                    aria-label={`Use ${opt.label} app icon`}
                     aria-pressed={selected}
-                    onClick={() => setAccentSwatch(sw.id)}
-                    className="pd-press flex h-11 w-full items-center justify-center rounded-full"
+                    onClick={() => void handleSelectAppIcon(opt.id)}
+                    className="pd-press flex min-h-[78px] cursor-pointer flex-col items-center justify-start gap-2 pt-1 text-center"
                   >
                     <span
                       style={{
-                        backgroundColor: sw.hex,
                         boxShadow: selected
-                          ? `0 0 0 2px var(--pd-surface-1), 0 0 0 4px ${sw.hex}`
-                          : undefined,
+                          ? '0 0 0 2px var(--pd-surface-1), 0 0 0 4px var(--pd-accent), 0 8px 18px rgba(0, 0, 0, 0.32)'
+                          : '0 2px 8px rgba(0, 0, 0, 0.22)',
                       }}
-                      className="flex h-8 w-8 items-center justify-center rounded-full transition-transform"
+                      className={`relative block h-[52px] w-[52px] shrink-0 overflow-hidden rounded-[22%] transition-transform ${
+                        selected ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100'
+                      }`}
                     >
-                      {selected && (
-                        <Icon name="check" size={16} className="text-white" />
-                      )}
+                      <img
+                        src={opt.src}
+                        alt={opt.label}
+                        className="h-full w-full scale-[1.04] object-cover"
+                      />
+                    </span>
+                    <span
+                      className={`pd-caption whitespace-nowrap leading-none ${
+                        selected ? 'font-semibold text-[var(--pd-accent)]' : 'text-[var(--pd-ink-2)]'
+                      }`}
+                    >
+                      {opt.shortLabel}
                     </span>
                   </button>
                 );
               })}
             </div>
           </div>
-        )}
 
-        <div className="space-y-2.5">
+          <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-2">
+            <ToggleRow
+              title="Reduce Motion"
+              description="Collapse spring animations to quick fades"
+              icon="animation"
+              checked={reduceMotion}
+              onChange={setReduceMotion}
+              className="!px-1.5"
+            />
+          </div>
+        </Card>
+
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">App Icon</span>
-            <span className="pd-caption text-[var(--pd-ink-3)]">Launcher icon</span>
+            <div>
+              <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Live Media</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Looping album covers, artist video banners &amp; cache
+              </p>
+            </div>
+            {effectiveReduceMotion && <Badge tone="warn">Paused</Badge>}
           </div>
-          <div className="grid grid-cols-4 gap-2 pt-0.5">
-            {MOBILE_APP_ICON_OPTIONS.map((opt) => {
-              const selected = appIcon === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={switchingIcon}
-                  aria-label={`Use ${opt.label} app icon`}
-                  aria-pressed={selected}
-                  onClick={() => void handleSelectAppIcon(opt.id)}
-                  className="pd-press flex min-h-[78px] flex-col items-center justify-start gap-2 pt-1 text-center cursor-pointer"
-                >
-                  <span
-                    style={{
-                      boxShadow: selected
-                        ? '0 0 0 2px var(--pd-surface-1), 0 0 0 4px var(--pd-accent), 0 8px 18px rgba(0, 0, 0, 0.32)'
-                        : '0 2px 8px rgba(0, 0, 0, 0.22)',
-                    }}
-                    className={`relative block h-[52px] w-[52px] shrink-0 overflow-hidden rounded-[22%] transition-transform ${
-                      selected ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <img
-                      src={opt.src}
-                      alt={opt.label}
-                      className="h-full w-full scale-[1.04] object-cover"
-                    />
-                  </span>
-                  <span
-                    className={`pd-caption whitespace-nowrap leading-none ${
-                      selected ? 'font-semibold text-[var(--pd-accent)]' : 'text-[var(--pd-ink-2)]'
-                    }`}
-                  >
-                    {opt.shortLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="space-y-1 pt-2"
-        >
+          <div className="space-y-1">
+            <ToggleRow
+              title="Live Covers & Videos in Player"
+              description="Full-bleed looping covers in Now Playing"
+              icon="movie"
+              checked={liveCoversInPlayer}
+              onChange={setLiveCoversInPlayer}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Animated Artist Banners"
+              description="Subtle looping video behind Artist Detail headers"
+              icon="wallpaper"
+              checked={animatedArtistBanners}
+              onChange={setAnimatedArtistBanners}
+              className="!px-1.5"
+            />
+          </div>
+
+          <div
+            style={{ borderTop: '1px solid var(--pd-hairline)' }}
+            className="space-y-1 pt-3"
+          >
+            <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
+              Media Sources {isOnline ? '' : '(PC offline)'}
+            </p>
+            <ToggleRow
+              title="Local Library Media"
+              description="Detect cover.mp4/.webm/.gif & banner.mp4 in folders"
+              icon="folder_open"
+              disabled={!isOnline}
+              checked={pcSettings?.live_media_local_enabled ?? true}
+              onChange={(v) => patchSettingsMut.mutate({ live_media_local_enabled: v })}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Apple Music Animated Artwork"
+              description="Fetch & cache public animated album & artist loops"
+              icon="auto_awesome"
+              disabled={!isOnline}
+              checked={pcSettings?.live_media_apple_enabled ?? true}
+              onChange={(v) => patchSettingsMut.mutate({ live_media_apple_enabled: v })}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Music Video Backdrops (yt-dlp)"
+              description={
+                mediaCacheStats
+                  ? mediaCacheStats.ytdlp_available
+                    ? 'Optional backdrops via PC yt-dlp (installed)'
+                    : 'Optional via PC yt-dlp (not installed on PC)'
+                  : 'Optional muted backdrops via local yt-dlp'
+              }
+              icon="smart_display"
+              disabled={!isOnline}
+              checked={pcSettings?.live_media_ytdlp_enabled ?? false}
+              onChange={(v) => patchSettingsMut.mutate({ live_media_ytdlp_enabled: v })}
+              className="!px-1.5"
+            />
+          </div>
+
+          <div
+            style={{ borderTop: '1px solid var(--pd-hairline)' }}
+            className="flex items-center justify-between gap-3 pt-3"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="pd-body-sm pd-tabular truncate font-medium text-[var(--pd-ink-1)]">
+                Local Media Cache{' '}
+                <span className="font-normal text-[var(--pd-ink-2)]">· {cacheStatusText}</span>
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="delete_sweep"
+              disabled={!isOnline}
+              loading={clearMediaCacheMut.isPending}
+              style={{
+                borderRadius: 'var(--r-pill)',
+                minHeight: '44px',
+                height: '44px',
+                paddingLeft: '14px',
+                paddingRight: '14px',
+              }}
+              onClick={() => clearMediaCacheMut.mutate()}
+            >
+              Clear
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  // ── 3. HOME LAYOUT ──
+  if (section === 'home') {
+    const mobileHomeItems = homeSectionOrder.map((id) => ({
+      id,
+      label: MOBILE_HOME_SECTION_META[id].label,
+      icon: MOBILE_HOME_SECTION_META[id].icon,
+    }));
+
+    return (
+      <div className="space-y-4 pb-6">
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-5">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                Recently Added Columns
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                style={{ minHeight: '44px', height: '44px' }}
+                onClick={resetHomeCustomization}
+              >
+                Reset
+              </Button>
+            </div>
+            <Segmented<'standard' | 'three-col'>
+              size="lg"
+              fullWidth
+              value={homeRecentCols === 'standard' ? 'standard' : 'three-col'}
+              onChange={(v) => setHomeRecentCols(v as HomeRecentCols)}
+              options={[
+                { value: 'standard', label: '2 Columns' },
+                { value: 'three-col', label: '3 Columns' },
+              ]}
+            />
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-2 pt-4">
+            <div>
+              <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Sections</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Drag handle to reorder, toggle to show or hide
+              </p>
+            </div>
+            <HomeLayoutList
+              compact
+              items={mobileHomeItems}
+              hiddenIds={homeSectionHidden}
+              onReorder={setHomeSectionOrder}
+              onToggleVisible={setHomeSectionVisible}
+            />
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  // ── 4. AUDIO & MASTERING ──
+  if (section === 'audio') {
+    return (
+      <div className="space-y-4 pb-6">
+        <Card surface="surface-1" radius="xl" padding="md">
           <ToggleRow
             title="Studio Telemetry"
             description="Show inline bit depth, kHz, and transfer speeds"
@@ -805,287 +1179,82 @@ export function MobileSettingsPage({
             onChange={setStudioTelemetry}
             className="!px-1.5"
           />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Reduce Motion"
-            description="Collapse spring animations to quick fades"
-            icon="animation"
-            checked={reduceMotion}
-            onChange={setReduceMotion}
-            className="!px-1.5"
-          />
-        </div>
+        </Card>
 
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="pd-caption pd-tabular flex items-center justify-between pt-3 text-[var(--pd-ink-2)]"
-        >
-          <span>Offline Queue</span>
-          <span className="inline-flex items-center gap-1 text-[var(--pd-ink-1)]">
-            <Icon name="check" size={16} className="text-[var(--pd-ok)]" />
-            {offlineCount} waiting
-          </span>
-        </div>
-      </Card>
-
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
           <div>
-            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Audio &amp; Studio</p>
+            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+              Mastering &amp; DSP {isOnline ? '' : '(PC offline)'}
+            </p>
             <p className="pd-caption text-[var(--pd-ink-2)]">
-              Live album covers, artist video banners &amp; media cache
+              Synced with your paired desktop Crate instance
             </p>
           </div>
-          {effectiveReduceMotion && <Badge tone="warn">Paused</Badge>}
-        </div>
 
-        <div className="space-y-1">
-          <ToggleRow
-            title="Live Covers & Videos in Player"
-            description="Full-bleed looping covers in Now Playing"
-            icon="movie"
-            checked={liveCoversInPlayer}
-            onChange={setLiveCoversInPlayer}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Animated Artist Banners"
-            description="Subtle looping video behind Artist Detail headers"
-            icon="wallpaper"
-            checked={animatedArtistBanners}
-            onChange={setAnimatedArtistBanners}
-            className="!px-1.5"
-          />
-        </div>
-
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="space-y-1 pt-2.5"
-        >
-          <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
-            Audio &amp; DSP Preferences {isOnline ? '' : '(PC offline)'}
-          </p>
-          <ToggleRow
-            title="Prefer 24-Bit Hi-Res"
-            description="Rank verified 24-bit FLAC above 16-bit CD rips"
-            icon="high_quality"
-            disabled={!isOnline}
-            checked={pcSettings?.prefer_hires_24bit ?? true}
-            onChange={(v) => patchSettingsMut.mutate({ prefer_hires_24bit: v })}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Allow Lossy Fallback"
-            description="Fall back to 320k MP3 only when zero lossless peers exist"
-            icon="music_note"
-            disabled={!isOnline}
-            checked={pcSettings?.allow_lossy_fallback ?? false}
-            onChange={(v) => patchSettingsMut.mutate({ allow_lossy_fallback: v })}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Manual Source Selection"
-            description="Always open the Soulseek picker before downloading"
-            icon="tune"
-            disabled={!isOnline}
-            checked={pcSettings?.manual_source_selection ?? false}
-            onChange={(v) => patchSettingsMut.mutate({ manual_source_selection: v })}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <div className="space-y-2 px-1.5 pt-2">
-            <div>
-              <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
-                FFT Forensics Strictness
-              </p>
-              <p className="pd-caption text-[var(--pd-ink-2)]">
-                Smart allows warm vintage masters; Strict flags any shelf below 19 kHz
-              </p>
-            </div>
-            <Segmented<'smart' | 'strict'>
-              size="lg"
-              fullWidth
-              value={pcSettings?.forensics_mode ?? 'smart'}
-              onChange={(v) => {
-                if (!isOnline) return;
-                patchSettingsMut.mutate({ forensics_mode: v });
-              }}
-              options={[
-                { value: 'smart', label: 'Smart' },
-                { value: 'strict', label: 'Strict' },
-              ]}
+          <div className="space-y-1">
+            <ToggleRow
+              title="Prefer 24-Bit Hi-Res"
+              description="Rank verified 24-bit FLAC above 16-bit CD rips"
+              icon="high_quality"
+              disabled={!isOnline}
+              checked={pcSettings?.prefer_hires_24bit ?? true}
+              onChange={(v) => patchSettingsMut.mutate({ prefer_hires_24bit: v })}
+              className="!px-1.5"
             />
-          </div>
-        </div>
-
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="space-y-1 pt-2.5"
-        >
-          <p className="pd-caption px-1.5 font-medium text-[var(--pd-ink-2)]">
-            Media Sources {isOnline ? '' : '(PC offline)'}
-          </p>
-          <ToggleRow
-            title="Local Library Media"
-            description="Detect cover.mp4/.webm/.gif & banner.mp4 in folders"
-            icon="folder_open"
-            disabled={!isOnline}
-            checked={pcSettings?.live_media_local_enabled ?? true}
-            onChange={(v) => patchSettingsMut.mutate({ live_media_local_enabled: v })}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Apple Music Animated Artwork"
-            description="Fetch & cache public animated album & artist loops"
-            icon="auto_awesome"
-            disabled={!isOnline}
-            checked={pcSettings?.live_media_apple_enabled ?? true}
-            onChange={(v) => patchSettingsMut.mutate({ live_media_apple_enabled: v })}
-            className="!px-1.5"
-          />
-          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
-          <ToggleRow
-            title="Music Video Backdrops (yt-dlp)"
-            description={
-              mediaCacheStats
-                ? mediaCacheStats.ytdlp_available
-                  ? 'Optional backdrops via PC yt-dlp (installed)'
-                  : 'Optional via PC yt-dlp (not installed on PC)'
-                : 'Optional muted backdrops via local yt-dlp'
-            }
-            icon="smart_display"
-            disabled={!isOnline}
-            checked={pcSettings?.live_media_ytdlp_enabled ?? false}
-            onChange={(v) => patchSettingsMut.mutate({ live_media_ytdlp_enabled: v })}
-            className="!px-1.5"
-          />
-        </div>
-
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="flex items-center justify-between gap-3 pt-3"
-        >
-          <div className="min-w-0">
-            <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">Local Media Cache</p>
-            <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-              {!isOnline
-                ? 'Connect to PC to manage cache'
-                : mediaCacheStats
-                  ? mediaCacheStats.file_count > 0
-                    ? `${formatMediaCacheBytes(mediaCacheStats.total_bytes)} · ${mediaCacheStats.file_count} ${mediaCacheStats.file_count === 1 ? 'file' : 'files'}`
-                    : 'Empty'
-                  : 'Checking…'}
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="lg"
-            icon="delete_sweep"
-            disabled={!isOnline}
-            loading={clearMediaCacheMut.isPending}
-            onClick={() => clearMediaCacheMut.mutate()}
-          >
-            Clear Media Cache
-          </Button>
-        </div>
-      </Card>
-
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Home Layout</p>
-            <p className="pd-caption text-[var(--pd-ink-2)]">
-              Reorder sections &amp; Recently Added columns
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            style={{ minHeight: '44px' }}
-            onClick={resetHomeCustomization}
-          >
-            Reset
-          </Button>
-        </div>
-
-        <div className="space-y-2">
-          <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
-            Recently Added Columns
-          </span>
-          <Segmented<'standard' | 'three-col'>
-            size="lg"
-            fullWidth
-            value={homeRecentCols === 'standard' ? 'standard' : 'three-col'}
-            onChange={(v) => setHomeRecentCols(v as HomeRecentCols)}
-            options={[
-              { value: 'standard', label: '2 Columns' },
-              { value: 'three-col', label: '3 Columns' },
-            ]}
-          />
-        </div>
-
-        <div className="divide-y divide-[var(--pd-hairline)]">
-          {homeSectionOrder.map((id: HomeSectionId, idx: number) => {
-            const meta: Record<HomeSectionId, { label: string; icon: string }> = {
-              highlights: { label: 'Highlights', icon: 'auto_awesome' },
-              recent: { label: 'Recently Added', icon: 'album' },
-              recommended: { label: 'Recommended For You', icon: 'explore' },
-              finish: { label: 'Finish These Records', icon: 'library_add_check' },
-              drops: { label: 'New Drops', icon: 'podcasts' },
-              imports: { label: 'Recent Imports', icon: 'verified' },
-            };
-            const info = meta[id];
-            const visible = !homeSectionHidden.includes(id);
-            return (
-              <div
-                key={id}
-                className="flex min-h-[52px] items-center justify-between gap-2 py-1.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Icon
-                    name={info.icon}
-                    size={20}
-                    filled={visible}
-                    className="shrink-0 text-[var(--pd-ink-2)]"
-                  />
-                  <span className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                    {info.label}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <IconButton
-                    size="lg"
-                    variant="ghost"
-                    icon="arrow_upward"
-                    label={`Move ${info.label} up`}
-                    disabled={idx === 0}
-                    onClick={() => moveHomeSection(id, -1)}
-                  />
-                  <IconButton
-                    size="lg"
-                    variant="ghost"
-                    icon="arrow_downward"
-                    label={`Move ${info.label} down`}
-                    disabled={idx === homeSectionOrder.length - 1}
-                    onClick={() => moveHomeSection(id, 1)}
-                  />
-                  <Toggle
-                    checked={visible}
-                    onChange={(next) => setHomeSectionVisible(id, next)}
-                    aria-label={`Show ${info.label} on Home`}
-                  />
-                </div>
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Allow Lossy Fallback"
+              description="Fall back to 320k MP3 only when zero lossless peers exist"
+              icon="music_note"
+              disabled={!isOnline}
+              checked={pcSettings?.allow_lossy_fallback ?? false}
+              onChange={(v) => patchSettingsMut.mutate({ allow_lossy_fallback: v })}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Manual Source Selection"
+              description="Always open the Soulseek picker before downloading"
+              icon="tune"
+              disabled={!isOnline}
+              checked={pcSettings?.manual_source_selection ?? false}
+              onChange={(v) => patchSettingsMut.mutate({ manual_source_selection: v })}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <div className="space-y-3 px-1.5 pt-3">
+              <div>
+                <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
+                  FFT Forensics Strictness
+                </p>
+                <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                  Smart allows warm vintage masters; Strict flags any shelf below 19 kHz
+                </p>
               </div>
-            );
-          })}
-        </div>
-      </Card>
+              <Segmented<'smart' | 'strict'>
+                size="lg"
+                fullWidth
+                value={pcSettings?.forensics_mode ?? 'smart'}
+                onChange={(v) => {
+                  if (!isOnline) return;
+                  patchSettingsMut.mutate({ forensics_mode: v });
+                }}
+                options={[
+                  { value: 'smart', label: 'Smart' },
+                  { value: 'strict', label: 'Strict' },
+                ]}
+              />
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+  // ── 5. ABOUT & UPDATES ──
+  return (
+    <div className="space-y-4 pb-6">
+      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
@@ -1111,7 +1280,7 @@ export function MobileSettingsPage({
           </Button>
         </div>
 
-        <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-1.5">
+        <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-2">
           <ToggleRow
             title="Auto-check updates on launch"
             icon="system_update"
@@ -1138,32 +1307,91 @@ export function MobileSettingsPage({
           </a>
         )}
 
-        <div
-          style={{ borderTop: '1px solid var(--pd-hairline)' }}
-          className="grid grid-cols-2 gap-2 pt-2.5"
-        >
+        <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-3">
           <Button
             variant="secondary"
             size="lg"
+            icon="help"
             fullWidth
             onClick={() => {
-              onClose();
+              onExitSettings();
               startTour(0);
             }}
           >
-            Quick Tour
+            Replay Quick Tour
           </Button>
-          <Button
-            variant="secondary"
-            size="lg"
-            fullWidth
-            onClick={() => {
-              onClose();
-              openWhatsNew();
-            }}
-          >
-            What&apos;s New
-          </Button>
+        </div>
+      </Card>
+
+      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <div>
+            <h2 className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">What&apos;s New</h2>
+            <p className="pd-caption text-[var(--pd-ink-2)]">
+              Release highlights across Crate versions
+            </p>
+          </div>
+          <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">v{APP_VERSION}</span>
+        </div>
+
+        <div className="divide-y divide-[var(--pd-hairline)]">
+          {CHANGELOG_RELEASES.map((rel, index) => {
+            const isLatest = index === 0;
+            const expanded = expandedReleases.has(rel.version);
+            return (
+              <div key={rel.version} className="py-2 first:pt-0 last:pb-0">
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => toggleReleaseExpanded(rel.version)}
+                  className="flex min-h-[48px] w-full items-center justify-between gap-2 py-1 text-left"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Badge tone={isLatest ? 'accent' : 'neutral'}>v{rel.version}</Badge>
+                    <span className="pd-body-sm min-w-0 truncate font-semibold text-[var(--pd-ink-1)]">
+                      {rel.headline}
+                    </span>
+                  </div>
+                  <Icon
+                    name="expand_more"
+                    size={20}
+                    className={`shrink-0 text-[var(--pd-ink-3)] transition-transform duration-200 ${
+                      expanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {expanded && (
+                  <div className="mt-2 space-y-3 pb-2">
+                    <p className="pd-caption text-[var(--pd-ink-2)]">{rel.summary}</p>
+                    <div className="space-y-2.5">
+                      {rel.sections.map((sec) => (
+                        <div key={sec.category} className="space-y-1.5">
+                          <Badge tone={mobileChangelogCategoryTone(sec.category)}>
+                            {sec.category}
+                          </Badge>
+                          <ul className="space-y-1 pl-0.5">
+                            {sec.items.map((item, idx) => (
+                              <li
+                                key={idx}
+                                className="pd-caption flex items-start gap-2 text-[var(--pd-ink-1)]"
+                              >
+                                <span
+                                  style={{ backgroundColor: 'var(--pd-accent)' }}
+                                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full opacity-80"
+                                />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </Card>
     </div>
