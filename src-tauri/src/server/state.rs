@@ -6,9 +6,10 @@ use crate::soulseek::client::SharedSearchLimiter;
 use crate::soulseek::daemon::SlskdManager;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -21,6 +22,7 @@ pub struct AppState {
     pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
     pub remote_player: Arc<RwLock<RemotePlayerState>>,
     pub mobile_ws_count: Arc<AtomicUsize>,
+    pub library_watcher_tx: watch::Sender<PathBuf>,
 }
 
 pub struct ApiError(pub anyhow::Error);

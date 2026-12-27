@@ -11,12 +11,15 @@ use rusqlite::params;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Mutex};
 use walkdir::WalkDir;
 
-const AUDIO_EXTS: &[&str] = &["flac", "mp3", "wav", "m4a", "alac", "aac", "ogg", "opus", "aiff"];
-const SKIP_TOP_DIRS: &[&str] = &[".incoming", ".trash", "Downloads"];
+static SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub(crate) const AUDIO_EXTS: &[&str] = &["flac", "mp3", "wav", "m4a", "alac", "aac", "ogg", "opus", "aiff"];
+const SKIP_TOP_DIRS: &[&str] = &[".incoming", ".trash", "Downloads", "_Playlists", "staging"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanProgressEvent {
@@ -52,6 +55,11 @@ struct ExtractedTrack {
 }
 
 fn is_audio_file(path: &Path) -> bool {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if name.starts_with('.') || name.starts_with("~$") {
+            return false;
+        }
+    }
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
@@ -292,6 +300,8 @@ pub async fn scan_library(
     cfg: AppConfig,
     events: broadcast::Sender<serde_json::Value>,
 ) -> Result<usize> {
+    let _scan_lock = SCAN_LOCK.get_or_init(|| Mutex::new(())).lock().await;
+    let _suppress = crate::library::watcher::begin_library_op_suppression();
     let _ = events.send(serde_json::json!({ "type": "scan_started", "data": {} }));
     let root = PathBuf::from(&cfg.library_path);
     let local_only_set: HashSet<String> = cfg
@@ -540,7 +550,7 @@ pub async fn scan_library(
             [],
         )?;
         tx.execute(
-            "DELETE FROM local_artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM local_tracks)",
+            "DELETE FROM local_artists WHERE track_discography = 0 AND id NOT IN (SELECT DISTINCT artist_id FROM local_tracks)",
             [],
         )?;
 
@@ -599,6 +609,10 @@ pub async fn scan_library(
         "type": "scan_complete",
         "data": { "tracks": count }
     }));
+    let _ = events.send(serde_json::json!({
+        "type": "library_updated",
+        "data": { "tracks": count, "source": "scan" }
+    }));
 
     Ok(count)
 }
@@ -613,6 +627,7 @@ pub async fn upsert_single_local_file(
     audit_override: Option<(String, Option<String>)>,
     events: broadcast::Sender<serde_json::Value>,
 ) -> Result<Option<i64>> {
+    let _suppress = crate::library::watcher::begin_library_op_suppression();
     let root = PathBuf::from(&cfg.library_path);
     let path_clone = dest_path.clone();
     let root_clone = root.clone();
@@ -824,7 +839,10 @@ pub async fn upsert_single_local_file(
                         |r| r.get(0),
                     )?;
                     if rem_art == 0 {
-                        tx.execute("DELETE FROM local_artists WHERE id = ?1", params![old_art])?;
+                        tx.execute(
+                            "DELETE FROM local_artists WHERE id = ?1 AND track_discography = 0",
+                            params![old_art],
+                        )?;
                     }
                 }
             }
@@ -837,6 +855,10 @@ pub async fn upsert_single_local_file(
     let _ = events.send(serde_json::json!({
         "type": "scan_complete",
         "data": { "incremental": true, "track_id": track_id }
+    }));
+    let _ = events.send(serde_json::json!({
+        "type": "library_updated",
+        "data": { "incremental": true, "track_id": track_id, "source": "import" }
     }));
 
     Ok(Some(track_id))

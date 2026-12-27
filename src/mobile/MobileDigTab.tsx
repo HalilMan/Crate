@@ -575,17 +575,19 @@ export function MobileDigTab({
         localTrackId: tr.local_track_id,
         catalogProvider: tr.provider,
         catalogId: tr.album_id,
+        catalogTrackId: tr.id,
       });
-    } else if (tr.preview_url) {
+    } else if (isOnline || tr.preview_url) {
       playTrack({
         title: tr.title,
         artist: tr.artist_name,
         album: tr.album_title,
         coverUrl: tr.cover_url,
-        srcUrl: tr.preview_url,
+        srcUrl: tr.preview_url?.trim() || `preview://${tr.provider}/${tr.id}`,
         isPreview: true,
         catalogProvider: tr.provider,
         catalogId: tr.album_id,
+        catalogTrackId: tr.id,
       });
     }
   };
@@ -1425,7 +1427,7 @@ export function MobileDigTab({
                         'verifying',
                         'importing',
                       ].includes(job.status);
-                    const canPlay = Boolean((tr.local_track_id && isOnline) || tr.preview_url);
+                    const canPlay = Boolean(isOnline || tr.preview_url);
 
                     const openRowMenu = () => {
                       const actions: MobileActionSheetItem[] = [];

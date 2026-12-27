@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl } from '../state/connection';
@@ -93,6 +93,7 @@ export function NowPlayingPage({
   useEffect(() => {
     setLiveMediaFailed(false);
   }, [liveMedia.url]);
+  const handleLiveMediaFallback = useCallback(() => setLiveMediaFailed(true), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -183,7 +184,7 @@ export function NowPlayingPage({
             mediaKind={liveMedia.mediaKind}
             active={showLiveBackdrop}
             poster={resolvedCover}
-            onFallback={() => setLiveMediaFailed(true)}
+            onFallback={handleLiveMediaFallback}
             className="h-full w-full"
             mediaClassName="pd-live-video h-full w-full object-cover opacity-40"
             fallback={
@@ -354,7 +355,7 @@ export function NowPlayingPage({
               active={showLiveBackdrop}
               poster={resolvedCover}
               alt={current.title}
-              onFallback={() => setLiveMediaFailed(true)}
+              onFallback={handleLiveMediaFallback}
               className="h-full w-full"
               mediaClassName="pd-live-video h-full w-full object-cover"
               fallback={

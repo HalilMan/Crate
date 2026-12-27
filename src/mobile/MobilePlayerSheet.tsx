@@ -114,6 +114,7 @@ export function MobilePlayerSheet({
   useEffect(() => {
     setLiveMediaFailed(false);
   }, [liveMedia.url]);
+  const handleLiveMediaFallback = useCallback(() => setLiveMediaFailed(true), []);
 
   const showFullBleedLive = Boolean(liveMedia.active && liveMedia.url && !liveMediaFailed);
 
@@ -339,7 +340,7 @@ export function MobilePlayerSheet({
             mediaKind={liveMedia.mediaKind}
             active={showFullBleedLive}
             poster={resolvedCover}
-            onFallback={() => setLiveMediaFailed(true)}
+            onFallback={handleLiveMediaFallback}
             className="h-full w-full"
             mediaClassName="pd-live-video h-full w-full object-cover"
             fallback={

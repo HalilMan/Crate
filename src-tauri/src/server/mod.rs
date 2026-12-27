@@ -489,6 +489,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/catalog/explore",
             get(routes::catalog::get_catalog_explore),
         )
+        .route(
+            "/api/v1/catalog/preview",
+            get(routes::catalog::resolve_catalog_preview),
+        )
         // Telemetry
         .route(
             "/api/v1/telemetry/play",
@@ -604,6 +608,7 @@ mod tests {
         cfg.remote_access_enabled = remote_enabled;
         let catalog = CatalogService::new(db.clone());
         let (events, _) = broadcast::channel(16);
+        let (library_watcher_tx, _) = tokio::sync::watch::channel(std::path::PathBuf::from(&cfg.library_path));
         AppState {
             db,
             cfg: Arc::new(RwLock::new(cfg)),
@@ -616,6 +621,7 @@ mod tests {
                 routes::player::RemotePlayerState::default(),
             )),
             mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            library_watcher_tx,
         }
     }
 

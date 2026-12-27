@@ -2,6 +2,7 @@ pub mod deezer;
 pub mod itunes;
 pub mod musicbrainz;
 pub mod playlist;
+pub mod preview;
 
 use crate::db::Database;
 use crate::library::pairs::{load_all_album_pairs, strip_edition_suffix};
@@ -27,7 +28,7 @@ const CATALOG_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const CATALOG_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CATALOG_REQ_TIMEOUT: Duration = Duration::from_secs(4);
 const CATALOG_MB_TIMEOUT: Duration = Duration::from_secs(3);
-const CATALOG_ARTIST_BG_HYDRATE_LIMIT: usize = 20;
+const CATALOG_ARTIST_BG_HYDRATE_LIMIT: usize = 12;
 
 pub const ALBUM_DETAIL_TTL_SECS: i64 = 7 * 24 * 3600;
 pub const ALBUM_DETAIL_RECENT_TTL_SECS: i64 = 24 * 3600;
@@ -962,7 +963,11 @@ impl CatalogService {
         let norm_id = norm_cache_segment(id);
         let cache_key = artist_detail_cache_key(&norm_provider, &norm_id);
         if !force_refresh {
-            if let Some(entry) = self.get_cached_entry(&cache_key).await {
+            let (entry_opt, bundle_res) = tokio::join!(
+                self.get_cached_entry(&cache_key),
+                self.load_local_lookup()
+            );
+            if let Some(entry) = entry_opt {
                 if let Ok(mut parsed) =
                     serde_json::from_str::<CatalogArtistDetail>(&entry.payload_json)
                 {
@@ -978,16 +983,29 @@ impl CatalogService {
                             });
                         }
                     }
-                    self.overlay_local_on_artist_detail(&mut parsed).await?;
+                    let bundle = bundle_res?;
+                    self.overlay_local_on_artist_detail_with_bundle(&mut parsed, &bundle)
+                        .await?;
                     return Ok(parsed);
                 }
             }
+            let mut detail = self
+                .fetch_and_cache_artist_detail(&norm_provider, &norm_id, &cache_key)
+                .await?;
+            let bundle = bundle_res?;
+            self.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
+                .await?;
+            return Ok(detail);
         }
 
-        let mut detail = self
-            .fetch_and_cache_artist_detail(&norm_provider, &norm_id, &cache_key)
+        let (detail_res, bundle_res) = tokio::join!(
+            self.fetch_and_cache_artist_detail(&norm_provider, &norm_id, &cache_key),
+            self.load_local_lookup()
+        );
+        let mut detail = detail_res?;
+        let bundle = bundle_res?;
+        self.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
             .await?;
-        self.overlay_local_on_artist_detail(&mut detail).await?;
         Ok(detail)
     }
 
@@ -1013,21 +1031,9 @@ impl CatalogService {
         let raw_albums = albums_res
             .map_err(|_| anyhow::anyhow!("Timed out fetching artist albums from Deezer"))??;
 
-        // Fetch MusicBrainz release groups with a tight timeout so a slow/rate-limited
-        // MusicBrainz never stalls fast Deezer metadata.
-        let mut mb_types: HashMap<String, (String, Vec<String>)> = HashMap::new();
-        let mb_fut = async {
-            let mb_art = self.mb.search_artist(&info.name).await.ok().flatten()?;
-            self.mb.release_groups(&mb_art.id).await.ok()
-        };
-        if let Ok(Some(rgs)) = tokio::time::timeout(CATALOG_MB_TIMEOUT, mb_fut).await {
-            for rg in rgs {
-                let norm = normalize_title(&rg.title);
-                if let Some(pt) = rg.primary_type {
-                    mb_types.insert(norm, (pt.to_ascii_lowercase(), rg.secondary_types));
-                }
-            }
-        }
+        // Return fast Deezer metadata immediately; refine release-group types via MusicBrainz
+        // asynchronously in the background so artist detail never stalls 1.5-3s on MusicBrainz.
+        let mb_types: HashMap<String, (String, Vec<String>)> = HashMap::new();
 
         // Track raw Deezer record_type + whether MusicBrainz or title forced Extra classification
         struct CandidateMeta {
@@ -1146,15 +1152,16 @@ impl CatalogService {
             }
         }
 
-        // Warm uncached album details in the background so artist pages return fast
-        // and never starve search / album requests behind the shared Deezer limiter.
+        // Warm uncached album details gently in the background (small paced chunks)
+        // so clicking an album right after opening an artist page never queues behind hydration.
         if !uncached_targets.is_empty() {
             let hydrate_key = format!("artist_hydrate:{}:{}", provider, id);
             if let Some(guard) = self.begin_refresh_guard(&hydrate_key) {
                 let svc = self.clone();
                 tokio::spawn(async move {
                     let _guard = guard;
-                    for chunk in uncached_targets.chunks(4) {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    for chunk in uncached_targets.chunks(2) {
                         let futs = chunk.iter().map(|(prov, aid)| {
                             let p = prov.clone();
                             let id_s = aid.clone();
@@ -1168,6 +1175,7 @@ impl CatalogService {
                             }
                         });
                         join_all(futs).await;
+                        tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                 });
             }
@@ -1217,6 +1225,88 @@ impl CatalogService {
             self.set_cached(cache_key, provider, &json, ARTIST_DETAIL_TTL_SECS)
                 .await;
         }
+
+        // Refine release_type buckets asynchronously via MusicBrainz without blocking initial render
+        let mb_key = format!("artist_mb:{}:{}", provider, id);
+        if let Some(guard) = self.begin_refresh_guard(&mb_key) {
+            let svc = self.clone();
+            let artist_name_bg = detail.artist.name.clone();
+            let cache_key_bg = cache_key.to_string();
+            let provider_bg = provider.to_string();
+            let mut detail_bg = detail.clone();
+            tokio::spawn(async move {
+                let _guard = guard;
+                let mb_fut = async {
+                    let mb_art = svc.mb.search_artist(&artist_name_bg).await.ok().flatten()?;
+                    svc.mb.release_groups(&mb_art.id).await.ok()
+                };
+                let Ok(Some(rgs)) = tokio::time::timeout(CATALOG_MB_TIMEOUT, mb_fut).await else {
+                    return;
+                };
+                let mut mb_map: HashMap<String, (String, Vec<String>)> = HashMap::new();
+                for rg in rgs {
+                    if let Some(pt) = rg.primary_type {
+                        mb_map.insert(
+                            normalize_title(&rg.title),
+                            (pt.to_ascii_lowercase(), rg.secondary_types),
+                        );
+                    }
+                }
+                if mb_map.is_empty() {
+                    return;
+                }
+                let mut combined = Vec::new();
+                combined.append(&mut detail_bg.albums);
+                combined.append(&mut detail_bg.eps);
+                combined.append(&mut detail_bg.singles);
+                combined.append(&mut detail_bg.extras);
+                let mut changed = false;
+                for mut alb in combined {
+                    let norm_t = normalize_title(&alb.title);
+                    let mut is_extra = alb.release_type == "compilation"
+                        || is_extra_release_title(&alb.title);
+                    if let Some((mb_primary, mb_sec)) = mb_map.get(&norm_t) {
+                        if s_is_non_studio(mb_sec) {
+                            is_extra = true;
+                            if alb.release_type != "compilation" {
+                                alb.release_type = "compilation".to_string();
+                                changed = true;
+                            }
+                        } else if !is_extra
+                            && matches!(mb_primary.as_str(), "album" | "ep" | "single")
+                            && alb.release_type != *mb_primary
+                        {
+                            alb.release_type = mb_primary.clone();
+                            changed = true;
+                        }
+                    }
+                    if is_extra {
+                        detail_bg.extras.push(alb);
+                    } else {
+                        match alb.release_type.as_str() {
+                            "album" => detail_bg.albums.push(alb),
+                            "ep" => detail_bg.eps.push(alb),
+                            "single" => detail_bg.singles.push(alb),
+                            _ => detail_bg.extras.push(alb),
+                        }
+                    }
+                }
+                if changed {
+                    let sort_desc = |v: &mut Vec<CatalogAlbumResult>| {
+                        v.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+                    };
+                    sort_desc(&mut detail_bg.albums);
+                    sort_desc(&mut detail_bg.eps);
+                    sort_desc(&mut detail_bg.singles);
+                    sort_desc(&mut detail_bg.extras);
+                    if let Ok(json) = serde_json::to_string(&detail_bg) {
+                        svc.set_cached(&cache_key_bg, &provider_bg, &json, ARTIST_DETAIL_TTL_SECS)
+                            .await;
+                    }
+                }
+            });
+        }
+
         Ok(detail)
     }
 
@@ -1318,21 +1408,28 @@ impl CatalogService {
         force_refresh: bool,
     ) -> Result<CatalogAlbumDetail> {
         let norm_id = norm_cache_segment(id);
-        let mut detail = self
-            .get_or_fetch_album_detail_with_refresh(provider, &norm_id, force_refresh)
-            .await?;
-        self.overlay_local_on_album_detail(&mut detail, &norm_id, scoped_local_album_id)
-            .await?;
+        let (detail_res, bundle_res) = tokio::join!(
+            self.get_or_fetch_album_detail_with_refresh(provider, &norm_id, force_refresh),
+            self.load_local_lookup()
+        );
+        let mut detail = detail_res?;
+        let bundle = bundle_res?;
+        self.overlay_local_on_album_detail_with_bundle(
+            &mut detail,
+            &norm_id,
+            scoped_local_album_id,
+            &bundle,
+        );
         Ok(detail)
     }
 
-    async fn overlay_local_on_album_detail(
+    fn overlay_local_on_album_detail_with_bundle(
         &self,
         detail: &mut CatalogAlbumDetail,
         id: &str,
         scoped_local_album_id: Option<i64>,
-    ) -> Result<()> {
-        let bundle = self.load_local_lookup().await?;
+        bundle: &LocalLookupBundle,
+    ) {
 
         // Reset ownership fields before re-applying live local DB state
         detail.album.local_album_id = None;
@@ -1421,8 +1518,6 @@ impl CatalogService {
                 detail.album.owned_tracks = detail.album.owned_tracks.min(total);
             }
         }
-
-        Ok(())
     }
 
     async fn fetch_album_detail_uncached(
@@ -1540,8 +1635,11 @@ impl CatalogService {
         })
     }
 
-    async fn overlay_local_on_artist_detail(&self, detail: &mut CatalogArtistDetail) -> Result<()> {
-        let bundle = self.load_local_lookup().await?;
+    async fn overlay_local_on_artist_detail_with_bundle(
+        &self,
+        detail: &mut CatalogArtistDetail,
+        bundle: &LocalLookupBundle,
+    ) -> Result<()> {
         detail.artist.local_artist_id = None;
         detail.artist.in_library = false;
         detail.artist.track_discography = false;

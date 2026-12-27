@@ -381,7 +381,7 @@ export function DeskPage({
     queryFn: api.getSettings,
     staleTime: 1000 * 60 * 5,
   });
-  const { data: radar } = useQuery({
+  const { data: radar, isLoading: radarLoading } = useQuery({
     queryKey: ['radar', 'new-drops'],
     queryFn: api.getRadarDrops,
     staleTime: 1000 * 60 * 5,
@@ -1556,7 +1556,6 @@ export function DeskPage({
     }
 
     if (sectionId === 'drops') {
-      if (radarReleases.length === 0) return null;
       return (
         <section key="drops" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1564,10 +1563,12 @@ export function DeskPage({
               <Icon name="podcasts" size={20} style={{ color: 'var(--pd-accent)' }} />
               <div>
                 <h2 className="pd-heading-sm pd-tabular text-[var(--pd-ink-1)]">
-                  New Drops ({radarReleases.length})
+                  {radarReleases.length > 0 ? `New Drops (${radarReleases.length})` : 'New Drops'}
                 </h2>
                 <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                  Recent releases from artists you follow.
+                  {(radar?.followed_artists ?? 0) > 0
+                    ? 'Recent releases from artists you follow.'
+                    : 'Recent releases from artists in your library.'}
                 </p>
               </div>
             </div>
@@ -1584,77 +1585,121 @@ export function DeskPage({
             </div>
           </div>
 
-          <HorizontalRail itemCount={radarReleases.length}>
-            {radarReleases.map((rel) => (
-              <div
-                key={`${rel.provider}-${rel.id}`}
-                style={{ borderRadius: 'var(--r-xl)' }}
-                onContextMenu={(e) =>
-                  openCrateContextMenu(
-                    e,
-                    [
-                      {
-                        label: 'Open Release',
-                        icon: 'album',
-                        onSelect: () => onOpenCatalogAlbum(rel.provider, rel.id),
-                      },
-                      {
-                        label: 'Grab Release',
-                        icon: 'download',
-                        onSelect: () => void grabRadarRelease(rel),
-                      },
-                      { type: 'separator' },
-                      {
-                        label: 'Dismiss Drop',
-                        icon: 'close',
-                        danger: true,
-                        onSelect: () => dismissRadarMut.mutate(rel.id),
-                      },
-                    ],
-                    rel.title,
-                  )
-                }
-                className="group relative flex w-[188px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
-              >
-                <button
-                  type="button"
-                  onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                  className="flex min-w-0 cursor-pointer flex-col text-left"
-                >
-                  <div
-                    style={{ borderRadius: 'var(--r-md)' }}
-                    className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
-                  >
-                    <CoverImage
-                      src={rel.cover_url}
-                      alt={rel.title}
-                      radius="md"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                    <span
-                      style={{ borderRadius: 'var(--r-pill)' }}
-                      className="pd-micro pd-tabular absolute left-2 top-2 bg-black/70 px-2 py-0.5 text-white"
-                    >
-                      {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                    </span>
-                  </div>
-                  <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                    {rel.title}
+          {radarLoading && radarReleases.length === 0 ? (
+            <div className="flex gap-4 overflow-hidden">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="w-[184px] shrink-0 space-y-2">
+                  <Skeleton className="aspect-square w-full" radius="md" />
+                  <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                  <Skeleton className="h-3 w-1/2" radius="sm" />
+                </div>
+              ))}
+            </div>
+          ) : radarReleases.length === 0 ? (
+            <Card radius="xl" padding="lg" className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <Icon name="podcasts" size={22} style={{ color: 'var(--pd-accent)' }} />
+                <div>
+                  <p className="pd-body-md font-medium text-[var(--pd-ink-1)]">
+                    {(radar?.followed_artists ?? 0) > 0
+                      ? 'All caught up on new drops'
+                      : 'No recent drops found yet'}
                   </p>
-                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">{rel.artist_name}</p>
-                </button>
+                  <p className="pd-caption text-[var(--pd-ink-2)]">
+                    {(radar?.followed_artists ?? 0) > 0
+                      ? `Tracking ${radar?.followed_artists} followed artists for releases from the last 90 days.`
+                      : 'Follow artists in your library or catalog to catch every new release here.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
                 <Button
-                  size="sm"
                   variant="secondary"
-                  fullWidth
-                  icon="download"
-                  onClick={() => void grabRadarRelease(rel)}
+                  size="md"
+                  icon="refresh"
+                  loading={refreshRadarMut.isPending}
+                  onClick={() => refreshRadarMut.mutate()}
                 >
-                  Grab
+                  Check Radar
+                </Button>
+                <Button variant="secondary" size="md" icon="search" onClick={onOpenDig}>
+                  Find Artists
                 </Button>
               </div>
-            ))}
-          </HorizontalRail>
+            </Card>
+          ) : (
+            <HorizontalRail itemCount={radarReleases.length}>
+              {radarReleases.map((rel) => (
+                <div
+                  key={`${rel.provider}-${rel.id}`}
+                  style={{ borderRadius: 'var(--r-xl)' }}
+                  onContextMenu={(e) =>
+                    openCrateContextMenu(
+                      e,
+                      [
+                        {
+                          label: 'Open Release',
+                          icon: 'album',
+                          onSelect: () => onOpenCatalogAlbum(rel.provider, rel.id),
+                        },
+                        {
+                          label: 'Grab Release',
+                          icon: 'download',
+                          onSelect: () => void grabRadarRelease(rel),
+                        },
+                        { type: 'separator' },
+                        {
+                          label: 'Dismiss Drop',
+                          icon: 'close',
+                          danger: true,
+                          onSelect: () => dismissRadarMut.mutate(rel.id),
+                        },
+                      ],
+                      rel.title,
+                    )
+                  }
+                  className="group relative flex w-[188px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                    className="flex min-w-0 cursor-pointer flex-col text-left"
+                  >
+                    <div
+                      style={{ borderRadius: 'var(--r-md)' }}
+                      className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+                    >
+                      <CoverImage
+                        src={rel.cover_url}
+                        alt={rel.title}
+                        radius="md"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <span
+                        style={{ borderRadius: 'var(--r-pill)' }}
+                        className="pd-micro pd-tabular absolute left-2 top-2 bg-black/70 px-2 py-0.5 text-white"
+                      >
+                        {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
+                      </span>
+                    </div>
+                    <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
+                      {rel.title}
+                    </p>
+                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">{rel.artist_name}</p>
+                  </button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    fullWidth
+                    icon="download"
+                    onClick={() => void grabRadarRelease(rel)}
+                  >
+                    Grab
+                  </Button>
+                </div>
+              ))}
+            </HorizontalRail>
+          )}
         </section>
       );
     }

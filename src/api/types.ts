@@ -416,6 +416,14 @@ export interface ResolvedLiveMedia {
   source: LiveMediaSource | null;
 }
 
+export interface ResolvedCatalogPreview {
+  available: boolean;
+  preview_url: string | null;
+  source: string | null;
+  expires_at: number | null;
+  status: string;
+}
+
 export interface MediaCacheStats {
   file_count: number;
   total_bytes: number;

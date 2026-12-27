@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
-const NEGATIVE_CACHE_PREFIX: &str = "v3:";
+const NEGATIVE_CACHE_PREFIX: &str = "v4:";
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024; // 25 MiB cap for cached loops
 const MAX_MEDIA_CACHE_BYTES: u64 = 500 * 1024 * 1024; // 500 MiB LRU disk cap
 const MAX_MISS_FILES: usize = 5000;
@@ -603,7 +603,77 @@ pub enum HlsVariantMedia {
     },
 }
 
+/// Extract every complete balanced `{ ... }` JSON object immediately following `"<key>" :`
+/// (handles arbitrarily nested objects like `"previewFrame": { ... }` before `"video": "..."`).
+fn extract_balanced_json_objects_after_key<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
+    let needle = format!("\"{}\"", key);
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut search_from = 0usize;
+
+    while let Some(rel) = text[search_from..].find(&needle) {
+        let key_end = search_from + rel + needle.len();
+        search_from = key_end;
+
+        // Skip whitespace, expect ':', skip whitespace, expect '{'
+        let mut i = key_end;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b':' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'{' {
+            continue;
+        }
+
+        let obj_start = i;
+        let max_end = (obj_start + 65_536).min(bytes.len());
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+
+        while i < max_end {
+            let b = bytes[i];
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else {
+                match b {
+                    b'"' => in_str = true,
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            out.push(&text[obj_start..=i]);
+                            search_from = i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+    }
+
+    out
+}
+
 pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
+    extract_apple_media_urls_from_html_for_kind(html, "album")
+}
+
+pub fn extract_apple_media_urls_from_html_for_kind(html: &str, kind: &str) -> AppleHtmlMediaUrls {
     let unescaped = html
         .replace("\\u002F", "/")
         .replace("\\/", "/")
@@ -618,15 +688,36 @@ pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
         }
     };
 
-    // 1. Prioritize explicit editorialVideo keys first (animated artwork / artist motion banners)
-    if let Ok(ed_re) = Regex::new(
-        r#""editorialVideo"\s*:\s*\{.{0,12000}?\}"#,
-    ) {
-        if let Ok(url_re) = Regex::new(
-            r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.(?:m3u8|mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
-        ) {
-            for block in ed_re.find_iter(&unescaped) {
-                for m in url_re.find_iter(block.as_str()) {
+    let media_url_re = Regex::new(
+        r#"https://(?:[a-z0-9-]+\.)?(?:itunes\.apple\.com|mzstatic\.com)/[^"'\s\\<>]+?\.(?:m3u8|mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
+    )
+    .ok();
+
+    let prioritized_keys: &[&str] = if kind.eq_ignore_ascii_case("artist") {
+        &[
+            "motionArtistWide16x9",
+            "motionArtistFullscreen16x9",
+            "motionArtistSquare1x1",
+            "videoArtwork",
+            "tallVideoArtwork",
+            "editorialVideo",
+        ]
+    } else {
+        &[
+            "motionDetailSquare",
+            "motionSquareVideo1x1",
+            "videoArtwork",
+            "editorialVideo",
+            "motionDetailTall",
+            "tallVideoArtwork",
+        ]
+    };
+
+    // 1. Prioritize structured Apple Music motion artwork keys (handles nested previewFrame objects)
+    if let Some(ref url_re) = media_url_re {
+        for key in prioritized_keys {
+            for block in extract_balanced_json_objects_after_key(&unescaped, key) {
+                for m in url_re.find_iter(block) {
                     let s = m.as_str().to_string();
                     if s.contains(".m3u8") {
                         push_unique(&mut hls_masters, s);
@@ -638,8 +729,9 @@ pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
         }
     }
 
+    // 2. General fallback across the page for any remaining Apple media URLs
     if let Ok(mp4_re) = Regex::new(
-        r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.(?:mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
+        r#"https://(?:[a-z0-9-]+\.)?(?:itunes\.apple\.com|mzstatic\.com)/[^"'\s\\<>]+?\.(?:mp4|m4v)(?:\?[^"'\s\\<>]*)?"#,
     ) {
         for m in mp4_re.find_iter(&unescaped) {
             push_unique(&mut direct_mp4s, m.as_str().to_string());
@@ -647,7 +739,7 @@ pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
     }
 
     if let Ok(m3u8_re) = Regex::new(
-        r#"https://(?:mvod\.itunes\.apple\.com|is\d+-ssl\.mzstatic\.com)/[^"'\s\\<>]+?\.m3u8(?:\?[^"'\s\\<>]*)?"#,
+        r#"https://(?:[a-z0-9-]+\.)?(?:itunes\.apple\.com|mzstatic\.com)/[^"'\s\\<>]+?\.m3u8(?:\?[^"'\s\\<>]*)?"#,
     ) {
         for m in m3u8_re.find_iter(&unescaped) {
             push_unique(&mut hls_masters, m.as_str().to_string());
@@ -962,7 +1054,7 @@ async fn resolve_apple_hls_masters_to_cache(
     let mut all_variants: Vec<HlsVariant> = Vec::new();
     let mut had_transient = false;
 
-    for master_url in master_urls.iter().take(3) {
+    for master_url in master_urls.iter().take(6) {
         if !is_allowed_apple_media_url(master_url) {
             continue;
         }
@@ -1089,6 +1181,193 @@ async fn resolve_apple_hls_masters_to_cache(
     }
 }
 
+fn names_compatible(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b || a.contains(b) || b.contains(a) {
+        return true;
+    }
+    let ac = a.replace(' ', "");
+    let bc = b.replace(' ', "");
+    !ac.is_empty() && (ac == bc || ac.contains(&bc) || bc.contains(&ac))
+}
+
+/// Rank iTunes album search/lookup items for a target `(artist, album)`, rejecting wrong-artist
+/// matches and preferring full explicit albums over `- Single` releases.
+pub fn rank_itunes_album_candidates(
+    results: &[serde_json::Value],
+    artist: &str,
+    album: &str,
+) -> Vec<String> {
+    let norm_artist = normalize_key_part(artist);
+    let cleaned_album = {
+        let stripped = crate::library::pairs::strip_edition_suffix(album);
+        if stripped.trim().is_empty() {
+            album.trim().to_string()
+        } else {
+            stripped
+        }
+    };
+    let norm_album = normalize_key_part(&cleaned_album);
+    let norm_raw_album = normalize_key_part(album);
+
+    let mut scored: Vec<(i32, String)> = Vec::new();
+    for item in results {
+        let Some(url) = item.get("collectionViewUrl").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let raw_item_artist = item
+            .get("artistName")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let raw_item_album = item
+            .get("collectionName")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+
+        let item_artist = normalize_key_part(raw_item_artist);
+        let item_album_stripped = normalize_key_part(&crate::library::pairs::strip_edition_suffix(
+            raw_item_album
+                .trim_end_matches(" - Single")
+                .trim_end_matches(" - EP"),
+        ));
+        let item_album_raw = normalize_key_part(raw_item_album);
+
+        if !norm_artist.is_empty() && !names_compatible(&item_artist, &norm_artist) {
+            continue;
+        }
+        if !norm_album.is_empty()
+            && !names_compatible(&item_album_stripped, &norm_album)
+            && !names_compatible(&item_album_raw, &norm_raw_album)
+        {
+            continue;
+        }
+
+        let mut score = 0i32;
+        if !norm_artist.is_empty() && item_artist == norm_artist {
+            score += 100;
+        } else if !norm_artist.is_empty() {
+            score += 50;
+        }
+
+        if !norm_album.is_empty()
+            && (item_album_stripped == norm_album || item_album_raw == norm_raw_album)
+        {
+            score += 100;
+        } else if !norm_album.is_empty() {
+            score += 50;
+        }
+
+        let lower_raw = raw_item_album.to_ascii_lowercase();
+        let wants_single = norm_raw_album.ends_with("single");
+        if (lower_raw.ends_with("- single") || lower_raw.ends_with("(single)")) && !wants_single {
+            score -= 45;
+        }
+        if item.get("trackCount").and_then(|v| v.as_i64()).unwrap_or(0) >= 4 {
+            score += 20;
+        }
+        if item
+            .get("collectionExplicitness")
+            .and_then(|v| v.as_str())
+            .map(|s| s.eq_ignore_ascii_case("explicit"))
+            .unwrap_or(false)
+        {
+            score += 10;
+        }
+
+        scored.push((score, url.to_string()));
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = Vec::new();
+    for (_, u) in scored {
+        if !out.contains(&u) {
+            out.push(u);
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+async fn lookup_itunes_albums_via_artist(artist: &str, album: &str) -> Result<Vec<String>, ()> {
+    let norm_artist = normalize_key_part(artist);
+    if norm_artist.is_empty() {
+        return Ok(Vec::new());
+    }
+    let artist_url = format!(
+        "https://itunes.apple.com/search?term={}&entity=musicArtist&limit=5&country=us",
+        urlencoding::encode(artist.trim())
+    );
+    let res = match tokio::time::timeout(META_TIMEOUT, apple_get(&artist_url).send()).await {
+        Ok(Ok(r)) => r,
+        _ => return Err(()),
+    };
+    if res.status().is_server_error() || res.status().as_u16() == 429 {
+        return Err(());
+    }
+    if !res.status().is_success() {
+        return Ok(Vec::new());
+    }
+    let json: serde_json::Value = match tokio::time::timeout(META_TIMEOUT, res.json()).await {
+        Ok(Ok(j)) => j,
+        _ => return Err(()),
+    };
+    let Some(artists) = json.get("results").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+
+    let artist_id = artists
+        .iter()
+        .find_map(|a| {
+            let name = a.get("artistName").and_then(|v| v.as_str())?;
+            if normalize_key_part(name) == norm_artist {
+                a.get("artistId").and_then(|v| v.as_u64())
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            artists.iter().find_map(|a| {
+                let name = a.get("artistName").and_then(|v| v.as_str())?;
+                if names_compatible(&normalize_key_part(name), &norm_artist) {
+                    a.get("artistId").and_then(|v| v.as_u64())
+                } else {
+                    None
+                }
+            })
+        });
+
+    let Some(aid) = artist_id else {
+        return Ok(Vec::new());
+    };
+
+    let lookup_url = format!(
+        "https://itunes.apple.com/lookup?id={}&entity=album&limit=50&country=us",
+        aid
+    );
+    let lres = match tokio::time::timeout(META_TIMEOUT, apple_get(&lookup_url).send()).await {
+        Ok(Ok(r)) => r,
+        _ => return Err(()),
+    };
+    if lres.status().is_server_error() || lres.status().as_u16() == 429 {
+        return Err(());
+    }
+    if !lres.status().is_success() {
+        return Ok(Vec::new());
+    }
+    let ljson: serde_json::Value = match tokio::time::timeout(META_TIMEOUT, lres.json()).await {
+        Ok(Ok(j)) => j,
+        _ => return Err(()),
+    };
+    let Some(items) = ljson.get("results").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+    Ok(rank_itunes_album_candidates(items, artist, album))
+}
+
 async fn fetch_apple_music_animated(
     cache_root: &Path,
     cache_key: &str,
@@ -1119,7 +1398,7 @@ async fn fetch_apple_music_animated(
 
     let entity = if kind == "artist" { "musicArtist" } else { "album" };
     let search_url = format!(
-        "https://itunes.apple.com/search?term={}&entity={}&limit=6&country=us",
+        "https://itunes.apple.com/search?term={}&entity={}&limit=10&country=us",
         urlencoding::encode(&query),
         entity
     );
@@ -1140,72 +1419,78 @@ async fn fetch_apple_music_animated(
             Ok(Ok(j)) => j,
             _ => return RemoteFetchOutcome::TransientError,
         };
-    let Some(results) = json.get("results").and_then(|v| v.as_array()) else {
-        return RemoteFetchOutcome::DefinitiveMiss;
-    };
+    let results = json
+        .get("results")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
 
     let norm_artist = normalize_key_part(artist);
-    let norm_album = normalize_key_part(&cleaned_album);
-
-    let mut candidate_urls: Vec<String> = Vec::new();
-    for item in results {
-        let Some(url) = (if kind == "artist" {
-            item.get("artistLinkUrl").and_then(|v| v.as_str())
-        } else {
-            item.get("collectionViewUrl").and_then(|v| v.as_str())
-        }) else {
-            continue;
-        };
-
-        let item_artist = item
-            .get("artistName")
-            .and_then(|v| v.as_str())
-            .map(normalize_key_part)
-            .unwrap_or_default();
-        let item_album = item
-            .get("collectionName")
-            .and_then(|v| v.as_str())
-            .map(normalize_key_part)
-            .unwrap_or_default();
-
-        if !norm_artist.is_empty()
-            && !item_artist.is_empty()
-            && !item_artist.contains(&norm_artist)
-            && !norm_artist.contains(&item_artist)
-        {
-            continue;
-        }
-        if kind == "album"
-            && !norm_album.is_empty()
-            && !item_album.is_empty()
-            && !item_album.contains(&norm_album)
-            && !norm_album.contains(&item_album)
-        {
-            continue;
-        }
-
-        let s = url.to_string();
-        if !candidate_urls.contains(&s) {
-            candidate_urls.push(s);
-            if candidate_urls.len() >= 3 {
-                break;
+    let mut had_transient = false;
+    let mut candidate_urls: Vec<String> = if kind == "artist" {
+        let mut out = Vec::new();
+        for item in &results {
+            let Some(url) = item.get("artistLinkUrl").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let item_artist = item
+                .get("artistName")
+                .and_then(|v| v.as_str())
+                .map(normalize_key_part)
+                .unwrap_or_default();
+            if !norm_artist.is_empty() && !names_compatible(&item_artist, &norm_artist) {
+                continue;
+            }
+            let s = url.to_string();
+            if !out.contains(&s) {
+                out.push(s);
+                if out.len() >= 3 {
+                    break;
+                }
             }
         }
-    }
+        if out.is_empty() {
+            if let Some(first_url) = results
+                .iter()
+                .find_map(|item| item.get("artistLinkUrl").and_then(|v| v.as_str()))
+            {
+                out.push(first_url.to_string());
+            }
+        }
+        out
+    } else {
+        let mut out = rank_itunes_album_candidates(&results, artist, album);
+        // iTunes album search frequently misses underground/exact albums when artist+album tokens
+        // collide with unrelated singles; fall back to Artist -> Albums lookup to find real albums.
+        if out.len() < 2 && !norm_artist.is_empty() {
+            match lookup_itunes_albums_via_artist(artist, album).await {
+                Ok(via_artist) => {
+                    for u in via_artist {
+                        if !out.contains(&u) {
+                            out.push(u);
+                            if out.len() >= 4 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(()) => {
+                    had_transient = true;
+                }
+            }
+        }
+        out
+    };
 
     if candidate_urls.is_empty() {
-        if let Some(first_url) = results.iter().find_map(|item| {
-            if kind == "artist" {
-                item.get("artistLinkUrl").and_then(|v| v.as_str())
-            } else {
-                item.get("collectionViewUrl").and_then(|v| v.as_str())
-            }
-        }) {
-            candidate_urls.push(first_url.to_string());
-        }
+        return if had_transient {
+            RemoteFetchOutcome::TransientError
+        } else {
+            RemoteFetchOutcome::DefinitiveMiss
+        };
     }
 
-    let mut had_transient = false;
+    candidate_urls.truncate(4);
     for target_url in candidate_urls {
         if !is_allowed_apple_media_url(&target_url) {
             continue;
@@ -1233,7 +1518,7 @@ async fn fetch_apple_music_animated(
             }
         };
 
-        let media_urls = extract_apple_media_urls_from_html(&html);
+        let media_urls = extract_apple_media_urls_from_html_for_kind(&html, kind);
         for mp4_url in media_urls.direct_mp4s.iter().take(2) {
             match download_to_cache(mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4")
                 .await
@@ -1613,6 +1898,90 @@ P123_Anull_video_gr250_sdr_960x960-.mp4
                 "https://mvod.itunes.apple.com/itunes-assets/HLSMusic126/v4/9f/76/cf/P123_Anull_video_gr250_sdr_960x960-.mp4".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn extracts_nested_album_video_artwork_and_editorial_video_with_preview_frames() {
+        // Real Apple Music album HTML puts nested previewFrame objects BEFORE "video"
+        // and often places unrelated .m3u8 URLs earlier on the page.
+        let album_html = r#"
+            {"relatedTrailer":"https://mvod.itunes.apple.com/itunes-assets/HLSMusic100/v4/00/unrelated_trailer.m3u8",
+             "tallVideoArtwork":{"dictionary":{"motionDetailTall":{"previewFrame":{"bgColor":"010001","height":2732,"url":"https://is1-ssl.mzstatic.com/image/thumb/preview.png/{w}x{h}bb.{f}","width":2048},"video":"https://mvod.itunes.apple.com/itunes-assets/HLSMusic122/v4/tall/P999_default.m3u8"}}},
+             "videoArtwork":{"dictionary":{"motionDetailSquare":{"previewFrame":{"bgColor":"010001","height":3840,"url":"https://is1-ssl.mzstatic.com/image/thumb/preview_sq.png/{w}x{h}bb.{f}","width":3840},"video":"https:\/\/mvod.itunes.apple.com\/itunes-assets\/HLSMusic112\/v4\/sq\/P471_default.m3u8"}}}}
+        "#;
+
+        let extracted = extract_apple_media_urls_from_html_for_kind(album_html, "album");
+        assert!(extracted.hls_masters.len() >= 3);
+        // motionDetailSquare must be ranked FIRST ahead of tall and unrelated trailer URLs
+        assert_eq!(
+            extracted.hls_masters[0],
+            "https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/v4/sq/P471_default.m3u8"
+        );
+        assert_eq!(
+            extracted.hls_masters[1],
+            "https://mvod.itunes.apple.com/itunes-assets/HLSMusic122/v4/tall/P999_default.m3u8"
+        );
+
+        // Nested editorialVideo with previewFrame before video must also extract cleanly
+        let editorial_html = r#"
+            {"editorialVideo":{"motionDetailSquare":{"previewFrame":{"width":1080,"height":1080,"url":"https://is1-ssl.mzstatic.com/p.jpg"},"video":"https://mvod.itunes.apple.com/itunes-assets/HLSMusic126/v4/ed/P777_default.m3u8"}}}
+        "#;
+        let ed_extracted = extract_apple_media_urls_from_html_for_kind(editorial_html, "album");
+        assert_eq!(
+            ed_extracted.hls_masters,
+            vec!["https://mvod.itunes.apple.com/itunes-assets/HLSMusic126/v4/ed/P777_default.m3u8"]
+        );
+
+        // Artist HTML prioritizes wide 16x9 banner ahead of square 1x1
+        let artist_html = r#"
+            {"videoArtwork":{"dictionary":{"motionArtistSquare1x1":{"previewFrame":{"width":3840},"video":"https://mvod.itunes.apple.com/v4/sq_art.m3u8"}}},
+             "tallVideoArtwork":{"dictionary":{"motionArtistWide16x9":{"previewFrame":{"width":3840},"video":"https://mvod.itunes.apple.com/v4/wide_art.m3u8"}}}}
+        "#;
+        let art_extracted = extract_apple_media_urls_from_html_for_kind(artist_html, "artist");
+        assert_eq!(
+            art_extracted.hls_masters[0],
+            "https://mvod.itunes.apple.com/v4/wide_art.m3u8"
+        );
+    }
+
+    #[test]
+    fn ranks_itunes_album_candidates_and_rejects_wrong_artist_singles() {
+        let items = vec![
+            serde_json::json!({
+                "artistName": "Excision & Juelz",
+                "collectionName": "Jump Out - Single",
+                "trackCount": 1,
+                "collectionExplicitness": "notExplicit",
+                "collectionViewUrl": "https://music.apple.com/us/album/jump-out-single/111"
+            }),
+            serde_json::json!({
+                "artistName": "OsamaSon",
+                "collectionName": "Jump Out - Single",
+                "trackCount": 1,
+                "collectionExplicitness": "explicit",
+                "collectionViewUrl": "https://music.apple.com/us/album/jump-out-single/222"
+            }),
+            serde_json::json!({
+                "artistName": "OsamaSon",
+                "collectionName": "Jump Out",
+                "trackCount": 18,
+                "collectionExplicitness": "explicit",
+                "collectionViewUrl": "https://music.apple.com/us/album/jump-out/333"
+            }),
+        ];
+
+        let ranked = rank_itunes_album_candidates(&items, "OsamaSon", "Jump Out");
+        assert_eq!(
+            ranked,
+            vec![
+                "https://music.apple.com/us/album/jump-out/333".to_string(),
+                "https://music.apple.com/us/album/jump-out-single/222".to_string(),
+            ]
+        );
+
+        // Wrong artist only -> returns empty (never poisons cache with wrong artist!)
+        let wrong_only = vec![items[0].clone()];
+        assert!(rank_itunes_album_candidates(&wrong_only, "OsamaSon", "Jump Out").is_empty());
     }
 
     #[tokio::test]

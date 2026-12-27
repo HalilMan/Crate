@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
@@ -25,6 +26,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  LiveMediaSurface,
   Modal,
   Skeleton,
   TrackRow,
@@ -263,6 +265,19 @@ export function AlbumDetailPage({
   const coverFallback = effectiveLocalAlbumId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
   const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const albumLiveCover = useLiveMedia({
+    kind: 'album',
+    localAlbumId: effectiveLocalAlbumId,
+    artist: artistName || null,
+    album: title && title !== 'Album' ? title : null,
+    enabled: Boolean(artistName && title && title !== 'Album'),
+  });
+  const [liveCoverFailed, setLiveCoverFailed] = useState(false);
+  useEffect(() => {
+    setLiveCoverFailed(false);
+  }, [albumLiveCover.url]);
+  const handleLiveCoverFallback = useCallback(() => setLiveCoverFailed(true), []);
+  const showLiveAlbumCover = Boolean(albumLiveCover.active && albumLiveCover.url && !liveCoverFailed);
 
   // Feed Dynamic Color seed while viewing this album (falls back to playing track on unmount)
   useEffect(() => {
@@ -304,20 +319,19 @@ export function AlbumDetailPage({
       catalogArtistId: catAlbum?.artist_id ?? null,
     };
     if (catTracks.length > 0) {
-      return catTracks
-        .filter((t) => t.local_track_id || t.preview_url)
-        .map((t) => ({
-          title: t.title,
-          artist: t.artist_name,
-          album: title,
-          coverUrl: coverSrc,
-          srcUrl: t.local_track_id
-            ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
-            : (t.preview_url ?? ''),
-          isPreview: !t.local_track_id,
-          localTrackId: t.local_track_id ?? null,
-          ...albumMeta,
-        }));
+      return catTracks.map((t) => ({
+        title: t.title,
+        artist: t.artist_name || artistName,
+        album: title,
+        coverUrl: coverSrc,
+        srcUrl: t.local_track_id
+          ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
+          : (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`),
+        isPreview: !t.local_track_id,
+        localTrackId: t.local_track_id ?? null,
+        catalogTrackId: t.id,
+        ...albumMeta,
+      }));
     }
     return localTracks.map((t) => ({
       title: t.title,
@@ -546,7 +560,7 @@ export function AlbumDetailPage({
         className="relative overflow-hidden p-6"
       >
         <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end">
-          {/* Crisp square cover (click to zoom) */}
+          {/* Crisp square cover (live animated artwork when available; click to zoom) */}
           <button
             type="button"
             disabled={!coverSrc}
@@ -559,13 +573,25 @@ export function AlbumDetailPage({
             }}
             className="h-40 w-40 shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-3)] transition-all duration-200 hover:ring-2 hover:ring-[var(--pd-hairline-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] disabled:cursor-default disabled:hover:ring-0 sm:h-44 sm:w-44"
           >
-            <CoverImage
-              src={coverPrimary}
-              fallbackSrc={coverFallback}
+            <LiveMediaSurface
+              url={albumLiveCover.url}
+              mediaKind={albumLiveCover.mediaKind}
+              active={showLiveAlbumCover}
+              poster={coverSrc}
               alt={title}
-              radius="md"
-              loading="eager"
-              fallbackIconSize={44}
+              onFallback={handleLiveCoverFallback}
+              className="h-full w-full"
+              mediaClassName="pd-live-video h-full w-full object-cover"
+              fallback={
+                <CoverImage
+                  src={coverPrimary}
+                  fallbackSrc={coverFallback}
+                  alt={title}
+                  radius="md"
+                  loading="eager"
+                  fallbackIconSize={44}
+                />
+              }
             />
           </button>
 
@@ -776,7 +802,7 @@ export function AlbumDetailPage({
               const isSuspect = t.local_quality_tier === 'suspect';
               const trackSrcUrl = t.local_track_id
                 ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
-                : (t.preview_url ?? '');
+                : (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`);
               const canPlay = Boolean(trackSrcUrl);
 
               const handlePlayThis = () => {
@@ -784,15 +810,16 @@ export function AlbumDetailPage({
                 playTrack(
                   {
                     title: t.title,
-                    artist: t.artist_name,
+                    artist: t.artist_name || artistName,
                     album: title,
                     coverUrl: coverSrc,
                     srcUrl: trackSrcUrl,
                     isPreview: !t.local_track_id,
                     localTrackId: t.local_track_id ?? null,
                     localAlbumId: effectiveLocalAlbumId,
-                    catalogProvider: resolvedProvider ?? null,
+                    catalogProvider: resolvedProvider ?? t.provider ?? null,
                     catalogId: resolvedId ?? null,
+                    catalogTrackId: t.id,
                     localArtistId,
                     catalogArtistProvider: catAlbum?.provider ?? null,
                     catalogArtistId: catAlbum?.artist_id ?? null,

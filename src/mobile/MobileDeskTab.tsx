@@ -281,7 +281,7 @@ export function MobileDeskTab({
     staleTime: 1000 * 60 * 2,
   });
 
-  const { data: radar, refetch: refetchRadar } = useQuery({
+  const { data: radar, isLoading: radarLoading, refetch: refetchRadar } = useQuery({
     queryKey: ['radar', 'new-drops'],
     queryFn: api.getRadarDrops,
     enabled: isOnline,
@@ -1327,14 +1327,15 @@ export function MobileDeskTab({
               }
 
               if (sectionId === 'drops') {
-                if (!radar || radar.releases.length === 0) return null;
+                if (!isOnline) return null;
+                const dropItems = radar?.releases ?? [];
                 return (
                   <section key="drops" className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <Icon name="podcasts" size={20} className="text-[var(--pd-accent)]" />
                         <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                          New Drops ({radar.releases.length})
+                          {dropItems.length > 0 ? `New Drops (${dropItems.length})` : 'New Drops'}
                         </h2>
                       </div>
                       <Button
@@ -1348,79 +1349,113 @@ export function MobileDeskTab({
                         Refresh
                       </Button>
                     </div>
-                    <div
-                      ref={dropsRail.railRef}
-                      {...dropsRail.railHandlers}
-                      style={dropsRail.railStyle}
-                      className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
-                    >
-                      {radar.releases.map((rel) => (
-                        <div
-                          key={`${rel.provider}-${rel.id}`}
-                          className="relative w-[144px] shrink-0"
+                    {radarLoading && dropItems.length === 0 ? (
+                      <div className="-mx-4 flex gap-3 overflow-hidden px-4 pb-1">
+                        {Array.from({ length: 3 }).map((_, i) => (
+                          <div key={i} className="w-[144px] shrink-0 space-y-2">
+                            <Skeleton className="aspect-square w-full" radius="md" />
+                            <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                          </div>
+                        ))}
+                      </div>
+                    ) : dropItems.length === 0 ? (
+                      <Card radius="xl" padding="md" className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
+                            {(radar?.followed_artists ?? 0) > 0
+                              ? 'All caught up on new drops'
+                              : 'No recent drops found yet'}
+                          </p>
+                          <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                            Follow artists to catch new releases here.
+                          </p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          size="md"
+                          icon="refresh"
+                          className="min-h-[44px] shrink-0"
+                          loading={refreshRadarMut.isPending}
+                          onClick={() => refreshRadarMut.mutate()}
                         >
-                          <button
-                            type="button"
-                            onClick={() => dismissRadarMut.mutate(rel.id)}
-                            aria-label={`Dismiss ${rel.title}`}
-                            className="absolute right-0 top-0 z-10 flex h-11 w-11 items-start justify-end p-1.5"
+                          Check
+                        </Button>
+                      </Card>
+                    ) : (
+                      <div
+                        ref={dropsRail.railRef}
+                        {...dropsRail.railHandlers}
+                        style={dropsRail.railStyle}
+                        className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
+                      >
+                        {dropItems.map((rel) => (
+                          <div
+                            key={`${rel.provider}-${rel.id}`}
+                            className="relative w-[144px] shrink-0"
                           >
-                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white">
-                              <Icon name="close" size={16} />
-                            </span>
-                          </button>
-                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => dismissRadarMut.mutate(rel.id)}
+                              aria-label={`Dismiss ${rel.title}`}
+                              className="absolute right-0 top-0 z-10 flex h-11 w-11 items-start justify-end p-1.5"
+                            >
+                              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white">
+                                <Icon name="close" size={16} />
+                              </span>
+                            </button>
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                                className="pd-press block w-full text-left"
+                              >
+                                <div className="relative aspect-square">
+                                  <CoverImage
+                                    src={rel.cover_url}
+                                    alt={rel.title}
+                                    radius="md"
+                                    className="h-full w-full"
+                                  />
+                                  <span
+                                    style={{ borderRadius: 'var(--r-sm)' }}
+                                    className="pd-micro pd-tabular absolute bottom-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 text-[var(--pd-accent)]"
+                                  >
+                                    {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d`}
+                                  </span>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Grab ${rel.title}`}
+                                disabled={grabbingRadarId === rel.id}
+                                onClick={() => void grabRadarDrop(rel)}
+                                className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
+                              >
+                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
+                                  <Icon
+                                    name={grabbingRadarId === rel.id ? 'progress_activity' : 'download'}
+                                    size={19}
+                                    className={grabbingRadarId === rel.id ? 'animate-spin' : ''}
+                                  />
+                                </span>
+                              </button>
+                            </div>
                             <button
                               type="button"
                               onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                              className="pd-press block w-full text-left"
+                              className="mt-2 block w-full text-left"
                             >
-                              <div className="relative aspect-square">
-                                <CoverImage
-                                  src={rel.cover_url}
-                                  alt={rel.title}
-                                  radius="md"
-                                  className="h-full w-full"
-                                />
-                                <span
-                                  style={{ borderRadius: 'var(--r-sm)' }}
-                                  className="pd-micro pd-tabular absolute bottom-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 text-[var(--pd-accent)]"
-                                >
-                                  {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d`}
-                                </span>
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Grab ${rel.title}`}
-                              disabled={grabbingRadarId === rel.id}
-                              onClick={() => void grabRadarDrop(rel)}
-                              className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-                            >
-                              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                                <Icon
-                                  name={grabbingRadarId === rel.id ? 'progress_activity' : 'download'}
-                                  size={19}
-                                  className={grabbingRadarId === rel.id ? 'animate-spin' : ''}
-                                />
-                              </span>
+                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                                {rel.title}
+                              </p>
+                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                {rel.artist_name}
+                              </p>
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                            className="mt-2 block w-full text-left"
-                          >
-                            <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                              {rel.title}
-                            </p>
-                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                              {rel.artist_name}
-                            </p>
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
                 );
               }

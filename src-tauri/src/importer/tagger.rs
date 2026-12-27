@@ -374,6 +374,7 @@ pub async fn tag_and_import_file(
     .await??;
 
     // 2. Build clean Noctis-compatible path and atomically move from .incoming -> Library FIRST
+    let _suppress = crate::library::watcher::begin_library_op_suppression();
     let lib_root_move = lib_root.clone();
     let staging_move = staging_file.to_path_buf();
     let artist_move = meta.artist.clone();

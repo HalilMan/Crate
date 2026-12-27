@@ -44,6 +44,24 @@ impl ItunesClient {
         Ok(res.results)
     }
 
+    pub async fn search_songs(&self, q: &str, limit: usize) -> Result<Vec<ItunesItem>> {
+        self.limiter.until_ready().await;
+        let url = format!(
+            "https://itunes.apple.com/search?term={}&media=music&entity=song&limit={}&country=us",
+            urlencoding::encode(q),
+            limit.clamp(1, 25)
+        );
+        let res: ItunesResponse = self
+            .http
+            .get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(res.results)
+    }
+
     pub async fn lookup_album(&self, id: &str) -> Result<Vec<ItunesItem>> {
         self.limiter.until_ready().await;
         let url = format!(

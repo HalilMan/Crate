@@ -70,7 +70,12 @@ fn start_backend_services(
             }
         }
     });
-    spawn_library_watcher(db.clone(), cfg_arc.clone(), events_tx.clone());
+    spawn_library_watcher(
+        db.clone(),
+        cfg_arc.clone(),
+        events_tx.clone(),
+        state.library_watcher_tx.subscribe(),
+    );
     spawn_download_orchestrator(db, cfg_arc, slskd, slskd_limiter, events_tx.clone());
 
     let radar_catalog = state.catalog.clone();
@@ -282,6 +287,7 @@ fn main() {
     let slskd = SlskdManager::new();
     let slskd_limiter = new_search_limiter(cfg.search_interval_ms);
     let (events_tx, _) = broadcast::channel(256);
+    let (library_watcher_tx, _) = tokio::sync::watch::channel(std::path::PathBuf::from(&cfg.library_path));
 
     let cfg_arc = Arc::new(RwLock::new(cfg.clone()));
     let app_handle_slot: Arc<RwLock<Option<tauri::AppHandle>>> = Arc::new(RwLock::new(None));
@@ -298,6 +304,7 @@ fn main() {
             crate::server::routes::player::RemotePlayerState::default(),
         )),
         mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        library_watcher_tx,
     };
 
     if is_headless {

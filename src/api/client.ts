@@ -31,6 +31,7 @@ import type {
   RemotePlayerCommandPayload,
   RemotePlayerReportPayload,
   RemotePlayerState,
+  ResolvedCatalogPreview,
   ResolvedLiveMedia,
   PlaylistImportResponse,
   RadarResponse,
@@ -322,6 +323,25 @@ export const api = {
     apiFetch<ExploreResponse>(
       `/api/v1/catalog/explore${refresh ? '?refresh=true' : ''}`,
     ),
+  resolveCatalogPreview: (params: {
+    provider?: string | null;
+    track_id?: string | null;
+    artist: string;
+    title: string;
+    album?: string | null;
+    cached_url?: string | null;
+    force_refresh?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.provider) qs.set('provider', params.provider);
+    if (params.track_id) qs.set('track_id', params.track_id);
+    if (params.artist) qs.set('artist', params.artist);
+    if (params.title) qs.set('title', params.title);
+    if (params.album) qs.set('album', params.album);
+    if (params.cached_url) qs.set('cached_url', params.cached_url);
+    if (params.force_refresh) qs.set('force_refresh', 'true');
+    return apiFetch<ResolvedCatalogPreview>(`/api/v1/catalog/preview?${qs.toString()}`);
+  },
   recordPlayEvent: (payload: PlayEventPayload) =>
     apiFetch<{ ok: boolean; id: number | null }>('/api/v1/telemetry/play', {
       method: 'POST',

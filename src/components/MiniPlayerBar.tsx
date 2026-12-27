@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { api } from '../api/client';
 import type { RemotePlayerCommandName, RemotePlayerTrack } from '../api/types';
@@ -48,6 +48,17 @@ function rgbTripletToHex(rgb: string | null): string | null {
   return `#${toHex(parts[0])}${toHex(parts[1])}${toHex(parts[2])}`.toUpperCase();
 }
 
+function isSignedPreviewUrlExpired(rawUrl?: string | null): boolean {
+  const url = (rawUrl ?? '').trim();
+  if (!url) return true;
+  if (!(url.startsWith('https://') || url.startsWith('http://'))) return true;
+  const match = url.match(/(?:^|[?&~=;,/])exp=(\d{9,})/i);
+  if (!match) return false;
+  const exp = Number.parseInt(match[1]!, 10);
+  if (!Number.isFinite(exp)) return true;
+  return exp <= Math.floor(Date.now() / 1000) + 60;
+}
+
 export interface PlayerTrack {
   title: string;
   artist: string;
@@ -59,6 +70,7 @@ export interface PlayerTrack {
   localAlbumId?: number | null;
   catalogProvider?: string | null;
   catalogId?: string | null;
+  catalogTrackId?: string | null;
   localArtistId?: number | null;
   catalogArtistProvider?: string | null;
   catalogArtistId?: string | null;
@@ -567,6 +579,11 @@ export function MiniPlayerBar({
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const deviceMenuRef = useRef<HTMLDivElement | null>(null);
   const lastReportedSrcRef = useRef<string | null>(null);
+  const resolvedPreviewCacheRef = useRef<Map<string, { url: string; expiresAt: number | null }>>(
+    new Map(),
+  );
+  const previewResolveSeqRef = useRef(0);
+  const previewRetriedSrcRef = useRef<string | null>(null);
 
   const {
     current: localCurrent,
@@ -627,6 +644,7 @@ export function MiniPlayerBar({
   useEffect(() => {
     setLiveCoverFailed(false);
   }, [liveCover.url]);
+  const handleLiveCoverFallback = useCallback(() => setLiveCoverFailed(true), []);
 
   const showLiveMiniThumb = Boolean(liveCover.active && liveCover.url && !liveCoverFailed);
 
@@ -947,6 +965,8 @@ export function MiniPlayerBar({
     const audio = audioRef.current;
     if (!audio) return;
     if (!localCurrent) {
+      previewResolveSeqRef.current += 1;
+      previewRetriedSrcRef.current = null;
       switchingSrcRef.current = true;
       audio.pause();
       audio.currentTime = 0;
@@ -957,35 +977,111 @@ export function MiniPlayerBar({
       switchingSrcRef.current = false;
       return;
     }
-    const resolved = mediaUrl(localCurrent.srcUrl) ?? localCurrent.srcUrl;
-    const targetHref = new URL(resolved, window.location.origin).href;
-    const isNewSrc = audio.src !== targetHref;
-    if (isNewSrc) {
-      switchingSrcRef.current = true;
-      audio.src = resolved;
-    }
-    audio.volume = volume;
-    audio.muted = muted;
-    if (localPlaying) {
-      if (audio.paused || isNewSrc) {
-        audio
-          .play()
-          .then(() => {
-            switchingSrcRef.current = false;
-          })
-          .catch(() => {
-            switchingSrcRef.current = false;
-            setPlaying(false);
-          });
+
+    const applyPlayableSrc = (playableUrl: string) => {
+      const targetHref = new URL(playableUrl, window.location.origin).href;
+      const isNewSrc = audio.src !== targetHref;
+      if (isNewSrc) {
+        switchingSrcRef.current = true;
+        audio.src = playableUrl;
+      }
+      audio.volume = volume;
+      audio.muted = muted;
+      if (localPlaying) {
+        if (audio.paused || isNewSrc) {
+          audio
+            .play()
+            .then(() => {
+              switchingSrcRef.current = false;
+            })
+            .catch(() => {
+              switchingSrcRef.current = false;
+              setPlaying(false);
+            });
+        } else {
+          switchingSrcRef.current = false;
+        }
       } else {
         switchingSrcRef.current = false;
+        if (!audio.paused) {
+          audio.pause();
+        }
       }
-    } else {
-      switchingSrcRef.current = false;
-      if (!audio.paused) {
-        audio.pause();
+    };
+
+    if (localCurrent.isPreview) {
+      const cacheKey = localCurrent.srcUrl;
+      const cached = resolvedPreviewCacheRef.current.get(cacheKey);
+      if (cached && !isSignedPreviewUrlExpired(cached.url)) {
+        applyPlayableSrc(cached.url);
+        return;
       }
+      if (!isSignedPreviewUrlExpired(localCurrent.srcUrl)) {
+        applyPlayableSrc(localCurrent.srcUrl);
+        return;
+      }
+
+      if (!useConnectionStore.getState().pcStatus || useConnectionStore.getState().pcStatus !== 'online') {
+        if (localCurrent.srcUrl.startsWith('http')) {
+          applyPlayableSrc(localCurrent.srcUrl);
+        } else {
+          setPlaying(false);
+        }
+        return;
+      }
+
+      if (!localPlaying) {
+        if (!audio.paused) audio.pause();
+        return;
+      }
+
+      const seq = ++previewResolveSeqRef.current;
+      switchingSrcRef.current = true;
+      if (!audio.paused) audio.pause();
+      void api
+        .resolveCatalogPreview({
+          provider: localCurrent.catalogProvider ?? 'deezer',
+          track_id: localCurrent.catalogTrackId ?? undefined,
+          artist: localCurrent.artist,
+          title: localCurrent.title,
+          album: localCurrent.album,
+          cached_url: localCurrent.srcUrl.startsWith('http') ? localCurrent.srcUrl : undefined,
+        })
+        .then((res) => {
+          if (previewResolveSeqRef.current !== seq) return;
+          const latest = usePlayerStore.getState();
+          if (!latest.current || latest.current.srcUrl !== cacheKey) return;
+          if (res.available && res.preview_url) {
+            resolvedPreviewCacheRef.current.set(cacheKey, {
+              url: res.preview_url,
+              expiresAt: res.expires_at,
+            });
+            applyPlayableSrc(res.preview_url);
+          } else {
+            switchingSrcRef.current = false;
+            setPlaying(false);
+            useDownloadsUiStore.getState().pushToast({
+              title: 'No 30s preview available',
+              subtitle: `${localCurrent.artist} · ${localCurrent.title}`,
+              tone: 'default',
+            });
+          }
+        })
+        .catch(() => {
+          if (previewResolveSeqRef.current !== seq) return;
+          switchingSrcRef.current = false;
+          setPlaying(false);
+          useDownloadsUiStore.getState().pushToast({
+            title: 'Could not load 30s preview',
+            subtitle: `${localCurrent.artist} · ${localCurrent.title}`,
+            tone: 'error',
+          });
+        });
+      return;
     }
+
+    const resolved = mediaUrl(localCurrent.srcUrl) ?? localCurrent.srcUrl;
+    applyPlayableSrc(resolved);
   }, [localCurrent, localPlaying, setPlaying]);
 
   // Wheel-scrollable volume zone (±5% steps anywhere over Mute + Slider)
@@ -1112,6 +1208,73 @@ export function MiniPlayerBar({
         } else {
           st.setPlaying(false);
         }
+      }}
+      onError={() => {
+        const st = usePlayerStore.getState();
+        const cur = st.current;
+        const audio = audioRef.current;
+        if (!cur || !cur.isPreview || !audio) return;
+        if (previewRetriedSrcRef.current === cur.srcUrl) {
+          switchingSrcRef.current = false;
+          st.setPlaying(false);
+          useDownloadsUiStore.getState().pushToast({
+            title: 'Preview unavailable',
+            subtitle: `${cur.artist} · ${cur.title}`,
+            tone: 'default',
+          });
+          return;
+        }
+        if (useConnectionStore.getState().pcStatus !== 'online') {
+          st.setPlaying(false);
+          return;
+        }
+        previewRetriedSrcRef.current = cur.srcUrl;
+        resolvedPreviewCacheRef.current.delete(cur.srcUrl);
+        const seq = ++previewResolveSeqRef.current;
+        switchingSrcRef.current = true;
+        void api
+          .resolveCatalogPreview({
+            provider: cur.catalogProvider ?? 'deezer',
+            track_id: cur.catalogTrackId ?? undefined,
+            artist: cur.artist,
+            title: cur.title,
+            album: cur.album,
+            force_refresh: true,
+          })
+          .then((res) => {
+            if (previewResolveSeqRef.current !== seq) return;
+            const latest = usePlayerStore.getState();
+            if (!latest.current || latest.current.srcUrl !== cur.srcUrl) return;
+            if (res.available && res.preview_url) {
+              resolvedPreviewCacheRef.current.set(cur.srcUrl, {
+                url: res.preview_url,
+                expiresAt: res.expires_at,
+              });
+              audio.src = res.preview_url;
+              audio
+                .play()
+                .then(() => {
+                  switchingSrcRef.current = false;
+                })
+                .catch(() => {
+                  switchingSrcRef.current = false;
+                  latest.setPlaying(false);
+                });
+            } else {
+              switchingSrcRef.current = false;
+              latest.setPlaying(false);
+              useDownloadsUiStore.getState().pushToast({
+                title: 'No 30s preview available',
+                subtitle: `${cur.artist} · ${cur.title}`,
+                tone: 'default',
+              });
+            }
+          })
+          .catch(() => {
+            if (previewResolveSeqRef.current !== seq) return;
+            switchingSrcRef.current = false;
+            usePlayerStore.getState().setPlaying(false);
+          });
       }}
     />
   );
@@ -1435,7 +1598,7 @@ export function MiniPlayerBar({
                   active={showLiveMiniThumb}
                   poster={resolvedCover}
                   alt={displayTrack.title}
-                  onFallback={() => setLiveCoverFailed(true)}
+                  onFallback={handleLiveCoverFallback}
                   className="h-full w-full"
                   mediaClassName="pd-live-video h-full w-full object-cover"
                   fallback={

@@ -395,6 +395,9 @@ pub async fn update_settings(
     };
 
     if lib_path_changed {
+        let _ = st
+            .library_watcher_tx
+            .send(PathBuf::from(&updated.library_path));
         let db = st.db.clone();
         let cfg_scan = updated.clone();
         let ev = st.events.clone();

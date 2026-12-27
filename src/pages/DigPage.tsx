@@ -1151,44 +1151,44 @@ export function DigPage({
                               openCrateContextMenu(
                                 e,
                                 [
-                                  ...(tr.local_track_id || tr.preview_url
-                                    ? [
-                                        {
-                                          label: tr.local_track_id
-                                            ? 'Play Track'
-                                            : 'Play 30s Preview',
-                                          icon: 'play_arrow',
-                                          onSelect: () => {
-                                            if (tr.local_track_id) {
-                                              playTrack({
-                                                title: tr.title,
-                                                artist: tr.artist_name,
-                                                album: tr.album_title,
-                                                coverUrl: tr.cover_url,
-                                                srcUrl:
-                                                  mediaUrl(
-                                                    `/api/v1/stream/local/${tr.local_track_id}`,
-                                                  ) ?? '',
-                                                localTrackId: tr.local_track_id,
-                                                catalogProvider: tr.provider ?? null,
-                                                catalogId: tr.album_id ?? null,
-                                              });
-                                            } else if (tr.preview_url) {
-                                              playTrack({
-                                                title: tr.title,
-                                                artist: tr.artist_name,
-                                                album: tr.album_title,
-                                                coverUrl: tr.cover_url,
-                                                srcUrl: tr.preview_url,
-                                                isPreview: true,
-                                                catalogProvider: tr.provider ?? null,
-                                                catalogId: tr.album_id ?? null,
-                                              });
-                                            }
-                                          },
-                                        },
-                                      ]
-                                    : []),
+                                  {
+                                    label: tr.local_track_id
+                                      ? 'Play Track'
+                                      : 'Play 30s Preview',
+                                    icon: 'play_arrow',
+                                    onSelect: () => {
+                                      if (tr.local_track_id) {
+                                        playTrack({
+                                          title: tr.title,
+                                          artist: tr.artist_name,
+                                          album: tr.album_title,
+                                          coverUrl: tr.cover_url,
+                                          srcUrl:
+                                            mediaUrl(
+                                              `/api/v1/stream/local/${tr.local_track_id}`,
+                                            ) ?? '',
+                                          localTrackId: tr.local_track_id,
+                                          catalogProvider: tr.provider ?? null,
+                                          catalogId: tr.album_id ?? null,
+                                          catalogTrackId: tr.id,
+                                        });
+                                      } else {
+                                        playTrack({
+                                          title: tr.title,
+                                          artist: tr.artist_name,
+                                          album: tr.album_title,
+                                          coverUrl: tr.cover_url,
+                                          srcUrl:
+                                            tr.preview_url?.trim() ||
+                                            `preview://${tr.provider}/${tr.id}`,
+                                          isPreview: true,
+                                          catalogProvider: tr.provider ?? null,
+                                          catalogId: tr.album_id ?? null,
+                                          catalogTrackId: tr.id,
+                                        });
+                                      }
+                                    },
+                                  },
                                   ...(tr.local_track_id
                                     ? [
                                         {
@@ -1279,20 +1279,22 @@ export function DigPage({
                                       catalogProvider: tr.provider ?? null,
                                       catalogId: tr.album_id ?? null,
                                     });
-                                  } else if (tr.preview_url) {
+                                  } else {
                                     playTrack({
                                       title: tr.title,
                                       artist: tr.artist_name,
                                       album: tr.album_title,
                                       coverUrl: tr.cover_url,
-                                      srcUrl: tr.preview_url,
+                                      srcUrl:
+                                        tr.preview_url?.trim() ||
+                                        `preview://${tr.provider}/${tr.id}`,
                                       isPreview: true,
                                       catalogProvider: tr.provider ?? null,
                                       catalogId: tr.album_id ?? null,
+                                      catalogTrackId: tr.id,
                                     });
                                   }
                                 }}
-                                disabled={!tr.local_track_id && !tr.preview_url}
                                 style={{ borderRadius: 'var(--r-sm)' }}
                                 className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] disabled:opacity-40"
                                 aria-label={

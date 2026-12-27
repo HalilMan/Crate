@@ -1,4 +1,7 @@
 use crate::catalog::playlist::{import_playlist_from_url, PlaylistImportResponse};
+use crate::catalog::preview::{
+    resolve_track_preview, ResolvePreviewRequest, ResolvePreviewResponse,
+};
 use crate::catalog::{
     CatalogAlbumDetail, CatalogArtistDetail, CatalogSearchResponse, ExploreResponse,
     HomeRecommendationsResponse,
@@ -115,4 +118,12 @@ pub async fn get_catalog_explore(
         .catalog_explore(q.refresh.unwrap_or(false))
         .await?;
     Ok(Json(res))
+}
+
+pub async fn resolve_catalog_preview(
+    State(st): State<AppState>,
+    Query(q): Query<ResolvePreviewRequest>,
+) -> Json<ResolvePreviewResponse> {
+    let res = resolve_track_preview(&st.catalog, q).await;
+    Json(res)
 }

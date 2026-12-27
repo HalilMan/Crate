@@ -422,6 +422,19 @@ export function MobileAlbumView({
   const coverFallback = effectiveLocalId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
   const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const albumLiveCover = useLiveMedia({
+    kind: 'album',
+    localAlbumId: effectiveLocalId,
+    artist: artistName || null,
+    album: title && title !== 'Album' ? title : null,
+    enabled: Boolean(isOnline && artistName && title && title !== 'Album'),
+  });
+  const [liveCoverFailed, setLiveCoverFailed] = useState(false);
+  useEffect(() => {
+    setLiveCoverFailed(false);
+  }, [albumLiveCover.url]);
+  const handleLiveCoverFallback = useCallback(() => setLiveCoverFailed(true), []);
+  const showLiveAlbumCover = Boolean(albumLiveCover.active && albumLiveCover.url && !liveCoverFailed);
 
   useEffect(() => {
     const setSeed = useUiPrefsStore.getState().setDynamicColorSeed;
@@ -451,7 +464,7 @@ export function MobileAlbumView({
     };
     if (catTracks.length > 0) {
       return catTracks
-        .filter((t) => (t.local_track_id && isOnline) || t.preview_url)
+        .filter((t) => isOnline || Boolean(t.preview_url))
         .map((t) => ({
           title: t.title,
           artist: t.artist_name || artistName,
@@ -460,9 +473,10 @@ export function MobileAlbumView({
           srcUrl:
             t.local_track_id && isOnline
               ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
-              : (t.preview_url ?? ''),
+              : (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`),
           isPreview: !(t.local_track_id && isOnline),
           localTrackId: t.local_track_id ?? null,
+          catalogTrackId: t.id,
           ...albumMeta,
         }));
     }
@@ -901,13 +915,25 @@ export function MobileAlbumView({
             }}
             className="h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
-            <CoverImage
-              src={coverPrimary}
-              fallbackSrc={coverFallback}
+            <LiveMediaSurface
+              url={albumLiveCover.url}
+              mediaKind={albumLiveCover.mediaKind}
+              active={showLiveAlbumCover}
+              poster={coverSrc}
               alt={title}
-              radius="md"
-              loading="eager"
-              className="h-full w-full object-cover"
+              onFallback={handleLiveCoverFallback}
+              className="h-full w-full"
+              mediaClassName="pd-live-video h-full w-full object-cover"
+              fallback={
+                <CoverImage
+                  src={coverPrimary}
+                  fallbackSrc={coverFallback}
+                  alt={title}
+                  radius="md"
+                  loading="eager"
+                  className="h-full w-full object-cover"
+                />
+              }
             />
           </button>
 
@@ -1142,14 +1168,18 @@ export function MobileAlbumView({
                 const trackSrcUrl =
                   t.local_track_id && isOnline
                     ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
-                    : (t.preview_url ?? '');
+                    : isOnline
+                      ? (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`)
+                      : (t.preview_url ?? '');
                 const canPlay = Boolean(trackSrcUrl);
                 const isPlayingRow = Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl);
                 const prevTrack = idx > 0 ? catTracks[idx - 1] : null;
                 const prevSrcUrl = prevTrack
                   ? prevTrack.local_track_id && isOnline
                     ? (mediaUrl(`/api/v1/stream/local/${prevTrack.local_track_id}`) ?? '')
-                    : (prevTrack.preview_url ?? '')
+                    : isOnline
+                      ? (prevTrack.preview_url?.trim() || `preview://${prevTrack.provider}/${prevTrack.id}`)
+                      : (prevTrack.preview_url ?? '')
                   : '';
                 const isPrevPlayingRow = Boolean(prevSrcUrl && currentTrackUrl === prevSrcUrl);
                 const hideTopSeparator = isPlayingRow || isPrevPlayingRow;
@@ -1172,8 +1202,9 @@ export function MobileAlbumView({
                       isPreview: !(t.local_track_id && isOnline),
                       localTrackId: t.local_track_id ?? null,
                       localAlbumId: effectiveLocalId,
-                      catalogProvider: resolvedProvider ?? null,
+                      catalogProvider: resolvedProvider ?? t.provider ?? null,
                       catalogId: resolvedId ?? null,
+                      catalogTrackId: t.id,
                       localArtistId,
                       catalogArtistProvider: catAlbum?.provider ?? null,
                       catalogArtistId: catAlbum?.artist_id ?? null,

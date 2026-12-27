@@ -81,6 +81,12 @@ impl DeezerClient {
         Ok(res.data)
     }
 
+    pub async fn track_detail(&self, id: &str) -> Result<DeezerTrack> {
+        self.limiter.until_ready().await;
+        let url = format!("https://api.deezer.com/track/{}", urlencoding::encode(id));
+        get_deezer_json(&self.http, &url).await
+    }
+
     pub async fn artist_info(&self, id: &str) -> Result<DeezerArtist> {
         self.limiter.until_ready().await;
         let url = format!("https://api.deezer.com/artist/{}", urlencoding::encode(id));

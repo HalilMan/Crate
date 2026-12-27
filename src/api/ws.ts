@@ -98,6 +98,14 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             queryClient.invalidateQueries({ queryKey: ['library'] });
             queryClient.invalidateQueries({ queryKey: ['audit'] });
             queryClient.invalidateQueries({ queryKey: ['catalog'] });
+            queryClient.invalidateQueries({ queryKey: ['missing'] });
+            queryClient.invalidateQueries({ queryKey: ['radar'] });
+          } else if (msg.type === 'library_updated') {
+            queryClient.invalidateQueries({ queryKey: ['library'] });
+            queryClient.invalidateQueries({ queryKey: ['catalog'] });
+            queryClient.invalidateQueries({ queryKey: ['missing'] });
+            queryClient.invalidateQueries({ queryKey: ['radar'] });
+            queryClient.invalidateQueries({ queryKey: ['audit'] });
           } else if (msg.type === 'transfer_update') {
             const d = msg.data as {
               id?: string;
