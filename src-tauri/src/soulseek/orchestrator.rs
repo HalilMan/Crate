@@ -6,7 +6,10 @@ use crate::importer::lyrics::fetch_and_save_lyrics_if_missing;
 use crate::importer::tagger::{tag_and_import_file, ImportMetadata};
 use crate::library::scanner::{scan_library, upsert_single_local_file};
 use crate::missing::diff::remove_imported_track_from_missing_cache;
-use crate::soulseek::client::{SharedSearchLimiter, SlskdClient, SlskdSearchResponse};
+use crate::soulseek::client::{
+    SharedSearchLimiter, SlskdClient, SlskdEnqueueError, SlskdSearchResponse, SlskdTransferFile,
+    SlskdUserTransfers,
+};
 use crate::soulseek::daemon::SlskdManager;
 use crate::soulseek::query::{
     build_album_pack_queries, build_deduped_search_queries, sanitize_soulseek_query,
@@ -15,16 +18,247 @@ use crate::soulseek::ranker::{
     rank_search_responses, truncate_candidates_preserving_artist, PeerReputation, RankedCandidate,
 };
 use chrono::Utc;
+use regex::Regex;
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, Mutex, Notify};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::{broadcast, watch, Mutex, Notify, OwnedMutexGuard, Semaphore};
 
 pub const MAX_CONCURRENT_TRANSFERS: usize = 3;
-pub type ActivePeers = Arc<Mutex<HashSet<String>>>;
+pub const MAX_CONCURRENT_ALBUM_BATCHES: usize = 2;
+
+pub const ABSOLUTE_TRANSFER_CAP_SECS: u64 = 15 * 60;
+pub const HANDSHAKE_TIMEOUT_SECS: u64 = 45;
+pub const QUEUED_TIMEOUT_AUTO_SECS: u64 = 90;
+pub const QUEUED_TIMEOUT_EXPLICIT_SECS: u64 = 10 * 60;
+pub const QUEUED_VS_FREE_TIMEOUT_SECS: u64 = 45;
+pub const LOW_SPEED_TIMEOUT_SECS: u64 = 30;
+pub const STALL_TIMEOUT_SECS: u64 = 30;
+
+/// Serializes active `slskd` downloads per peer username (at most 1 active transfer per peer
+/// across album packs, Pick Source, and Soulseek Direct).
+#[derive(Clone, Default)]
+pub struct PeerCoordinator {
+    lanes: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    active_usernames: Arc<std::sync::Mutex<HashMap<String, usize>>>,
+}
+
+pub struct PeerLaneGuard {
+    _guard: OwnedMutexGuard<()>,
+    key: String,
+    active_usernames: Arc<std::sync::Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for PeerLaneGuard {
+    fn drop(&mut self) {
+        let mut active = self.active_usernames.lock().unwrap();
+        if let Some(cnt) = active.get_mut(&self.key) {
+            if *cnt <= 1 {
+                active.remove(&self.key);
+            } else {
+                *cnt -= 1;
+            }
+        }
+    }
+}
+
+impl PeerCoordinator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn acquire_lane(&self, username: &str) -> PeerLaneGuard {
+        let key = username.to_ascii_lowercase();
+        let lane = {
+            let mut map = self.lanes.lock().unwrap();
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+        let guard = lane.lock_owned().await;
+        {
+            let mut active = self.active_usernames.lock().unwrap();
+            *active.entry(key.clone()).or_insert(0) += 1;
+        }
+        PeerLaneGuard {
+            _guard: guard,
+            key,
+            active_usernames: self.active_usernames.clone(),
+        }
+    }
+
+    pub fn busy_peers(&self) -> HashSet<String> {
+        self.active_usernames
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone)]
+pub struct TransferSnapshotHub {
+    rx: watch::Receiver<Arc<Vec<SlskdUserTransfers>>>,
+    active_transfers: Arc<AtomicUsize>,
+    wake: Arc<Notify>,
+}
+
+struct ActiveTransferGuard {
+    active_transfers: Arc<AtomicUsize>,
+}
+
+impl Drop for ActiveTransferGuard {
+    fn drop(&mut self) {
+        self.active_transfers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl TransferSnapshotHub {
+    pub fn spawn(
+        cfg: Arc<RwLock<AppConfig>>,
+        slskd_mgr: Arc<SlskdManager>,
+        search_limiter: SharedSearchLimiter,
+    ) -> Self {
+        let (tx, rx) = watch::channel(Arc::new(Vec::new()));
+        let active_transfers = Arc::new(AtomicUsize::new(0));
+        let wake = Arc::new(Notify::new());
+
+        let active_bg = active_transfers.clone();
+        let wake_bg = wake.clone();
+        tokio::spawn(async move {
+            loop {
+                if active_bg.load(Ordering::Acquire) == 0 {
+                    wake_bg.notified().await;
+                    continue;
+                }
+                if !slskd_mgr.is_paused() {
+                    let cfg_snap = cfg.read().unwrap().clone();
+                    if !cfg_snap.soulseek_username.is_empty() && !cfg_snap.soulseek_password.is_empty() {
+                        let client = SlskdClient::with_limiter(
+                            cfg_snap.slskd_port,
+                            cfg_snap.slskd_api_key,
+                            search_limiter.clone(),
+                        );
+                        if let Ok(list) = client.get_downloads().await {
+                            let _ = tx.send(Arc::new(list));
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+        });
+
+        Self {
+            rx,
+            active_transfers,
+            wake,
+        }
+    }
+
+    fn register_active(&self) -> (ActiveTransferGuard, watch::Receiver<Arc<Vec<SlskdUserTransfers>>>) {
+        let prev = self.active_transfers.fetch_add(1, Ordering::AcqRel);
+        if prev == 0 {
+            self.wake.notify_one();
+        }
+        (
+            ActiveTransferGuard {
+                active_transfers: self.active_transfers.clone(),
+            },
+            self.rx.clone(),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferTimeoutReason {
+    AbsoluteCap,
+    QueuedTooLong,
+    HandshakeStuck,
+    TooSlow,
+    Stalled,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_transfer_timeouts(
+    is_queued: bool,
+    bytes_transferred: i64,
+    started_elapsed: Duration,
+    active_since_elapsed: Option<Duration>,
+    low_speed_elapsed: Option<Duration>,
+    last_progress_elapsed: Duration,
+    has_later_free_slot: bool,
+    explicit_pick: bool,
+) -> Option<TransferTimeoutReason> {
+    if started_elapsed > Duration::from_secs(ABSOLUTE_TRANSFER_CAP_SECS) {
+        return Some(TransferTimeoutReason::AbsoluteCap);
+    }
+    if is_queued {
+        if !explicit_pick
+            && has_later_free_slot
+            && started_elapsed > Duration::from_secs(QUEUED_VS_FREE_TIMEOUT_SECS)
+        {
+            return Some(TransferTimeoutReason::QueuedTooLong);
+        }
+        let queued_limit = if explicit_pick {
+            QUEUED_TIMEOUT_EXPLICIT_SECS
+        } else {
+            QUEUED_TIMEOUT_AUTO_SECS
+        };
+        if started_elapsed > Duration::from_secs(queued_limit) {
+            return Some(TransferTimeoutReason::QueuedTooLong);
+        }
+        return None;
+    }
+
+    if bytes_transferred == 0 {
+        if active_since_elapsed
+            .map(|d| d > Duration::from_secs(HANDSHAKE_TIMEOUT_SECS))
+            .unwrap_or(false)
+        {
+            return Some(TransferTimeoutReason::HandshakeStuck);
+        }
+    }
+    if low_speed_elapsed
+        .map(|d| d > Duration::from_secs(LOW_SPEED_TIMEOUT_SECS))
+        .unwrap_or(false)
+    {
+        return Some(TransferTimeoutReason::TooSlow);
+    }
+    if bytes_transferred > 0 && last_progress_elapsed > Duration::from_secs(STALL_TIMEOUT_SECS) {
+        return Some(TransferTimeoutReason::Stalled);
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferFailureScope {
+    PeerWide,
+    SingleTrack,
+}
+
+fn disc_subdir_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:cd|disc|disk|d|lp|vinyl|side)\s*[-_.]?\s*(?:\d{1,2}|[a-d])(?:\s*[-_.:].*)?$")
+            .unwrap()
+    })
+}
+
+/// Normalizes multi-disc subdirectories (`CD1`, `CD2`, `Disc 1`, `Disk 2`, etc.) under their
+/// parent album directory so multi-disc albums from the same peer group into a single pack.
+pub fn normalize_album_pack_directory(dir: &str) -> String {
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    if let Some((parent, last)) = trimmed.rsplit_once(['\\', '/']) {
+        if !parent.is_empty() && disc_subdir_regex().is_match(last.trim()) {
+            return parent.to_string();
+        }
+    }
+    trimmed.to_string()
+}
 
 #[derive(Clone)]
 struct DynamicWorkerPool {
@@ -109,8 +343,12 @@ pub fn prefer_non_busy_peers(candidates: &mut Vec<RankedCandidate>, busy: &HashS
     candidates.sort_by(|a, b| {
         let a_tier = if a.is_fallback_match { 99u8 } else { a.quality_tier };
         let b_tier = if b.is_fallback_match { 99u8 } else { b.quality_tier };
-        let a_busy = u8::from(busy.contains(&a.username));
-        let b_busy = u8::from(busy.contains(&b.username));
+        let a_busy = u8::from(
+            busy.contains(&a.username) || busy.contains(&a.username.to_ascii_lowercase()),
+        );
+        let b_busy = u8::from(
+            busy.contains(&b.username) || busy.contains(&b.username.to_ascii_lowercase()),
+        );
         a_tier.cmp(&b_tier).then(a_busy.cmp(&b_busy))
     });
 }
@@ -174,32 +412,70 @@ pub fn apply_smart_19_8_policy(
 
 pub async fn recover_orphaned_jobs_on_startup(
     db: &Database,
+    cfg: &AppConfig,
+    slskd_mgr: &SlskdManager,
+    search_limiter: &SharedSearchLimiter,
     events: &broadcast::Sender<serde_json::Value>,
 ) {
-    let now = Utc::now().timestamp();
-    let recovered_ids: Vec<String> = db
-        .run(move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id FROM download_jobs
-                 WHERE status IN ('verifying', 'downloading', 'searching', 'importing')",
-            )?;
-            let ids: Vec<String> = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .flatten()
-                .collect();
-
-            if !ids.is_empty() {
-                conn.execute(
-                    "UPDATE download_jobs
-                     SET status = 'failed',
-                         progress = 0.0,
-                         speed_bps = 0,
-                         error_msg = 'Interrupted by restart — click Retry',
-                         updated_at = ?1
-                     WHERE status IN ('verifying', 'downloading', 'searching', 'importing')",
-                    params![now],
-                )?;
+    // Cancel any leftover non-terminal slskd transfers so restarted albums don't collide
+    if !slskd_mgr.is_paused()
+        && !cfg.soulseek_username.is_empty()
+        && !cfg.soulseek_password.is_empty()
+    {
+        let client = SlskdClient::with_limiter(
+            cfg.slskd_port,
+            cfg.slskd_api_key.clone(),
+            search_limiter.clone(),
+        );
+        if let Ok(list) = client.get_downloads().await {
+            let mut cancelled = 0usize;
+            for u in list {
+                for d in u.directories {
+                    for f in d.files {
+                        if classify_transfer_state(&f.state) == TransferPollOutcome::InProgress {
+                            client.cancel_download(&u.username, &f.id).await;
+                            cancelled += 1;
+                        }
+                    }
+                }
             }
+            if cancelled > 0 {
+                tracing::info!(
+                    "Startup recovery cancelled {} leftover non-terminal slskd transfer(s)",
+                    cancelled
+                );
+            }
+        }
+    }
+
+    let now = Utc::now().timestamp();
+    let (requeued, failed_imports): (usize, usize) = db
+        .run(move |conn| {
+            // Reset interrupted searching/downloading rows back to queued so albums auto-resume
+            let n_requeued = conn.execute(
+                "UPDATE download_jobs
+                 SET status = 'queued',
+                     progress = 0.0,
+                     speed_bps = 0,
+                     chosen_peer = CASE WHEN explicit_pick = 1 THEN chosen_peer ELSE NULL END,
+                     chosen_remote_path = CASE WHEN explicit_pick = 1 THEN chosen_remote_path ELSE NULL END,
+                     error_msg = NULL,
+                     updated_at = ?1
+                 WHERE status IN ('downloading', 'searching')",
+                params![now],
+            )?;
+
+            // Mid-import/verifying jobs stay failed so user can inspect or retry safely
+            let n_failed = conn.execute(
+                "UPDATE download_jobs
+                 SET status = 'failed',
+                     progress = 0.0,
+                     speed_bps = 0,
+                     error_msg = 'Interrupted during import — click Retry',
+                     updated_at = ?1
+                 WHERE status IN ('verifying', 'importing')",
+                params![now],
+            )?;
 
             // Clear any legacy .opus chosen_remote_path so retries pick supported codecs
             conn.execute(
@@ -213,19 +489,20 @@ pub async fn recover_orphaned_jobs_on_startup(
                 params![now],
             )?;
 
-            Ok(ids)
+            Ok((n_requeued, n_failed))
         })
         .await
-        .unwrap_or_default();
+        .unwrap_or((0, 0));
 
-    if !recovered_ids.is_empty() {
+    if requeued > 0 || failed_imports > 0 {
         tracing::warn!(
-            "Recovered {} orphaned in-flight download job(s) from previous session",
-            recovered_ids.len()
+            "Startup recovery: requeued {} interrupted searching/downloading job(s), marked {} mid-import job(s) failed",
+            requeued,
+            failed_imports
         );
         let _ = events.send(serde_json::json!({
             "type": "job_updated",
-            "data": { "recovered": recovered_ids.len() }
+            "data": { "recovered": requeued + failed_imports }
         }));
     }
 }
@@ -271,9 +548,19 @@ pub fn spawn_download_orchestrator(
     events: broadcast::Sender<serde_json::Value>,
 ) {
     tokio::spawn(async move {
-        recover_orphaned_jobs_on_startup(&db, &events).await;
+        {
+            let cfg_init = cfg.read().unwrap().clone();
+            recover_orphaned_jobs_on_startup(&db, &cfg_init, &slskd_mgr, &search_limiter, &events)
+                .await;
+        }
         let pool = DynamicWorkerPool::new(cfg.clone());
-        let active_peers: ActivePeers = Arc::new(Mutex::new(HashSet::new()));
+        let peers = PeerCoordinator::new();
+        let album_batch_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_ALBUM_BATCHES));
+        let snapshot_hub = TransferSnapshotHub::spawn(
+            cfg.clone(),
+            slskd_mgr.clone(),
+            search_limiter.clone(),
+        );
         let mut last_prune = Instant::now();
 
         loop {
@@ -322,16 +609,26 @@ pub fn spawn_download_orchestrator(
             }
 
             if batch.len() >= 2 && !cfg_snap.manual_source_selection {
+                // Gate active album batches with an explicit semaphore permit
+                let batch_permit = album_batch_sem
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("album batch semaphore closed");
                 let db_b = db.clone();
                 let cfg_b = cfg_snap.clone();
                 let lim_b = search_limiter.clone();
                 let ev_b = events.clone();
                 let pool_b = pool.clone();
-                let ap_b = active_peers.clone();
+                let peers_b = peers.clone();
+                let hub_b = snapshot_hub.clone();
                 tokio::spawn(async move {
+                    let _batch_permit = batch_permit;
                     let batch_ids: Vec<String> = batch.iter().map(|j| j.id.clone()).collect();
-                    if let Err(e) =
-                        process_album_batch(&db_b, &cfg_b, &lim_b, &ev_b, batch, pool_b, ap_b).await
+                    if let Err(e) = process_album_batch(
+                        &db_b, &cfg_b, &lim_b, &ev_b, batch, pool_b, peers_b, hub_b,
+                    )
+                    .await
                     {
                         let msg = format!("Album batch error: {}", e);
                         tracing::error!("{}", msg);
@@ -345,12 +642,15 @@ pub fn spawn_download_orchestrator(
                     let cfg_j = cfg_snap.clone();
                     let lim_j = search_limiter.clone();
                     let ev_j = events.clone();
-                    let ap_j = active_peers.clone();
+                    let peers_j = peers.clone();
+                    let hub_j = snapshot_hub.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
                         let jid = job.id.clone();
-                        if let Err(e) =
-                            process_single_job(&db_j, &cfg_j, &lim_j, &ev_j, job, &ap_j).await
+                        if let Err(e) = process_single_job(
+                            &db_j, &cfg_j, &lim_j, &ev_j, job, &peers_j, Some(&hub_j),
+                        )
+                        .await
                         {
                             let msg = format!("Download job error: {}", e);
                             tracing::error!("Job {} failed: {}", jid, msg);
@@ -543,7 +843,9 @@ pub async fn load_reputations(db: &Database) -> HashMap<String, PeerReputation> 
 
 pub const PEER_COOLDOWN_SECS: i64 = 30 * 60;
 
-async fn record_peer_outcome(
+/// Records peer transfer/forensics outcomes.
+/// Requires `>= 2` real remote rejections (or confirmed fake) before writing a cooldown.
+pub async fn record_peer_outcome(
     db: &Database,
     username: &str,
     speed_bps: i64,
@@ -553,11 +855,12 @@ async fn record_peer_outcome(
 ) {
     let user = username.to_string();
     let now = Utc::now().timestamp();
-    let cooldown_until = if rejected || fake {
+    let insert_cooldown_until = if fake {
         now + PEER_COOLDOWN_SECS
     } else {
         0
     };
+    let candidate_cooldown_until = now + PEER_COOLDOWN_SECS;
     let success = !fake && !stall && !rejected;
     let _ = db
         .run(move |conn| {
@@ -572,7 +875,9 @@ async fn record_peer_outcome(
                     reject_count = peer_reputation.reject_count + excluded.reject_count,
                     cooldown_until = CASE
                         WHEN excluded.completed_count > 0 THEN 0
-                        WHEN excluded.cooldown_until > peer_reputation.cooldown_until THEN excluded.cooldown_until
+                        WHEN excluded.fake_count > 0 THEN MAX(peer_reputation.cooldown_until, ?9)
+                        WHEN excluded.reject_count > 0 AND (peer_reputation.reject_count + excluded.reject_count) >= 2
+                            THEN MAX(peer_reputation.cooldown_until, ?9)
                         ELSE peer_reputation.cooldown_until
                     END,
                     last_seen = excluded.last_seen",
@@ -583,8 +888,9 @@ async fn record_peer_outcome(
                     if stall { 1 } else { 0 },
                     if fake { 1 } else { 0 },
                     if rejected { 1 } else { 0 },
-                    cooldown_until,
-                    now
+                    insert_cooldown_until,
+                    now,
+                    candidate_cooldown_until
                 ],
             )?;
             Ok(())
@@ -764,9 +1070,10 @@ pub fn select_best_album_pack_peers(
     reputations: &HashMap<String, PeerReputation>,
 ) -> (Vec<AlbumPackAssignment>, HashMap<String, (String, Vec<RankedCandidate>)>) {
     let mut per_job_ranked: HashMap<String, (String, Vec<RankedCandidate>)> = HashMap::new();
-    // (username, directory) -> job_id -> best candidate in that folder
+    // (username, normalized_album_directory) -> job_id -> best candidate in that folder
     struct FolderAcc {
         matched_jobs: HashMap<String, RankedCandidate>,
+        used_filenames: HashSet<String>,
         worst_tier: u8,
         fake_count: i64,
         has_free_slot: bool,
@@ -796,9 +1103,11 @@ pub fn select_best_album_pack_peers(
             if !is_auto_download_eligible(cand, &job.target_artist) {
                 continue;
             }
-            let key = (cand.username.clone(), cand.directory.clone());
+            let norm_dir = normalize_album_pack_directory(&cand.directory);
+            let key = (cand.username.clone(), norm_dir);
             let entry = packs.entry(key).or_insert_with(|| FolderAcc {
                 matched_jobs: HashMap::new(),
+                used_filenames: HashSet::new(),
                 worst_tier: cand.quality_tier,
                 fake_count: cand.peer_fake_count,
                 has_free_slot: cand.has_free_slot,
@@ -806,19 +1115,31 @@ pub fn select_best_album_pack_peers(
                 upload_speed_bps: cand.upload_speed_bps,
                 ceiling_label: ranked.swarm_ceiling_label.clone(),
             });
+            // Enforce strict 1:1 filename binding inside a pack
+            let already_bound_to_other_job = entry.used_filenames.contains(&cand.filename)
+                && entry
+                    .matched_jobs
+                    .get(&job.id)
+                    .map(|existing| existing.filename != cand.filename)
+                    .unwrap_or(true);
+            if already_bound_to_other_job {
+                continue;
+            }
             match entry.matched_jobs.get(&job.id) {
                 Some(existing) if existing.quality_tier <= cand.quality_tier => {}
-                _ => {
+                existing_opt => {
+                    if let Some(prev) = existing_opt {
+                        entry.used_filenames.remove(&prev.filename);
+                    }
                     entry.worst_tier = entry.worst_tier.max(cand.quality_tier);
+                    entry.used_filenames.insert(cand.filename.clone());
                     entry.matched_jobs.insert(job.id.clone(), cand.clone());
                 }
             }
         }
 
         let mut cands = ranked.candidates;
-        if cands.len() > 30 {
-            cands.truncate(30);
-        }
+        truncate_candidates_preserving_artist(&mut cands, 60);
         per_job_ranked.insert(job.id.clone(), (ranked.swarm_ceiling_label, cands));
     }
 
@@ -858,15 +1179,26 @@ pub fn select_best_album_pack_peers(
     (assignments, per_job_ranked)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_album_batch(
     db: &Database,
     cfg: &AppConfig,
     limiter: &SharedSearchLimiter,
     events: &broadcast::Sender<serde_json::Value>,
-    jobs: Vec<DownloadJob>,
+    mut jobs: Vec<DownloadJob>,
     pool: DynamicWorkerPool,
-    active_peers: ActivePeers,
+    peers: PeerCoordinator,
+    hub: TransferSnapshotHub,
 ) -> anyhow::Result<()> {
+    // Ensure deterministic (disc, track, created_at) draining order
+    jobs.sort_by_key(|j| {
+        (
+            j.target_disc_number.unwrap_or(1),
+            j.target_track_number.unwrap_or(999),
+            j.created_at,
+        )
+    });
+
     let client = SlskdClient::with_limiter(cfg.slskd_port, cfg.slskd_api_key.clone(), limiter.clone());
     let reps = load_reputations(db).await;
 
@@ -913,9 +1245,15 @@ async fn process_album_batch(
         &reps,
     );
 
-    let best_pack = packs.into_iter().next();
+    // Retain top 3 album packs for pack-level failover (packs[0] -> packs[1] -> packs[2])
+    let top_packs: Vec<AlbumPackAssignment> = packs.into_iter().take(3).collect();
     let bad_pack_peers: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
-    let mut handles = Vec::with_capacity(jobs.len());
+    let mut bg_handles = Vec::new();
+    let mut unmatched_jobs = Vec::new();
+
+    // Acquire 1 worker lane permit for the entire album pack drain so a 12-track album pinned
+    // to Peer A consumes 1 lane and drains Track 1 -> 2 -> ... -> N locally in order.
+    let lane_permit = pool.acquire().await;
 
     for job in jobs {
         let mut cands = Vec::new();
@@ -926,18 +1264,196 @@ async fn process_album_batch(
             cands = list;
         }
 
-        if let Some(pack) = &best_pack {
+        // Insert top healthy pack candidates at the front in pack priority order
+        {
             let bad = bad_pack_peers.lock().await;
-            if !bad.contains(&pack.username) {
-                if let Some(pack_cand) = pack.matched_jobs.get(&job.id) {
-                    cands.retain(|c| !(c.username == pack_cand.username && c.filename == pack_cand.filename));
-                    cands.insert(0, pack_cand.clone());
+            for pack in top_packs.iter().rev() {
+                if !bad.contains(&pack.username) {
+                    if let Some(pack_cand) = pack.matched_jobs.get(&job.id) {
+                        cands.retain(|c| {
+                            !(c.username == pack_cand.username && c.filename == pack_cand.filename)
+                        });
+                        cands.insert(0, pack_cand.clone());
+                    }
                 }
             }
         }
 
         truncate_candidates_preserving_artist(&mut cands, 60);
+        if !cands.is_empty() {
+            save_job_candidates(db, &job.id, &cands, &ceiling_label).await;
+        }
 
+        // Try draining this track from the currently active healthy album pack (packs[0..3])
+        let mut drained_via_pack = false;
+        for pack in &top_packs {
+            if bad_pack_peers.lock().await.contains(&pack.username) {
+                continue;
+            }
+            let Some(pack_cand) = pack.matched_jobs.get(&job.id).cloned() else {
+                continue;
+            };
+            if job.replace_local_track_id.is_some() && pack_cand.is_lossy {
+                continue;
+            }
+            if cfg.min_peer_speed_kbps > 0 {
+                let min_bps = (cfg.min_peer_speed_kbps * 1024) as i64;
+                if pack_cand.upload_speed_bps > 0 && pack_cand.upload_speed_bps < min_bps {
+                    continue;
+                }
+            }
+            // Re-evaluate live cooldown before starting pack transfer
+            let live_reps = load_reputations(db).await;
+            let now_ts = Utc::now().timestamp();
+            if live_reps
+                .get(&pack_cand.username)
+                .map(|r| r.cooldown_until > now_ts)
+                .unwrap_or(false)
+            {
+                bad_pack_peers.lock().await.insert(pack.username.clone());
+                continue;
+            }
+
+            let has_more_pack_or_cands = cands.len() > 1;
+            let has_later_free = cands
+                .iter()
+                .any(|c| c.username != pack_cand.username && c.has_free_slot && c.quality_tier <= 2);
+
+            let transfer_res = run_single_candidate_transfer(
+                db,
+                cfg,
+                events,
+                &client,
+                &job,
+                &pack_cand,
+                false,
+                has_more_pack_or_cands,
+                has_later_free,
+                &peers,
+                Some(&hub),
+            )
+            .await;
+
+            match transfer_res {
+                TransferPhaseOutcome::Downloaded(dl) => {
+                    // Peer lane is ALREADY released! Spawn DSP forensics/tagging/lyrics/DB import
+                    // in background and immediately advance to Track i+1 on the peer lane.
+                    drained_via_pack = true;
+                    let db_bg = db.clone();
+                    let cfg_bg = cfg.clone();
+                    let ev_bg = events.clone();
+                    let cl_bg = client.clone();
+                    let peers_bg = peers.clone();
+                    let hub_bg = hub.clone();
+                    let bad_bg = bad_pack_peers.clone();
+                    let job_bg = job.clone();
+                    let mut remaining_cands = filter_auto_download_candidates(&cands, &job.target_artist);
+                    remaining_cands.retain(|c| {
+                        !(c.username == pack_cand.username && c.filename == pack_cand.filename)
+                    });
+                    let pack_peer = pack.username.clone();
+
+                    bg_handles.push(tokio::spawn(async move {
+                        let post_res = postprocess_downloaded_file(
+                            &db_bg,
+                            &cfg_bg,
+                            &ev_bg,
+                            &job_bg,
+                            &dl,
+                            false,
+                            !remaining_cands.is_empty(),
+                            &mut HashSet::new(),
+                            &mut None,
+                        )
+                        .await;
+
+                        match post_res {
+                            Ok(PostProcessOutcome::Completed)
+                            | Ok(PostProcessOutcome::NeedsReview) => {}
+                            Ok(PostProcessOutcome::RetryCandidate { scope, reason }) => {
+                                if scope == TransferFailureScope::PeerWide {
+                                    // Confirmed fake lossless -> fail over remaining album tracks to packs[1]
+                                    bad_bg.lock().await.insert(pack_peer.clone());
+                                }
+                                let bad_snap = bad_bg.lock().await.clone();
+                                remaining_cands.retain(|c| !bad_snap.contains(&c.username));
+                                if !remaining_cands.is_empty() {
+                                    if let Err(e) = execute_job_with_candidates(
+                                        &db_bg,
+                                        &cfg_bg,
+                                        &ev_bg,
+                                        &cl_bg,
+                                        &job_bg,
+                                        remaining_cands,
+                                        false,
+                                        &peers_bg,
+                                        Some(&hub_bg),
+                                    )
+                                    .await
+                                    {
+                                        let msg = format!("Track failover error: {}", e);
+                                        mark_non_terminal_jobs_failed(
+                                            &db_bg,
+                                            &ev_bg,
+                                            &[job_bg.id.clone()],
+                                            &msg,
+                                        )
+                                        .await;
+                                    }
+                                } else {
+                                    mark_non_terminal_jobs_failed(
+                                        &db_bg,
+                                        &ev_bg,
+                                        &[job_bg.id.clone()],
+                                        &reason,
+                                    )
+                                    .await;
+                                }
+                            }
+                            Err(e) => {
+                                let msg = format!("Post-processing error: {}", e);
+                                mark_non_terminal_jobs_failed(
+                                    &db_bg,
+                                    &ev_bg,
+                                    &[job_bg.id.clone()],
+                                    &msg,
+                                )
+                                .await;
+                            }
+                        }
+                    }));
+                    break;
+                }
+                TransferPhaseOutcome::AbortedByUser => {
+                    drained_via_pack = true;
+                    break;
+                }
+                TransferPhaseOutcome::RateLimitedExhausted(_) => {
+                    // Local slskd 429 contention: NEVER mark peer bad or poison reputation
+                    break;
+                }
+                TransferPhaseOutcome::Failed { scope, .. } => {
+                    if scope == TransferFailureScope::PeerWide {
+                        // Move this track and all remaining album tracks together to packs[1]
+                        bad_pack_peers.lock().await.insert(pack.username.clone());
+                        continue;
+                    } else {
+                        // Single-track failure: do NOT poison the pack peer; fall back per-track
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !drained_via_pack {
+            unmatched_jobs.push((job, cands));
+        }
+    }
+
+    // Release the album's transfer lane permit before waiting on stragglers/post-processing
+    drop(lane_permit);
+
+    for (job, cands) in unmatched_jobs {
         let permit = pool.acquire().await;
         let db_j = db.clone();
         let cfg_j = cfg.clone();
@@ -945,31 +1461,36 @@ async fn process_album_batch(
         let ev_j = events.clone();
         let cl_j = client.clone();
         let bad_j = bad_pack_peers.clone();
-        let ap_j = active_peers.clone();
+        let peers_j = peers.clone();
+        let hub_j = hub.clone();
 
-        handles.push(tokio::spawn(async move {
+        bg_handles.push(tokio::spawn(async move {
             let _permit = permit;
             let jid = job.id.clone();
             let res: anyhow::Result<()> = async {
                 if !cands.is_empty() {
-                    save_job_candidates(&db_j, &job.id, &cands, &ceiling_label).await;
                     let mut strong = filter_auto_download_candidates(&cands, &job.target_artist);
                     {
                         let bad = bad_j.lock().await;
                         strong.retain(|c| !bad.contains(&c.username));
                     }
                     if !strong.is_empty() {
-                        let failed_peer = execute_job_with_candidates(
-                            &db_j, &cfg_j, &ev_j, &cl_j, &job, strong, false, &ap_j,
+                        let _ = execute_job_with_candidates(
+                            &db_j,
+                            &cfg_j,
+                            &ev_j,
+                            &cl_j,
+                            &job,
+                            strong,
+                            false,
+                            &peers_j,
+                            Some(&hub_j),
                         )
                         .await?;
-                        if let Some(fp) = failed_peer {
-                            bad_j.lock().await.insert(fp);
-                        }
                         return Ok(());
                     }
                 }
-                process_single_job(&db_j, &cfg_j, &lim_j, &ev_j, job, &ap_j).await
+                process_single_job(&db_j, &cfg_j, &lim_j, &ev_j, job, &peers_j, Some(&hub_j)).await
             }
             .await;
 
@@ -981,7 +1502,7 @@ async fn process_album_batch(
         }));
     }
 
-    for h in handles {
+    for h in bg_handles {
         let _ = h.await;
     }
 
@@ -994,7 +1515,8 @@ async fn process_single_job(
     limiter: &SharedSearchLimiter,
     events: &broadcast::Sender<serde_json::Value>,
     job: DownloadJob,
-    active_peers: &ActivePeers,
+    peers: &PeerCoordinator,
+    hub: Option<&TransferSnapshotHub>,
 ) -> anyhow::Result<()> {
     let client = SlskdClient::with_limiter(cfg.slskd_port, cfg.slskd_api_key.clone(), limiter.clone());
 
@@ -1131,35 +1653,875 @@ async fn process_single_job(
         &job,
         exec_candidates,
         explicit_pick,
-        active_peers,
+        peers,
+        hub,
     )
     .await?;
     Ok(())
 }
 
-enum CandidateAttemptOutcome {
-    Continue,
-    Break,
-    Return(Option<String>),
+struct DownloadedStagingFile {
+    cand: RankedCandidate,
+    local_path: PathBuf,
+}
+
+enum TransferPhaseOutcome {
+    Downloaded(DownloadedStagingFile),
+    Failed {
+        scope: TransferFailureScope,
+        reason: String,
+    },
+    AbortedByUser,
+    RateLimitedExhausted(String),
+}
+
+enum PostProcessOutcome {
+    Completed,
+    NeedsReview,
+    RetryCandidate {
+        scope: TransferFailureScope,
+        reason: String,
+    },
+}
+
+fn find_matching_transfer(
+    list: &[SlskdUserTransfers],
+    username: &str,
+    filename: &str,
+    active_transfer_id: Option<&str>,
+    pre_existing_ids: &HashSet<String>,
+) -> Option<SlskdTransferFile> {
+    if let Some(target_id) = active_transfer_id {
+        for u in list {
+            if u.username == username {
+                for d in &u.directories {
+                    for f in &d.files {
+                        if f.id == target_id {
+                            return Some(f.clone());
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    let mut fallback_terminal: Option<SlskdTransferFile> = None;
+    for u in list {
+        if u.username == username {
+            for d in &u.directories {
+                for f in &d.files {
+                    if f.filename == filename && !pre_existing_ids.contains(&f.id) {
+                        if classify_transfer_state(&f.state) == TransferPollOutcome::InProgress {
+                            return Some(f.clone());
+                        }
+                        fallback_terminal = Some(f.clone());
+                    }
+                }
+            }
+        }
+    }
+    fallback_terminal
+}
+
+/// Runs a single candidate's `slskd` download transfer while holding the per-peer serialized lane.
+/// Releases the peer lane immediately on return (before DSP forensics/tagging/lyrics/DB import).
+#[allow(clippy::too_many_arguments)]
+async fn run_single_candidate_transfer(
+    db: &Database,
+    cfg: &AppConfig,
+    events: &broadcast::Sender<serde_json::Value>,
+    client: &SlskdClient,
+    job: &DownloadJob,
+    cand: &RankedCandidate,
+    explicit_pick: bool,
+    has_more_candidates: bool,
+    has_later_free_slot: bool,
+    peers: &PeerCoordinator,
+    hub: Option<&TransferSnapshotHub>,
+) -> TransferPhaseOutcome {
+    let _lane_guard = peers.acquire_lane(&cand.username).await;
+
+    update_job_status(
+        db,
+        events,
+        &job.id,
+        "downloading",
+        0.0,
+        0,
+        Some(&cand.username),
+        Some(&cand.filename),
+        None,
+    )
+    .await;
+
+    // Clear any pre-existing terminal transfer for (username, filename) so we don't match
+    // retained slskd history from earlier attempts.
+    let pre_existing_ids = client
+        .clear_terminal_transfers_for_file(&cand.username, &cand.filename)
+        .await;
+
+    let transfer_started_sys = SystemTime::now()
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+
+    // Enqueue with bounded backoff on local slskd HTTP 429 (ZERO peer_reputation poisoning)
+    let backoff_ms = [500u64, 1000, 2000, 3000, 4000];
+    let mut active_transfer_id: Option<String> = None;
+    let mut enqueue_ok = false;
+
+    for attempt in 0..=backoff_ms.len() {
+        match client
+            .enqueue_download(&cand.username, &cand.filename, cand.size)
+            .await
+        {
+            Ok(opt_id) => {
+                active_transfer_id = opt_id;
+                enqueue_ok = true;
+                break;
+            }
+            Err(SlskdEnqueueError::RateLimited429(msg)) => {
+                if attempt < backoff_ms.len() {
+                    tracing::debug!(
+                        "slskd 429 enqueueing {} from {} (attempt {}), backing off {}ms",
+                        cand.filename,
+                        cand.username,
+                        attempt + 1,
+                        backoff_ms[attempt]
+                    );
+                    tokio::time::sleep(Duration::from_millis(backoff_ms[attempt])).await;
+                    continue;
+                }
+                tracing::warn!(
+                    "slskd 429 persisted after retries for {} from {} — not poisoning peer reputation",
+                    cand.filename,
+                    cand.username
+                );
+                return TransferPhaseOutcome::RateLimitedExhausted(msg);
+            }
+            Err(SlskdEnqueueError::DaemonError(msg)) => {
+                if attempt == 0 {
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                    continue;
+                }
+                tracing::warn!(
+                    "slskd daemon error enqueueing {} from {}: {} — not poisoning peer reputation",
+                    cand.filename,
+                    cand.username,
+                    msg
+                );
+                return TransferPhaseOutcome::RateLimitedExhausted(msg);
+            }
+            Err(SlskdEnqueueError::RemoteRejected(msg)) => {
+                let reason = format!("Peer {} rejected: {}", cand.username, msg);
+                record_peer_outcome(db, &cand.username, 0, false, false, true).await;
+                if has_more_candidates && !explicit_pick {
+                    update_job_status(
+                        db,
+                        events,
+                        &job.id,
+                        "searching",
+                        0.0,
+                        0,
+                        Some(&cand.username),
+                        Some(&cand.filename),
+                        Some(&reason),
+                    )
+                    .await;
+                }
+                return TransferPhaseOutcome::Failed {
+                    scope: TransferFailureScope::PeerWide,
+                    reason,
+                };
+            }
+        }
+    }
+
+    if !enqueue_ok {
+        return TransferPhaseOutcome::RateLimitedExhausted("slskd busy".to_string());
+    }
+
+    let started = Instant::now();
+    let mut active_since: Option<Instant> = None;
+    let mut last_progress_time = Instant::now();
+    let mut low_speed_since: Option<Instant> = None;
+    let mut last_bytes = 0i64;
+    let mut last_db_progress = -1.0_f64;
+    let mut last_db_speed = -1_i64;
+    let mut last_db_write = Instant::now() - Duration::from_secs(10);
+    let completed_tf_size: i64;
+
+    let mut hub_sub = hub.map(|h| h.register_active());
+
+    loop {
+        let list_arc: Arc<Vec<SlskdUserTransfers>> = if let Some((_, ref mut snap_rx)) = hub_sub {
+            let _ = tokio::time::timeout(Duration::from_millis(2000), snap_rx.changed()).await;
+            snap_rx.borrow_and_update().clone()
+        } else {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            Arc::new(client.get_downloads().await.unwrap_or_default())
+        };
+
+        // Abort immediately if user clicked Pick Source, Next Peer, or Cancel
+        let job_id_chk = job.id.clone();
+        let current_db_state: Option<(String, Option<String>, Option<String>)> = db
+            .run(move |conn| {
+                let row = conn.query_row(
+                    "SELECT status, chosen_peer, chosen_remote_path FROM download_jobs WHERE id = ?1",
+                    params![job_id_chk],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                );
+                Ok(row.ok())
+            })
+            .await
+            .unwrap_or(None);
+
+        let still_mine = match current_db_state {
+            Some((st, cp, crp)) => {
+                st == "downloading"
+                    && cp.as_deref() == Some(cand.username.as_str())
+                    && crp.as_deref() == Some(cand.filename.as_str())
+            }
+            None => false,
+        };
+
+        let matched_file = find_matching_transfer(
+            &list_arc,
+            &cand.username,
+            &cand.filename,
+            active_transfer_id.as_deref(),
+            &pre_existing_ids,
+        );
+
+        if !still_mine {
+            if let Some(tf) = matched_file {
+                client.cancel_download(&cand.username, &tf.id).await;
+            } else if let Some(ref tid) = active_transfer_id {
+                client.cancel_download(&cand.username, tid).await;
+            }
+            return TransferPhaseOutcome::AbortedByUser;
+        }
+
+        let Some(tf) = matched_file else {
+            if started.elapsed() > Duration::from_secs(30) {
+                let reason = format!("Peer {} transfer disappeared / timed out", cand.username);
+                record_peer_outcome(db, &cand.username, 0, false, false, true).await;
+                if has_more_candidates && !explicit_pick {
+                    update_job_status(
+                        db,
+                        events,
+                        &job.id,
+                        "searching",
+                        0.0,
+                        0,
+                        Some(&cand.username),
+                        Some(&cand.filename),
+                        Some(&reason),
+                    )
+                    .await;
+                }
+                return TransferPhaseOutcome::Failed {
+                    scope: TransferFailureScope::PeerWide,
+                    reason,
+                };
+            }
+            continue;
+        };
+
+        if active_transfer_id.is_none() {
+            active_transfer_id = Some(tf.id.clone());
+        }
+        let transfer_id = tf.id.clone();
+
+        let st_lower = tf.state.to_ascii_lowercase();
+        let speed = tf.average_speed as i64;
+
+        // Write SQLite progress only on meaningful deltas
+        let meaningful_delta = (tf.percent_complete - last_db_progress).abs() >= 1.0
+            || (speed - last_db_speed).abs() >= 50_000
+            || last_db_write.elapsed() >= Duration::from_secs(5);
+        if meaningful_delta {
+            last_db_progress = tf.percent_complete;
+            last_db_speed = speed;
+            last_db_write = Instant::now();
+            update_job_status(
+                db,
+                events,
+                &job.id,
+                "downloading",
+                tf.percent_complete,
+                speed,
+                Some(&cand.username),
+                Some(&cand.filename),
+                None,
+            )
+            .await;
+        }
+
+        match classify_transfer_state(&tf.state) {
+            TransferPollOutcome::Succeeded => {
+                completed_tf_size = tf.size;
+                break;
+            }
+            TransferPollOutcome::Failed => {
+                let reason = format!("Peer {} failed ({})", cand.username, tf.state);
+                record_peer_outcome(db, &cand.username, 0, false, false, true).await;
+                if has_more_candidates && !explicit_pick {
+                    update_job_status(
+                        db,
+                        events,
+                        &job.id,
+                        "searching",
+                        0.0,
+                        0,
+                        Some(&cand.username),
+                        Some(&cand.filename),
+                        Some(&reason),
+                    )
+                    .await;
+                }
+                return TransferPhaseOutcome::Failed {
+                    scope: TransferFailureScope::PeerWide,
+                    reason,
+                };
+            }
+            TransferPollOutcome::InProgress => {}
+        }
+
+        if tf.bytes_transferred > last_bytes {
+            last_bytes = tf.bytes_transferred;
+            last_progress_time = Instant::now();
+        }
+
+        let is_queued = st_lower.contains("queued");
+        if is_queued {
+            active_since = None;
+            low_speed_since = None;
+        } else {
+            active_since.get_or_insert_with(Instant::now);
+            if tf.bytes_transferred > 0 {
+                if speed < 20_480 {
+                    low_speed_since.get_or_insert_with(Instant::now);
+                } else {
+                    low_speed_since = None;
+                }
+            } else {
+                low_speed_since = None;
+            }
+        }
+
+        if let Some(timeout_reason) = evaluate_transfer_timeouts(
+            is_queued,
+            tf.bytes_transferred,
+            started.elapsed(),
+            active_since.map(|t| t.elapsed()),
+            low_speed_since.map(|t| t.elapsed()),
+            last_progress_time.elapsed(),
+            has_later_free_slot,
+            explicit_pick,
+        ) {
+            let reason = match timeout_reason {
+                TransferTimeoutReason::AbsoluteCap => {
+                    format!("Peer {} exceeded 15-minute transfer cap, switching peer", cand.username)
+                }
+                TransferTimeoutReason::QueuedTooLong => {
+                    format!("Peer {} queued too long, switching peer", cand.username)
+                }
+                TransferTimeoutReason::HandshakeStuck => {
+                    format!("Peer {} stuck at 0 bytes (no data), switching peer", cand.username)
+                }
+                TransferTimeoutReason::TooSlow => {
+                    format!("Peer {} too slow (<20 KB/s), switching peer", cand.username)
+                }
+                TransferTimeoutReason::Stalled => {
+                    format!("Peer {} stalled, switching peer", cand.username)
+                }
+            };
+            client.cancel_download(&cand.username, &transfer_id).await;
+            record_peer_outcome(db, &cand.username, speed, false, true, false).await;
+            if has_more_candidates && !explicit_pick {
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some(&reason),
+                )
+                .await;
+            }
+            return TransferPhaseOutcome::Failed {
+                scope: TransferFailureScope::PeerWide,
+                reason,
+            };
+        }
+    }
+
+    // Transfer succeeded: locate staging file using tf.size + mtime >= started
+    let expected_size = if completed_tf_size > 0 {
+        completed_tf_size
+    } else {
+        cand.size
+    };
+    let staging_root = slskd_staging_complete_dir();
+    let legacy_root = incoming_dir(Path::new(&cfg.library_path)).join("slskd");
+    let local_dl_path = locate_downloaded_file(
+        &staging_root,
+        &cand.filename,
+        expected_size,
+        Some(transfer_started_sys),
+    )
+    .or_else(|| {
+        locate_downloaded_file(
+            &legacy_root,
+            &cand.filename,
+            expected_size,
+            Some(transfer_started_sys),
+        )
+    });
+
+    match local_dl_path {
+        Some(local_path) => TransferPhaseOutcome::Downloaded(DownloadedStagingFile {
+            cand: cand.clone(),
+            local_path,
+        }),
+        None => {
+            let reason = format!("Downloaded file from {} missing on disk", cand.username);
+            record_peer_outcome(db, &cand.username, 0, false, true, false).await;
+            TransferPhaseOutcome::Failed {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            }
+        }
+    }
+}
+
+/// Runs DSP forensics, embedded identity check, tagging, lyrics, and library DB import
+/// AFTER the peer transfer lane has already been released.
+#[allow(clippy::too_many_arguments)]
+async fn postprocess_downloaded_file(
+    db: &Database,
+    cfg: &AppConfig,
+    events: &broadcast::Sender<serde_json::Value>,
+    job: &DownloadJob,
+    dl: &DownloadedStagingFile,
+    explicit_pick: bool,
+    has_more_candidates: bool,
+    cutoff_19_8_peers: &mut HashSet<String>,
+    deferred_19_8_suspect: &mut Option<(RankedCandidate, PathBuf, ForensicsReport, Option<String>)>,
+) -> anyhow::Result<PostProcessOutcome> {
+    let cand = &dl.cand;
+    let local_dl_path = &dl.local_path;
+
+    update_job_status(
+        db,
+        events,
+        &job.id,
+        "verifying",
+        100.0,
+        0,
+        Some(&cand.username),
+        Some(&cand.filename),
+        None,
+    )
+    .await;
+
+    let path_for_dsp = local_dl_path.clone();
+    let report_res = tokio::time::timeout(
+        Duration::from_secs(20),
+        tokio::task::spawn_blocking(move || audit_audio_file(&path_for_dsp)),
+    )
+    .await;
+    let mut report = match report_res {
+        Ok(Ok(Ok(rep))) => rep,
+        Err(_elapsed) => {
+            let reason = format!(
+                "DSP verification timed out after 20s for {} ({}) — switching peer",
+                cand.username, cand.codec
+            );
+            tracing::warn!("{}", reason);
+            let _ = std::fs::remove_file(local_dl_path);
+            record_peer_outcome(db, &cand.username, 0, false, true, false).await;
+            if has_more_candidates && !explicit_pick {
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some(&reason),
+                )
+                .await;
+            }
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+        Ok(Ok(Err(e))) => {
+            let reason = format!("Unsupported/corrupt audio decode ({}): {}", cand.codec, e);
+            tracing::warn!(
+                "DSP audit failed for {} ({}): {}",
+                cand.username,
+                cand.filename,
+                reason
+            );
+            let _ = std::fs::remove_file(local_dl_path);
+            if has_more_candidates && !explicit_pick {
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some(&reason),
+                )
+                .await;
+            }
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+        Ok(Err(e)) => {
+            let reason = format!("DSP worker error: {}", e);
+            let _ = std::fs::remove_file(local_dl_path);
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+    };
+
+    // Enforce lossless replacement for lossy-upgrade hunt jobs
+    if job.replace_local_track_id.is_some()
+        && !matches!(
+            report.codec.to_ascii_lowercase().as_str(),
+            "flac" | "wav" | "alac" | "aiff"
+        )
+    {
+        let _ = std::fs::remove_file(local_dl_path);
+        let reason = format!(
+            "Lossy upgrade requires lossless audio (got {}) — switching peer",
+            report.codec.to_uppercase()
+        );
+        record_peer_outcome(db, &cand.username, 0, true, false, false).await;
+        return Ok(PostProcessOutcome::RetryCandidate {
+            scope: TransferFailureScope::PeerWide,
+            reason,
+        });
+    }
+
+    if is_19_8khz_suspect_flac(&report) {
+        cutoff_19_8_peers.insert(cand.username.clone());
+        if !explicit_pick {
+            apply_smart_19_8_policy(&mut report, &cfg.forensics_mode, cutoff_19_8_peers.len());
+        }
+    }
+
+    let report_json = serde_json::to_string(&report).ok();
+
+    db.run({
+        let id = job.id.clone();
+        let rj = report_json.clone();
+        let sp = local_dl_path.to_string_lossy().to_string();
+        move |conn| {
+            conn.execute(
+                "UPDATE download_jobs SET forensics_json = ?2, staging_path = ?3 WHERE id = ?1",
+                params![id, rj, sp],
+            )?;
+            Ok(())
+        }
+    })
+    .await?;
+
+    match report.verdict {
+        VerdictKind::Fail => {
+            let _ = std::fs::remove_file(local_dl_path);
+            let reason = report
+                .reason
+                .clone()
+                .unwrap_or_else(|| "DSP forensics failed (fake lossless)".to_string());
+            record_peer_outcome(db, &cand.username, 0, true, false, false).await;
+            update_job_status(
+                db,
+                events,
+                &job.id,
+                "searching",
+                0.0,
+                0,
+                Some(&cand.username),
+                Some(&cand.filename),
+                Some(&reason),
+            )
+            .await;
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::PeerWide,
+                reason,
+            });
+        }
+        VerdictKind::Suspect => {
+            if should_defer_19_8_suspect_for_consensus(
+                &report,
+                &cfg.forensics_mode,
+                explicit_pick,
+                has_more_candidates,
+                cutoff_19_8_peers.len(),
+            ) {
+                if deferred_19_8_suspect.is_none() {
+                    *deferred_19_8_suspect = Some((
+                        cand.clone(),
+                        local_dl_path.clone(),
+                        report.clone(),
+                        report_json.clone(),
+                    ));
+                }
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some("19.8 kHz cutoff (no MD5) — verifying against a 2nd peer"),
+                )
+                .await;
+                return Ok(PostProcessOutcome::RetryCandidate {
+                    scope: TransferFailureScope::SingleTrack,
+                    reason: "19.8 kHz cutoff — checking 2nd peer".to_string(),
+                });
+            }
+            if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
+                if prev_path != *local_dl_path {
+                    let _ = std::fs::remove_file(prev_path);
+                }
+            }
+            update_job_status(
+                db,
+                events,
+                &job.id,
+                "needs_review",
+                100.0,
+                0,
+                Some(&cand.username),
+                Some(&cand.filename),
+                report.reason.as_deref(),
+            )
+            .await;
+            return Ok(PostProcessOutcome::NeedsReview);
+        }
+        VerdictKind::Pass => {
+            if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
+                if prev_path != *local_dl_path {
+                    let _ = std::fs::remove_file(prev_path);
+                }
+            }
+        }
+    }
+
+    // Post-download embedded tag identity gate (single-track scoped; does not poison peer pack)
+    if !explicit_pick {
+        let id_path = local_dl_path.clone();
+        let embedded =
+            tokio::task::spawn_blocking(move || read_embedded_identity(&id_path)).await?;
+        if let IdentityVerdict::Mismatch(reason) = verify_embedded_identity(
+            &embedded,
+            &job.target_artist,
+            &job.target_track,
+            job.target_isrc.as_deref(),
+        ) {
+            tracing::warn!(
+                "{} (peer={}, remote={})",
+                reason,
+                cand.username,
+                cand.filename
+            );
+            let _ = std::fs::remove_file(local_dl_path);
+            if has_more_candidates {
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some(&reason),
+                )
+                .await;
+            }
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+    }
+
+    update_job_status(
+        db,
+        events,
+        &job.id,
+        "importing",
+        100.0,
+        0,
+        Some(&cand.username),
+        Some(&cand.filename),
+        None,
+    )
+    .await;
+
+    let imported_dest = match tag_and_import_file(
+        cfg,
+        db,
+        local_dl_path,
+        ImportMetadata {
+            artist: job.target_artist.clone(),
+            album: job.target_album.clone(),
+            title: job.target_track.clone(),
+            track_number: job.target_track_number.map(|n| n as u32),
+            disc_number: job.target_disc_number.map(|n| n as u32),
+            isrc: job.target_isrc.clone(),
+            cover_url: job.cover_url.clone(),
+            replace_local_track_id: job.replace_local_track_id,
+        },
+        &report,
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            let reason = format!("Import failed: {}", e);
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+    };
+
+    if cfg.fetch_lyrics_on_import {
+        let _ = fetch_and_save_lyrics_if_missing(
+            &imported_dest,
+            &job.target_artist,
+            &job.target_track,
+            &job.target_album,
+            job.target_duration_ms,
+        )
+        .await;
+    }
+
+    let imported_path_str = imported_dest.to_string_lossy().to_string();
+    let _ = db
+        .run({
+            let jid = job.id.clone();
+            let ip = imported_path_str.clone();
+            let sp = cand.username.clone();
+            let srp = cand.filename.clone();
+            let art = job.target_artist.clone();
+            let alb = job.target_album.clone();
+            let trk = job.target_track.clone();
+            let now = Utc::now().timestamp();
+            move |conn| {
+                conn.execute(
+                    "UPDATE download_jobs SET imported_path = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![jid, ip, now],
+                )?;
+                conn.execute(
+                    "INSERT INTO import_history (job_id, imported_path, source_peer, source_remote_path, target_artist, target_album, target_track, imported_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![jid, ip, sp, srp, art, alb, trk, now],
+                )?;
+                Ok(())
+            }
+        })
+        .await;
+
+    record_peer_outcome(db, &cand.username, cand.upload_speed_bps, false, false, false).await;
+    update_job_status(
+        db,
+        events,
+        &job.id,
+        "completed",
+        100.0,
+        0,
+        Some(&cand.username),
+        Some(&cand.filename),
+        None,
+    )
+    .await;
+    let audit_override = Some((
+        report.recommended_quality_tier().to_string(),
+        report_json.clone(),
+    ));
+    if upsert_single_local_file(
+        db.clone(),
+        cfg.clone(),
+        imported_dest,
+        job.replace_local_track_id,
+        audit_override,
+        events.clone(),
+    )
+    .await
+    .ok()
+    .flatten()
+    .is_none()
+    {
+        let _ = scan_library(db.clone(), cfg.clone(), events.clone()).await;
+    }
+    remove_imported_track_from_missing_cache(
+        db,
+        job.catalog_track_id.as_deref(),
+        job.catalog_album_id.as_deref(),
+        &job.target_artist,
+        &job.target_album,
+        &job.target_track,
+    )
+    .await;
+    let _ = events.send(serde_json::json!({ "type": "import_complete", "data": { "id": job.id } }));
+    Ok(PostProcessOutcome::Completed)
 }
 
 /// Executes candidate failover + transfer + DSP forensics + import.
-/// Returns `Ok(Some(first_failed_peer))` if candidate[0] failed/was fake (so album pack can drop it).
+/// Returns `Ok(Some(first_failed_peer))` if candidate[0] failed with a peer-wide failure.
+#[allow(clippy::too_many_arguments)]
 async fn execute_job_with_candidates(
     db: &Database,
     cfg: &AppConfig,
     events: &broadcast::Sender<serde_json::Value>,
     client: &SlskdClient,
     job: &DownloadJob,
-    candidates: Vec<RankedCandidate>,
+    mut candidates: Vec<RankedCandidate>,
     explicit_pick: bool,
-    active_peers: &ActivePeers,
+    peers: &PeerCoordinator,
+    hub: Option<&TransferSnapshotHub>,
 ) -> anyhow::Result<Option<String>> {
-    let mut candidates = if explicit_pick {
-        candidates
-    } else {
-        filter_auto_download_candidates(&candidates, &job.target_artist)
-    };
+    // Re-evaluate `peer_on_cooldown` against live `peer_reputation` at execution time
+    if !explicit_pick {
+        let live_reps = load_reputations(db).await;
+        let now_ts = Utc::now().timestamp();
+        for c in &mut candidates {
+            if let Some(rep) = live_reps.get(&c.username) {
+                c.peer_on_cooldown = rep.cooldown_until > now_ts;
+                c.peer_fake_count = rep.fake_count;
+                c.peer_reject_count = rep.reject_count;
+            } else {
+                c.peer_on_cooldown = false;
+            }
+        }
+        candidates = filter_auto_download_candidates(&candidates, &job.target_artist);
+    }
+
     if !explicit_pick && job.replace_local_track_id.is_some() {
         // Lossy upgrade hunt strictly requires verified lossless replacements
         candidates.retain(|c| !c.is_lossy);
@@ -1188,7 +2550,7 @@ async fn execute_job_with_candidates(
     }
 
     if !explicit_pick {
-        let busy = active_peers.lock().await.clone();
+        let busy = peers.busy_peers();
         prefer_non_busy_peers(&mut candidates, &busy);
     }
 
@@ -1201,645 +2563,99 @@ async fn execute_job_with_candidates(
 
     for idx in 0..max_tries {
         let cand = candidates[idx].clone();
+        // Re-check live cooldown before each candidate attempt (non-explicit)
+        if !explicit_pick {
+            let live_reps = load_reputations(db).await;
+            let now_ts = Utc::now().timestamp();
+            if live_reps
+                .get(&cand.username)
+                .map(|r| r.cooldown_until > now_ts)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+        }
+
         let has_more_candidates = idx + 1 < max_tries;
         let has_later_free_slot = candidates[idx + 1..max_tries]
             .iter()
             .any(|c| c.has_free_slot && c.quality_tier <= 2);
 
-        {
-            active_peers.lock().await.insert(cand.username.clone());
-        }
-
-        let attempt_res: anyhow::Result<CandidateAttemptOutcome> = async {
-
-        update_job_status(
+        let transfer_outcome = run_single_candidate_transfer(
             db,
+            cfg,
             events,
-            &job.id,
-            "downloading",
-            0.0,
-            0,
-            Some(&cand.username),
-            Some(&cand.filename),
-            None,
+            client,
+            job,
+            &cand,
+            explicit_pick,
+            has_more_candidates,
+            has_later_free_slot,
+            peers,
+            hub,
         )
         .await;
 
-        if let Err(e) = client
-            .enqueue_download(&cand.username, &cand.filename, cand.size)
-            .await
+        let dl = match transfer_outcome {
+            TransferPhaseOutcome::Downloaded(dl) => dl,
+            TransferPhaseOutcome::AbortedByUser => return Ok(first_cand_failed_peer),
+            TransferPhaseOutcome::RateLimitedExhausted(msg) => {
+                // Local slskd 429 contention: never mark peer bad, never poison reputation,
+                // and for explicit_pick re-queue gently instead of marking failed!
+                if explicit_pick {
+                    update_job_status(
+                        db,
+                        events,
+                        &job.id,
+                        "queued",
+                        0.0,
+                        0,
+                        Some(&cand.username),
+                        Some(&cand.filename),
+                        Some("Soulseek engine busy (429) — retrying shortly"),
+                    )
+                    .await;
+                    return Ok(None);
+                }
+                last_error = Some(format!("Soulseek engine busy: {}", msg));
+                continue;
+            }
+            TransferPhaseOutcome::Failed { scope, reason } => {
+                if idx == 0 && scope == TransferFailureScope::PeerWide {
+                    first_cand_failed_peer = Some(cand.username.clone());
+                }
+                last_error = Some(reason);
+                continue;
+            }
+        };
+
+        // Peer lane is ALREADY released here — run DSP forensics, tagging, lyrics, DB import
+        match postprocess_downloaded_file(
+            db,
+            cfg,
+            events,
+            job,
+            &dl,
+            explicit_pick,
+            has_more_candidates,
+            &mut cutoff_19_8_peers,
+            &mut deferred_19_8_suspect,
+        )
+        .await?
         {
-            if idx == 0 {
-                first_cand_failed_peer = Some(cand.username.clone());
+            PostProcessOutcome::Completed | PostProcessOutcome::NeedsReview => {
+                return Ok(first_cand_failed_peer);
             }
-            let msg = format!("Peer {} rejected: {}", cand.username, e);
-            last_error = Some(msg.clone());
-            record_peer_outcome(db, &cand.username, 0, false, false, true).await;
-            update_job_status(
-                db,
-                events,
-                &job.id,
-                if explicit_pick || !has_more_candidates {
-                    "failed"
-                } else {
-                    "searching"
-                },
-                0.0,
-                0,
-                Some(&cand.username),
-                Some(&cand.filename),
-                Some(&msg),
-            )
-            .await;
-            return Ok(CandidateAttemptOutcome::Continue);
-        }
-
-        let started = Instant::now();
-        let mut last_progress_time = Instant::now();
-        let mut low_speed_since: Option<Instant> = None;
-        let mut last_bytes = 0i64;
-        let mut completed_ok = false;
-
-        loop {
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-
-            // Abort immediately if user clicked Pick Source, Next Peer, or Cancel
-            let job_id_chk = job.id.clone();
-            let current_db_state: Option<(String, Option<String>, Option<String>)> = db
-                .run(move |conn| {
-                    let row = conn.query_row(
-                        "SELECT status, chosen_peer, chosen_remote_path FROM download_jobs WHERE id = ?1",
-                        params![job_id_chk],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    );
-                    Ok(row.ok())
-                })
-                .await
-                .unwrap_or(None);
-
-            let still_mine = match current_db_state {
-                Some((st, cp, crp)) => {
-                    st == "downloading"
-                        && cp.as_deref() == Some(cand.username.as_str())
-                        && crp.as_deref() == Some(cand.filename.as_str())
+            PostProcessOutcome::RetryCandidate { scope, reason } => {
+                if idx == 0 && scope == TransferFailureScope::PeerWide {
+                    first_cand_failed_peer = Some(cand.username.clone());
                 }
-                None => false,
-            };
-
-            let list = client.get_downloads().await.unwrap_or_default();
-            let mut matched_file = None;
-            for u in list {
-                if u.username == cand.username {
-                    for d in u.directories {
-                        for f in d.files {
-                            if f.filename == cand.filename {
-                                matched_file = Some(f);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !still_mine {
-                if let Some(tf) = matched_file {
-                    client.cancel_download(&cand.username, &tf.id).await;
-                }
-                return Ok(CandidateAttemptOutcome::Return(first_cand_failed_peer.clone()));
-            }
-
-            let Some(tf) = matched_file else {
-                if started.elapsed() > Duration::from_secs(30) {
-                    if idx == 0 {
-                        first_cand_failed_peer = Some(cand.username.clone());
-                    }
-                    let msg = format!("Peer {} transfer disappeared / timed out", cand.username);
-                    last_error = Some(msg.clone());
-                    record_peer_outcome(db, &cand.username, 0, false, false, true).await;
-                    if has_more_candidates && !explicit_pick {
-                        update_job_status(
-                            db,
-                            events,
-                            &job.id,
-                            "searching",
-                            0.0,
-                            0,
-                            Some(&cand.username),
-                            Some(&cand.filename),
-                            Some(&msg),
-                        )
-                        .await;
-                    }
+                last_error = Some(reason);
+                if explicit_pick {
                     break;
                 }
                 continue;
-            };
-            let transfer_id = tf.id.clone();
-
-            let st_lower = tf.state.to_ascii_lowercase();
-            let speed = tf.average_speed as i64;
-            update_job_status(
-                db,
-                events,
-                &job.id,
-                "downloading",
-                tf.percent_complete,
-                speed,
-                Some(&cand.username),
-                Some(&cand.filename),
-                None,
-            )
-            .await;
-
-            match classify_transfer_state(&tf.state) {
-                TransferPollOutcome::Succeeded => {
-                    completed_ok = true;
-                    break;
-                }
-                TransferPollOutcome::Failed => {
-                    if idx == 0 {
-                        first_cand_failed_peer = Some(cand.username.clone());
-                    }
-                    let msg = format!("Peer {} failed ({})", cand.username, tf.state);
-                    last_error = Some(msg.clone());
-                    record_peer_outcome(db, &cand.username, 0, false, false, true).await;
-                    if has_more_candidates && !explicit_pick {
-                        update_job_status(
-                            db,
-                            events,
-                            &job.id,
-                            "searching",
-                            0.0,
-                            0,
-                            Some(&cand.username),
-                            Some(&cand.filename),
-                            Some(&msg),
-                        )
-                        .await;
-                    }
-                    break;
-                }
-                TransferPollOutcome::InProgress => {}
             }
-
-            if tf.bytes_transferred > last_bytes {
-                last_bytes = tf.bytes_transferred;
-                last_progress_time = Instant::now();
-            }
-
-            let is_queued = st_lower.contains("queued");
-            if !is_queued && tf.bytes_transferred > 0 {
-                if speed < 20_480 {
-                    low_speed_since.get_or_insert_with(Instant::now);
-                } else {
-                    low_speed_since = None;
-                }
-            } else {
-                low_speed_since = None;
-            }
-
-            let queued_too_long_vs_free =
-                is_queued && has_later_free_slot && started.elapsed() > Duration::from_secs(45);
-            let queued_timeout = is_queued && started.elapsed() > Duration::from_secs(90);
-            let handshake_timeout = !is_queued
-                && tf.bytes_transferred == 0
-                && started.elapsed() > Duration::from_secs(45);
-            let too_slow = low_speed_since
-                .map(|t| t.elapsed() > Duration::from_secs(30))
-                .unwrap_or(false);
-            let stalled_bytes =
-                tf.bytes_transferred > 0 && last_progress_time.elapsed() > Duration::from_secs(30);
-
-            if queued_too_long_vs_free
-                || queued_timeout
-                || handshake_timeout
-                || too_slow
-                || stalled_bytes
-            {
-                if idx == 0 {
-                    first_cand_failed_peer = Some(cand.username.clone());
-                }
-                let reason = if queued_too_long_vs_free || queued_timeout {
-                    format!("Peer {} queued too long, switching peer", cand.username)
-                } else if handshake_timeout {
-                    format!("Peer {} stuck at 0 bytes (no data), switching peer", cand.username)
-                } else if too_slow {
-                    format!("Peer {} too slow (<20 KB/s), switching peer", cand.username)
-                } else {
-                    format!("Peer {} stalled, switching peer", cand.username)
-                };
-                last_error = Some(reason.clone());
-                client.cancel_download(&cand.username, &transfer_id).await;
-                record_peer_outcome(db, &cand.username, speed, false, true, false).await;
-                if has_more_candidates && !explicit_pick {
-                    update_job_status(
-                        db,
-                        events,
-                        &job.id,
-                        "searching",
-                        0.0,
-                        0,
-                        Some(&cand.username),
-                        Some(&cand.filename),
-                        Some(&reason),
-                    )
-                    .await;
-                }
-                break;
-            }
-        }
-
-        if !completed_ok {
-            return Ok(CandidateAttemptOutcome::Continue);
-        }
-
-        let staging_root = slskd_staging_complete_dir();
-        let legacy_root = incoming_dir(Path::new(&cfg.library_path)).join("slskd");
-        let local_dl_path = locate_downloaded_file(&staging_root, &cand.filename, cand.size)
-            .or_else(|| locate_downloaded_file(&legacy_root, &cand.filename, cand.size));
-        let Some(local_dl_path) = local_dl_path else {
-            if idx == 0 {
-                first_cand_failed_peer = Some(cand.username.clone());
-            }
-            last_error = Some(format!("Downloaded file from {} missing on disk", cand.username));
-            record_peer_outcome(db, &cand.username, 0, false, true, false).await;
-            return Ok(CandidateAttemptOutcome::Continue);
-        };
-
-        update_job_status(
-            db,
-            events,
-            &job.id,
-            "verifying",
-            100.0,
-            0,
-            Some(&cand.username),
-            Some(&cand.filename),
-            None,
-        )
-        .await;
-
-        let path_for_dsp = local_dl_path.clone();
-        let report_res = tokio::time::timeout(
-            Duration::from_secs(20),
-            tokio::task::spawn_blocking(move || audit_audio_file(&path_for_dsp)),
-        )
-        .await;
-        let mut report = match report_res {
-            Ok(Ok(Ok(rep))) => rep,
-            Err(_elapsed) => {
-                let reason = format!(
-                    "DSP verification timed out after 20s for {} ({}) — switching peer",
-                    cand.username, cand.codec
-                );
-                tracing::warn!("{}", reason);
-                let _ = std::fs::remove_file(&local_dl_path);
-                if idx == 0 {
-                    first_cand_failed_peer = Some(cand.username.clone());
-                }
-                last_error = Some(reason.clone());
-                record_peer_outcome(db, &cand.username, 0, false, true, false).await;
-                if has_more_candidates && !explicit_pick {
-                    update_job_status(
-                        db,
-                        events,
-                        &job.id,
-                        "searching",
-                        0.0,
-                        0,
-                        Some(&cand.username),
-                        Some(&cand.filename),
-                        Some(&reason),
-                    )
-                    .await;
-                }
-                return Ok(CandidateAttemptOutcome::Continue);
-            }
-            Ok(Ok(Err(e))) => {
-                let reason = format!("Unsupported/corrupt audio decode ({}): {}", cand.codec, e);
-                tracing::warn!("DSP audit failed for {} ({}): {}", cand.username, cand.filename, reason);
-                let _ = std::fs::remove_file(&local_dl_path);
-                if idx == 0 {
-                    first_cand_failed_peer = Some(cand.username.clone());
-                }
-                last_error = Some(reason.clone());
-                record_peer_outcome(db, &cand.username, 0, false, false, true).await;
-                if has_more_candidates && !explicit_pick {
-                    update_job_status(
-                        db,
-                        events,
-                        &job.id,
-                        "searching",
-                        0.0,
-                        0,
-                        Some(&cand.username),
-                        Some(&cand.filename),
-                        Some(&reason),
-                    )
-                    .await;
-                }
-                return Ok(CandidateAttemptOutcome::Continue);
-            }
-            Ok(Err(e)) => {
-                let reason = format!("DSP worker error: {}", e);
-                let _ = std::fs::remove_file(&local_dl_path);
-                last_error = Some(reason);
-                return Ok(CandidateAttemptOutcome::Continue);
-            }
-        };
-        // Enforce lossless replacement for lossy-upgrade hunt jobs
-        if job.replace_local_track_id.is_some()
-            && !matches!(
-                report.codec.to_ascii_lowercase().as_str(),
-                "flac" | "wav" | "alac" | "aiff"
-            )
-        {
-            let _ = std::fs::remove_file(&local_dl_path);
-            let reason = format!(
-                "Lossy upgrade requires lossless audio (got {}) — switching peer",
-                report.codec.to_uppercase()
-            );
-            last_error = Some(reason.clone());
-            record_peer_outcome(db, &cand.username, 0, true, false, false).await;
-            return Ok(CandidateAttemptOutcome::Continue);
-        }
-
-        if is_19_8khz_suspect_flac(&report) {
-            cutoff_19_8_peers.insert(cand.username.clone());
-            if !explicit_pick {
-                apply_smart_19_8_policy(&mut report, &cfg.forensics_mode, cutoff_19_8_peers.len());
-            }
-        }
-
-        let report_json = serde_json::to_string(&report).ok();
-
-        db.run({
-            let id = job.id.clone();
-            let rj = report_json.clone();
-            let sp = local_dl_path.to_string_lossy().to_string();
-            move |conn| {
-                conn.execute(
-                    "UPDATE download_jobs SET forensics_json = ?2, staging_path = ?3 WHERE id = ?1",
-                    params![id, rj, sp],
-                )?;
-                Ok(())
-            }
-        })
-        .await?;
-
-        match report.verdict {
-            VerdictKind::Fail => {
-                if idx == 0 {
-                    first_cand_failed_peer = Some(cand.username.clone());
-                }
-                let _ = std::fs::remove_file(&local_dl_path);
-                last_error = report.reason.clone();
-                record_peer_outcome(db, &cand.username, 0, true, false, false).await;
-                update_job_status(
-                    db,
-                    events,
-                    &job.id,
-                    "searching",
-                    0.0,
-                    0,
-                    Some(&cand.username),
-                    Some(&cand.filename),
-                    report.reason.as_deref(),
-                )
-                .await;
-                return Ok(CandidateAttemptOutcome::Continue);
-            }
-            VerdictKind::Suspect => {
-                if should_defer_19_8_suspect_for_consensus(
-                    &report,
-                    &cfg.forensics_mode,
-                    explicit_pick,
-                    has_more_candidates,
-                    cutoff_19_8_peers.len(),
-                ) {
-                    if deferred_19_8_suspect.is_none() {
-                        deferred_19_8_suspect = Some((
-                            cand.clone(),
-                            local_dl_path.clone(),
-                            report.clone(),
-                            report_json.clone(),
-                        ));
-                    }
-                    update_job_status(
-                        db,
-                        events,
-                        &job.id,
-                        "searching",
-                        0.0,
-                        0,
-                        Some(&cand.username),
-                        Some(&cand.filename),
-                        Some("19.8 kHz cutoff (no MD5) — verifying against a 2nd peer"),
-                    )
-                    .await;
-                    return Ok(CandidateAttemptOutcome::Continue);
-                }
-                if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
-                    if prev_path != local_dl_path {
-                        let _ = std::fs::remove_file(prev_path);
-                    }
-                }
-                update_job_status(
-                    db,
-                    events,
-                    &job.id,
-                    "needs_review",
-                    100.0,
-                    0,
-                    Some(&cand.username),
-                    Some(&cand.filename),
-                    report.reason.as_deref(),
-                )
-                .await;
-                return Ok(CandidateAttemptOutcome::Return(first_cand_failed_peer.clone()));
-            }
-            VerdictKind::Pass => {
-                if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
-                    if prev_path != local_dl_path {
-                        let _ = std::fs::remove_file(prev_path);
-                    }
-                }
-            }
-        }
-
-        // Post-download embedded tag identity gate (before tag_and_import_file overwrites tags)
-        if !explicit_pick {
-            let id_path = local_dl_path.clone();
-            let embedded =
-                tokio::task::spawn_blocking(move || read_embedded_identity(&id_path)).await?;
-            if let IdentityVerdict::Mismatch(reason) = verify_embedded_identity(
-                &embedded,
-                &job.target_artist,
-                &job.target_track,
-                job.target_isrc.as_deref(),
-            ) {
-                tracing::warn!(
-                    "{} (peer={}, remote={})",
-                    reason,
-                    cand.username,
-                    cand.filename
-                );
-                let _ = std::fs::remove_file(&local_dl_path);
-                if idx == 0 {
-                    first_cand_failed_peer = Some(cand.username.clone());
-                }
-                last_error = Some(reason.clone());
-                if has_more_candidates {
-                    update_job_status(
-                        db,
-                        events,
-                        &job.id,
-                        "searching",
-                        0.0,
-                        0,
-                        Some(&cand.username),
-                        Some(&cand.filename),
-                        Some(&reason),
-                    )
-                    .await;
-                }
-                return Ok(CandidateAttemptOutcome::Continue);
-            }
-        }
-
-        update_job_status(
-            db,
-            events,
-            &job.id,
-            "importing",
-            100.0,
-            0,
-            Some(&cand.username),
-            Some(&cand.filename),
-            None,
-        )
-        .await;
-
-        let imported_dest = match tag_and_import_file(
-            cfg,
-            db,
-            &local_dl_path,
-            ImportMetadata {
-                artist: job.target_artist.clone(),
-                album: job.target_album.clone(),
-                title: job.target_track.clone(),
-                track_number: job.target_track_number.map(|n| n as u32),
-                disc_number: job.target_disc_number.map(|n| n as u32),
-                isrc: job.target_isrc.clone(),
-                cover_url: job.cover_url.clone(),
-                replace_local_track_id: job.replace_local_track_id,
-            },
-            &report,
-        )
-        .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                let reason = format!("Import failed: {}", e);
-                last_error = Some(reason.clone());
-                if has_more_candidates && !explicit_pick {
-                    return Ok(CandidateAttemptOutcome::Continue);
-                }
-                return Ok(CandidateAttemptOutcome::Break);
-            }
-        };
-
-        if cfg.fetch_lyrics_on_import {
-            let _ = fetch_and_save_lyrics_if_missing(
-                &imported_dest,
-                &job.target_artist,
-                &job.target_track,
-                &job.target_album,
-                job.target_duration_ms,
-            )
-            .await;
-        }
-
-        let imported_path_str = imported_dest.to_string_lossy().to_string();
-        let _ = db
-            .run({
-                let jid = job.id.clone();
-                let ip = imported_path_str.clone();
-                let sp = cand.username.clone();
-                let srp = cand.filename.clone();
-                let art = job.target_artist.clone();
-                let alb = job.target_album.clone();
-                let trk = job.target_track.clone();
-                let now = Utc::now().timestamp();
-                move |conn| {
-                    conn.execute(
-                        "UPDATE download_jobs SET imported_path = ?2, updated_at = ?3 WHERE id = ?1",
-                        params![jid, ip, now],
-                    )?;
-                    conn.execute(
-                        "INSERT INTO import_history (job_id, imported_path, source_peer, source_remote_path, target_artist, target_album, target_track, imported_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                        params![jid, ip, sp, srp, art, alb, trk, now],
-                    )?;
-                    Ok(())
-                }
-            })
-            .await;
-
-        record_peer_outcome(db, &cand.username, cand.upload_speed_bps, false, false, false).await;
-        update_job_status(
-            db,
-            events,
-            &job.id,
-            "completed",
-            100.0,
-            0,
-            Some(&cand.username),
-            Some(&cand.filename),
-            None,
-        )
-        .await;
-        let audit_override = Some((
-            report.recommended_quality_tier().to_string(),
-            report_json.clone(),
-        ));
-        if upsert_single_local_file(
-            db.clone(),
-            cfg.clone(),
-            imported_dest,
-            job.replace_local_track_id,
-            audit_override,
-            events.clone(),
-        )
-        .await
-        .ok()
-        .flatten()
-        .is_none()
-        {
-            let _ = scan_library(db.clone(), cfg.clone(), events.clone()).await;
-        }
-        remove_imported_track_from_missing_cache(
-            db,
-            job.catalog_track_id.as_deref(),
-            job.catalog_album_id.as_deref(),
-            &job.target_artist,
-            &job.target_album,
-            &job.target_track,
-        )
-        .await;
-        let _ = events.send(serde_json::json!({ "type": "import_complete", "data": { "id": job.id } }));
-        Ok(CandidateAttemptOutcome::Return(first_cand_failed_peer.clone()))
-        }
-        .await;
-
-        {
-            active_peers.lock().await.remove(&cand.username);
-        }
-
-        match attempt_res? {
-            CandidateAttemptOutcome::Continue => continue,
-            CandidateAttemptOutcome::Break => break,
-            CandidateAttemptOutcome::Return(res) => return Ok(res),
         }
     }
 
@@ -1892,12 +2708,17 @@ async fn execute_job_with_candidates(
     Ok(first_cand_failed_peer)
 }
 
-fn locate_downloaded_file(dl_root: &Path, remote_path: &str, expected_size: i64) -> Option<PathBuf> {
+fn locate_downloaded_file(
+    dl_root: &Path,
+    remote_path: &str,
+    expected_size: i64,
+    min_mtime: Option<SystemTime>,
+) -> Option<PathBuf> {
     let mut parts = remote_path.rsplit(['\\', '/']);
     let fname = parts.next()?;
     let remote_parent = parts.next().filter(|s| !s.is_empty());
 
-    let mut best: Option<(bool, bool, Option<std::time::SystemTime>, PathBuf)> = None;
+    let mut best: Option<(bool, bool, bool, Option<SystemTime>, PathBuf)> = None;
     for entry in walkdir::WalkDir::new(dl_root).into_iter().flatten() {
         if !entry.file_type().is_file() {
             continue;
@@ -1920,16 +2741,23 @@ fn locate_downloaded_file(dl_root: &Path, remote_path: &str, expected_size: i64)
                 .map(|m| m.len() == expected_size as u64)
                 .unwrap_or(false);
         let mtime = meta.and_then(|m| m.modified().ok());
+        let fresh_mtime = match (min_mtime, mtime) {
+            (Some(min_t), Some(mt)) => mt >= min_t,
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
 
         let is_better = match &best {
             None => true,
-            Some((bp, bs, bm, _)) => (parent_match, size_match, mtime) > (*bp, *bs, *bm),
+            Some((bf, bp, bs, bm, _)) => {
+                (fresh_mtime, parent_match, size_match, mtime) > (*bf, *bp, *bs, *bm)
+            }
         };
         if is_better {
-            best = Some((parent_match, size_match, mtime, path));
+            best = Some((fresh_mtime, parent_match, size_match, mtime, path));
         }
     }
-    best.map(|(_, _, _, p)| p)
+    best.map(|(_, _, _, _, p)| p)
 }
 
 #[cfg(test)]
@@ -2274,6 +3102,7 @@ mod tests {
             &dir,
             "Music\\Artist\\Target Album\\01 - Intro.flac",
             250,
+            None,
         )
         .unwrap();
         assert_eq!(found, right_file);
@@ -2399,5 +3228,273 @@ mod tests {
         filter_by_min_peer_speed(&mut list, 200);
         let names: Vec<_> = list.iter().map(|c| c.username.as_str()).collect();
         assert_eq!(names, vec!["fast", "unknown"]);
+    }
+
+    #[tokio::test]
+    async fn peer_coordinator_serializes_same_peer_and_allows_distinct_peers_concurrently() {
+        let coord = PeerCoordinator::new();
+        let active_on_peer_a = Arc::new(AtomicUsize::new(0));
+        let max_concurrent_on_peer_a = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let c = coord.clone();
+            let cur = active_on_peer_a.clone();
+            let max = max_concurrent_on_peer_a.clone();
+            handles.push(tokio::spawn(async move {
+                let _guard = c.acquire_lane("PeerA").await;
+                let now_active = cur.fetch_add(1, Ordering::SeqCst) + 1;
+                max.fetch_max(now_active, Ordering::SeqCst);
+                assert!(c.busy_peers().contains("peera"));
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                cur.fetch_sub(1, Ordering::SeqCst);
+            }));
+        }
+
+        // Distinct peer B must acquire immediately even while peer A is busy
+        let guard_b = tokio::time::timeout(
+            Duration::from_millis(200),
+            coord.acquire_lane("PeerB"),
+        )
+        .await
+        .expect("PeerB lane should not be blocked by PeerA");
+        assert!(coord.busy_peers().contains("peerb"));
+        drop(guard_b);
+
+        for h in handles {
+            h.await.unwrap();
+        }
+        assert_eq!(
+            max_concurrent_on_peer_a.load(Ordering::SeqCst),
+            1,
+            "at most 1 active transfer per peer username"
+        );
+        assert!(coord.busy_peers().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rate_limited_429_classification_and_two_rejections_before_cooldown() {
+        use crate::soulseek::client::classify_enqueue_http_error;
+
+        assert!(matches!(
+            classify_enqueue_http_error(429, "Only one concurrent operation is permitted"),
+            SlskdEnqueueError::RateLimited429(_)
+        ));
+        assert!(matches!(
+            classify_enqueue_http_error(500, "Only one concurrent operation is permitted for peer"),
+            SlskdEnqueueError::RateLimited429(_)
+        ));
+        assert!(matches!(
+            classify_enqueue_http_error(404, "File not found"),
+            SlskdEnqueueError::RemoteRejected(_)
+        ));
+        assert!(matches!(
+            classify_enqueue_http_error(500, "Internal server error"),
+            SlskdEnqueueError::DaemonError(_)
+        ));
+
+        // Verify >= 2 real remote rejections are required before writing cooldown_until
+        let db = Database::open_in_memory().unwrap();
+        record_peer_outcome(&db, "flaky_peer", 0, false, false, true).await;
+        let reps1 = load_reputations(&db).await;
+        let r1 = reps1.get("flaky_peer").unwrap();
+        assert_eq!(r1.reject_count, 1);
+        assert_eq!(
+            r1.cooldown_until, 0,
+            "single rejection must NOT write a cooldown"
+        );
+
+        record_peer_outcome(&db, "flaky_peer", 0, false, false, true).await;
+        let reps2 = load_reputations(&db).await;
+        let r2 = reps2.get("flaky_peer").unwrap();
+        assert_eq!(r2.reject_count, 2);
+        assert!(
+            r2.cooldown_until > Utc::now().timestamp(),
+            "2nd real remote rejection must activate cooldown"
+        );
+
+        // Confirmed fake immediately writes cooldown
+        record_peer_outcome(&db, "fake_peer", 0, true, false, false).await;
+        let reps3 = load_reputations(&db).await;
+        let r3 = reps3.get("fake_peer").unwrap();
+        assert_eq!(r3.fake_count, 1);
+        assert!(r3.cooldown_until > Utc::now().timestamp());
+    }
+
+    #[test]
+    fn active_since_handshake_timer_and_explicit_pick_patience() {
+        // Track waited 60s in remote queue, then slot just opened (active_since = 2s, 0 bytes):
+        // MUST NOT be killed by handshake timeout!
+        assert_eq!(
+            evaluate_transfer_timeouts(
+                false,
+                0,
+                Duration::from_secs(62),
+                Some(Duration::from_secs(2)),
+                None,
+                Duration::from_secs(62),
+                false,
+                false,
+            ),
+            None
+        );
+
+        // Once active_since exceeds 45s with 0 bytes, handshake timeout fires
+        assert_eq!(
+            evaluate_transfer_timeouts(
+                false,
+                0,
+                Duration::from_secs(106),
+                Some(Duration::from_secs(46)),
+                None,
+                Duration::from_secs(106),
+                false,
+                false,
+            ),
+            Some(TransferTimeoutReason::HandshakeStuck)
+        );
+
+        // Explicit pick queued for 120s is NOT auto-killed (patience window = 600s)
+        assert_eq!(
+            evaluate_transfer_timeouts(
+                true,
+                0,
+                Duration::from_secs(120),
+                None,
+                None,
+                Duration::from_secs(120),
+                true,
+                true,
+            ),
+            None
+        );
+
+        // Auto-queued for 95s IS timed out
+        assert_eq!(
+            evaluate_transfer_timeouts(
+                true,
+                0,
+                Duration::from_secs(95),
+                None,
+                None,
+                Duration::from_secs(95),
+                false,
+                false,
+            ),
+            Some(TransferTimeoutReason::QueuedTooLong)
+        );
+
+        // Absolute 15-minute transfer cap always triggers
+        assert_eq!(
+            evaluate_transfer_timeouts(
+                false,
+                5_000_000,
+                Duration::from_secs(ABSOLUTE_TRANSFER_CAP_SECS + 1),
+                Some(Duration::from_secs(901)),
+                None,
+                Duration::from_secs(1),
+                false,
+                true,
+            ),
+            Some(TransferTimeoutReason::AbsoluteCap)
+        );
+    }
+
+    #[test]
+    fn multi_disc_pack_normalization_groups_discs_and_enforces_one_to_one_binding() {
+        assert_eq!(
+            normalize_album_pack_directory("Music\\Artist\\Double Album\\CD1"),
+            "Music\\Artist\\Double Album"
+        );
+        assert_eq!(
+            normalize_album_pack_directory("Music\\Artist\\Double Album\\CD2"),
+            "Music\\Artist\\Double Album"
+        );
+        assert_eq!(
+            normalize_album_pack_directory("Music/Artist/Double Album/Disc 1"),
+            "Music/Artist/Double Album"
+        );
+        assert_eq!(
+            normalize_album_pack_directory("Music/Artist/Single Album"),
+            "Music/Artist/Single Album"
+        );
+
+        let mut j1 = mk_job("d1t1", "Me and Your Mama", 379);
+        j1.target_disc_number = Some(1);
+        j1.target_track_number = Some(1);
+        let mut j2 = mk_job("d2t1", "Redbone", 326);
+        j2.target_disc_number = Some(2);
+        j2.target_track_number = Some(1);
+
+        let responses = vec![SlskdSearchResponse {
+            username: "multidisc_peer".to_string(),
+            has_free_upload_slot: true,
+            queue_length: 0,
+            upload_speed: 10_000_000,
+            files: vec![
+                SlskdFileEntry {
+                    filename: "Music\\Childish Gambino\\Awaken, My Love!\\CD1\\01 - Me and Your Mama.flac"
+                        .to_string(),
+                    size: 40_000_000,
+                    bit_rate: None,
+                    bit_depth: Some(16),
+                    sample_rate: Some(44100),
+                    length: Some(379),
+                    extension: Some("flac".to_string()),
+                    is_locked: false,
+                },
+                SlskdFileEntry {
+                    filename: "Music\\Childish Gambino\\Awaken, My Love!\\CD2\\01 - Redbone.flac"
+                        .to_string(),
+                    size: 35_000_000,
+                    bit_rate: None,
+                    bit_depth: Some(16),
+                    sample_rate: Some(44100),
+                    length: Some(326),
+                    extension: Some("flac".to_string()),
+                    is_locked: false,
+                },
+            ],
+            locked_files: vec![],
+        }];
+
+        let (packs, _) =
+            select_best_album_pack_peers(&[j1, j2], &responses, true, true, &HashMap::new());
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].username, "multidisc_peer");
+        assert_eq!(packs[0].directory, "Music\\Childish Gambino\\Awaken, My Love!");
+        assert_eq!(packs[0].matched_jobs.len(), 2);
+
+        // Verify 1:1 filename binding: two jobs with identical track title cannot bind to 1 file
+        let dup1 = mk_job("dup1", "Redbone", 326);
+        let dup2 = mk_job("dup2", "Redbone", 326);
+        let single_file_resp = vec![SlskdSearchResponse {
+            username: "one_file_peer".to_string(),
+            has_free_upload_slot: true,
+            queue_length: 0,
+            upload_speed: 10_000_000,
+            files: vec![SlskdFileEntry {
+                filename: "Music\\Childish Gambino\\Awaken, My Love!\\06 - Redbone.flac".to_string(),
+                size: 35_000_000,
+                bit_rate: None,
+                bit_depth: Some(16),
+                sample_rate: Some(44100),
+                length: Some(326),
+                extension: Some("flac".to_string()),
+                is_locked: false,
+            }],
+            locked_files: vec![],
+        }];
+        let (dup_packs, _) = select_best_album_pack_peers(
+            &[dup1, dup2],
+            &single_file_resp,
+            true,
+            true,
+            &HashMap::new(),
+        );
+        assert!(
+            dup_packs.is_empty(),
+            "two jobs must not bind to the same filename inside a single pack"
+        );
     }
 }

@@ -37,6 +37,7 @@ pub struct EnqueueItem {
     pub replace_local_track_id: Option<i64>,
     pub preferred_peer: Option<String>,
     pub preferred_remote_path: Option<String>,
+    pub preferred_size: Option<i64>,
     #[serde(default)]
     pub require_selection: bool,
 }
@@ -117,13 +118,54 @@ pub async fn enqueue_downloads(
                 } else {
                     "queued"
                 };
+                let initial_candidates_json = match (
+                    item.preferred_peer.as_deref(),
+                    item.preferred_remote_path.as_deref(),
+                    item.preferred_size,
+                ) {
+                    (Some(peer), Some(rpath), Some(sz)) if sz > 0 => {
+                        let codec = rpath.rsplit('.').next().unwrap_or("flac").to_ascii_lowercase();
+                        let is_lossy = !matches!(codec.as_str(), "flac" | "wav" | "alac" | "aiff");
+                        let seeded = vec![RankedCandidate {
+                            username: peer.to_string(),
+                            filename: rpath.to_string(),
+                            directory: rpath
+                                .rsplit_once(['\\', '/'])
+                                .map(|(d, _)| d.to_string())
+                                .unwrap_or_default(),
+                            size: sz,
+                            codec,
+                            bit_depth: None,
+                            sample_rate: None,
+                            bitrate_kbps: None,
+                            duration_sec: item.target_duration_ms.map(|m| m / 1000),
+                            has_free_slot: true,
+                            queue_length: 0,
+                            upload_speed_bps: 0,
+                            score: 100.0,
+                            is_outlier_suspect: false,
+                            is_lossy,
+                            title_similarity: 1.0,
+                            duration_diff_sec: Some(0),
+                            is_fallback_match: false,
+                            quality_tier: 0,
+                            peer_fake_count: 0,
+                            artist_match: true,
+                            peer_reject_count: 0,
+                            peer_on_cooldown: false,
+                            peer_unreliable: false,
+                        }];
+                        serde_json::to_string(&seeded).ok()
+                    }
+                    _ => None,
+                };
                 tx.execute(
                     "INSERT INTO download_jobs (
                         id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                         target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
                         replace_local_track_id, status, progress, speed_bps, chosen_peer, chosen_remote_path,
-                        attempts, explicit_pick, created_at, updated_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0.0, 0, ?14, ?15, 0, ?16, ?17, ?17)",
+                        candidates_json, attempts, explicit_pick, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0.0, 0, ?14, ?15, ?16, 0, ?17, ?18, ?18)",
                     params![
                         id,
                         item.target_artist,
@@ -140,6 +182,7 @@ pub async fn enqueue_downloads(
                         initial_status,
                         item.preferred_peer,
                         item.preferred_remote_path,
+                        initial_candidates_json,
                         if explicit_pick { 1 } else { 0 },
                         now
                     ],
@@ -165,7 +208,7 @@ pub async fn enqueue_downloads(
                     chosen_remote_path: item.preferred_remote_path,
                     staging_path: None,
                     forensics_json: None,
-                    candidates_json: None,
+                    candidates_json: initial_candidates_json,
                     attempts: 0,
                     error_msg: None,
                     imported_path: None,
@@ -202,6 +245,14 @@ pub async fn delete_job(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if let Ok(job) = load_job_by_id(&st.db, &id).await {
+        if let Some(sp) = job.staging_path.as_deref() {
+            if job.imported_path.as_deref() != Some(sp) {
+                let p = std::path::Path::new(sp);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
         if let (Some(peer), Some(path)) =
             (job.chosen_peer.as_deref(), job.chosen_remote_path.as_deref())
         {
@@ -247,6 +298,7 @@ pub async fn retry_job(
             conn.execute(
                 "UPDATE download_jobs
                  SET status = 'queued', chosen_peer = NULL, chosen_remote_path = NULL,
+                     candidates_json = NULL, quality_ceiling_json = NULL,
                      explicit_pick = 0, error_msg = NULL, progress = 0.0, speed_bps = 0,
                      attempts = attempts + 1, updated_at = ?2
                  WHERE id = ?1",
@@ -271,6 +323,7 @@ pub async fn retry_failed_jobs(
             let n = conn.execute(
                 "UPDATE download_jobs
                  SET status = 'queued', chosen_peer = NULL, chosen_remote_path = NULL,
+                     candidates_json = NULL, quality_ceiling_json = NULL,
                      explicit_pick = 0, error_msg = NULL, progress = 0.0, speed_bps = 0,
                      attempts = attempts + 1, updated_at = ?1
                  WHERE status = 'failed'",

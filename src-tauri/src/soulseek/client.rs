@@ -1,9 +1,52 @@
 use anyhow::{Context, Result};
 use governor::{Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fmt;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlskdEnqueueError {
+    RateLimited429(String),
+    RemoteRejected(String),
+    DaemonError(String),
+}
+
+impl fmt::Display for SlskdEnqueueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RateLimited429(msg) => write!(f, "slskd rate limited (429): {}", msg),
+            Self::RemoteRejected(msg) => write!(f, "remote peer rejected: {}", msg),
+            Self::DaemonError(msg) => write!(f, "slskd daemon error: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for SlskdEnqueueError {}
+
+pub fn classify_enqueue_http_error(status: u16, body: &str) -> SlskdEnqueueError {
+    let lower = body.to_ascii_lowercase();
+    if status == 429 || lower.contains("only one concurrent operation") {
+        return SlskdEnqueueError::RateLimited429(body.to_string());
+    }
+    if matches!(status, 400 | 403 | 404 | 409 | 422)
+        || lower.contains("rejected")
+        || lower.contains("not shared")
+        || lower.contains("offline")
+        || lower.contains("denied")
+        || lower.contains("file not found")
+    {
+        return SlskdEnqueueError::RemoteRejected(format!("HTTP {}: {}", status, body));
+    }
+    SlskdEnqueueError::DaemonError(format!("HTTP {}: {}", status, body))
+}
+
+fn global_search_guard() -> &'static tokio::sync::Mutex<()> {
+    static GUARD: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    GUARD.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 pub type SharedSearchLimiter = Arc<
     RateLimiter<
@@ -61,6 +104,7 @@ impl SlskdClient {
     }
 
     pub async fn start_search(&self, query: &str, filter_responses: bool) -> Result<String> {
+        let _search_guard = global_search_guard().lock().await;
         self.search_limiter.until_ready().await;
         let body = serde_json::json!({
             "searchText": query,
@@ -70,24 +114,42 @@ impl SlskdClient {
             "responseLimit": 150,
             "searchTimeout": 18000
         });
-        let resp = self
-            .http
-            .post(format!("{}/searches", self.base_url))
-            .header("X-API-Key", &self.api_key)
-            .json(&body)
-            .send()
-            .await
-            .context("POST /searches")?;
-        if !resp.status().is_success() {
+        let backoffs_ms = [500u64, 1000, 2000, 3000];
+        let mut last_err = String::new();
+        for attempt in 0..=backoffs_ms.len() {
+            let resp = self
+                .http
+                .post(format!("{}/searches", self.base_url))
+                .header("X-API-Key", &self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .context("POST /searches")?;
+            let status = resp.status();
+            if status.is_success() {
+                let parsed: serde_json::Value = resp.json().await?;
+                return Ok(parsed
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string());
+            }
             let txt = resp.text().await.unwrap_or_default();
-            anyhow::bail!("slskd search failed: {}", txt);
+            let is_429 = status.as_u16() == 429
+                || txt.to_ascii_lowercase().contains("only one concurrent operation");
+            last_err = format!("HTTP {}: {}", status.as_u16(), txt);
+            if is_429 && attempt < backoffs_ms.len() {
+                tracing::debug!(
+                    "slskd POST /searches 429 (attempt {}), backing off {}ms",
+                    attempt + 1,
+                    backoffs_ms[attempt]
+                );
+                tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+                continue;
+            }
+            anyhow::bail!("slskd search failed: {}", last_err);
         }
-        let parsed: serde_json::Value = resp.json().await?;
-        Ok(parsed
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string())
+        anyhow::bail!("slskd search failed after 429 retries: {}", last_err)
     }
 
     pub async fn get_search_state(&self, search_id: &str) -> Result<SlskdSearchState> {
@@ -198,7 +260,12 @@ impl SlskdClient {
             .await;
     }
 
-    pub async fn enqueue_download(&self, username: &str, filename: &str, size: i64) -> Result<()> {
+    pub async fn enqueue_download(
+        &self,
+        username: &str,
+        filename: &str,
+        size: i64,
+    ) -> std::result::Result<Option<String>, SlskdEnqueueError> {
         let body = serde_json::json!([
             {
                 "filename": filename,
@@ -215,12 +282,26 @@ impl SlskdClient {
             .header("X-API-Key", &self.api_key)
             .json(&body)
             .send()
-            .await?;
-        if !resp.status().is_success() {
-            let txt = resp.text().await.unwrap_or_default();
-            anyhow::bail!("slskd enqueue failed: {}", txt);
+            .await
+            .map_err(|e| SlskdEnqueueError::DaemonError(e.to_string()))?;
+        let status = resp.status();
+        let txt = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(classify_enqueue_http_error(status.as_u16(), &txt));
         }
-        Ok(())
+        let returned_id = serde_json::from_str::<serde_json::Value>(&txt)
+            .ok()
+            .and_then(|v| {
+                v.get("enqueued")
+                    .and_then(|arr| arr.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|item| item.get("id"))
+                    .and_then(|id| id.as_str())
+                    .or_else(|| v.get("id").and_then(|id| id.as_str()))
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.is_empty());
+        Ok(returned_id)
     }
 
     pub async fn get_downloads(&self) -> Result<Vec<SlskdUserTransfers>> {
@@ -240,7 +321,7 @@ impl SlskdClient {
         let _ = self
             .http
             .delete(format!(
-                "{}/transfers/downloads/{}/{}",
+                "{}/transfers/downloads/{}/{}?remove=true",
                 self.base_url,
                 urlencoding::encode(username),
                 urlencoding::encode(transfer_id)
@@ -248,6 +329,44 @@ impl SlskdClient {
             .header("X-API-Key", &self.api_key)
             .send()
             .await;
+    }
+
+    /// Removes any pre-existing terminal transfers for `(username, filename)` so a fresh
+    /// enqueue cannot collide with retained slskd history. Returns any IDs that were seen
+    /// before the new enqueue.
+    pub async fn clear_terminal_transfers_for_file(
+        &self,
+        username: &str,
+        filename: &str,
+    ) -> HashSet<String> {
+        let mut seen_ids = HashSet::new();
+        if let Ok(list) = self.get_downloads().await {
+            for u in list {
+                if u.username == username {
+                    for d in u.directories {
+                        for f in d.files {
+                            if f.filename == filename {
+                                seen_ids.insert(f.id.clone());
+                                let lower = f.state.to_ascii_lowercase();
+                                let is_terminal = lower.contains("completed")
+                                    || lower.contains("succeeded")
+                                    || lower.contains("errored")
+                                    || lower.contains("rejected")
+                                    || lower.contains("cancelled")
+                                    || lower.contains("canceled")
+                                    || lower.contains("aborted")
+                                    || lower.contains("timedout")
+                                    || lower.contains("failed");
+                                if is_terminal {
+                                    self.cancel_download(username, &f.id).await;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        seen_ids
     }
 }
 

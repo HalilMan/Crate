@@ -577,9 +577,9 @@ retention:
   search: 30
   transfers:
     download:
-      succeeded: 60
-      errored: 1440
-      cancelled: 15
+      succeeded: 30
+      errored: 60
+      cancelled: 5
 "#,
             dl = dl_dir.to_string_lossy().replace('\\', "\\\\"),
             inc = inc_dir.to_string_lossy().replace('\\', "\\\\"),
