@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { mediaUrl } from '../state/connection';
@@ -338,7 +339,7 @@ export function CommandPalette({
 
   let lastSection = '';
 
-  return (
+  const palette = (
     <div
       onClick={closeCommandPalette}
       role="dialog"
@@ -346,14 +347,14 @@ export function CommandPalette({
       aria-label="Quick Search & Commands"
       className={`${
         closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'
-      } fixed inset-0 z-[75] flex items-center justify-center overflow-hidden bg-black/65 p-4 backdrop-blur-sm sm:p-6`}
+      } fixed inset-0 z-[110] flex items-center justify-center overflow-hidden bg-black/65 p-4 backdrop-blur-sm sm:p-6`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{ borderRadius: 'var(--r-xl)' }}
         className={`pd-glass ${
           closing ? 'pd-pop-out' : 'pd-pop-in'
-        } flex max-h-[82vh] min-h-0 w-full max-w-2xl flex-col overflow-hidden`}
+        } flex max-h-[calc(100dvh-2rem)] min-h-0 w-full max-w-2xl flex-col overflow-hidden`}
       >
         <div
           style={{ borderBottom: '1px solid var(--pd-hairline)' }}
@@ -469,4 +470,7 @@ export function CommandPalette({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return palette;
+  return createPortal(palette, document.body);
 }

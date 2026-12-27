@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from './Button';
 import { IconButton } from './IconButton';
 import { usePresence } from './usePresence';
@@ -48,10 +49,10 @@ export function Modal({
 
   if (!mounted) return null;
 
-  return (
+  const overlay = (
     <div
       onClick={onClose}
-      className={`fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs ${
+      className={`fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs ${
         closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'
       }`}
     >
@@ -72,7 +73,7 @@ export function Modal({
         }}
         className={`${glass ? 'pd-glass' : ''} ${
           closing ? 'pd-pop-out' : 'pd-pop-in'
-        } flex max-h-[88vh] w-full flex-col overflow-hidden ${WIDTH_MAP[maxWidth]}`}
+        } flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden ${WIDTH_MAP[maxWidth]}`}
       >
         {(title || subtitle) && (
           <div
@@ -102,6 +103,9 @@ export function Modal({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return overlay;
+  return createPortal(overlay, document.body);
 }
 
 export interface ConfirmModalProps {

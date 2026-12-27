@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { IconButton } from './IconButton';
 import { usePresence } from './usePresence';
 
@@ -49,11 +50,11 @@ export function Sheet({
       ? 'pd-sheet-out-right'
       : 'pd-sheet-in-right';
 
-  return (
+  const overlay = (
     <div
       onClick={onClose}
-      className={`fixed inset-0 z-[80] flex bg-black/50 backdrop-blur-xs ${
-        isBottom ? 'items-end justify-center p-3' : 'items-stretch justify-end p-3'
+      className={`fixed inset-0 z-[110] flex bg-black/50 backdrop-blur-xs ${
+        isBottom ? 'items-end justify-center p-4' : 'items-stretch justify-end p-3'
       } ${closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'}`}
     >
       <div
@@ -63,7 +64,7 @@ export function Sheet({
         onClick={(e) => e.stopPropagation()}
         style={{ borderRadius: 'var(--r-xl)' }}
         className={`pd-glass ${sheetMotionClass} flex flex-col overflow-hidden ${
-          isBottom ? 'max-h-[84vh] w-full max-w-2xl' : `h-full ${widthClass}`
+          isBottom ? 'max-h-[calc(100dvh-2rem)] w-full max-w-2xl' : `h-full ${widthClass}`
         }`}
       >
         {(title || subtitle) && (
@@ -94,4 +95,7 @@ export function Sheet({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return overlay;
+  return createPortal(overlay, document.body);
 }

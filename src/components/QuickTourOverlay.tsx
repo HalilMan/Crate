@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, IconButton } from '../ui';
 import { useUiPrefsStore } from '../state/uiPrefs';
 
@@ -116,8 +117,8 @@ export function QuickTourOverlay() {
     return { left: `${left}px`, top: `${top}px` };
   })();
 
-  return (
-    <div className="fixed inset-0 z-[95]" aria-live="polite">
+  const overlay = (
+    <div className="fixed inset-0 z-[110]" aria-live="polite">
       {/* Soft dimming backdrop */}
       <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={finish} />
 
@@ -133,7 +134,7 @@ export function QuickTourOverlay() {
             borderRadius: 'var(--r-pill)',
             boxShadow: '0 0 0 2px var(--pd-accent), 0 0 0 9999px rgba(0, 0, 0, 0.22)',
           }}
-          className="pointer-events-none fixed z-[96] transition-all duration-200"
+          className="pointer-events-none fixed z-[111] transition-all duration-200"
         />
       )}
 
@@ -146,7 +147,7 @@ export function QuickTourOverlay() {
           ...cardStyle,
           borderRadius: 'var(--r-xl)',
         }}
-        className="pd-glass pd-pop-in fixed z-[97] w-[calc(100vw-2rem)] max-w-[368px] p-5"
+        className="pd-glass pd-pop-in fixed z-[112] w-[calc(100vw-2rem)] max-w-[368px] p-5"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -201,4 +202,7 @@ export function QuickTourOverlay() {
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return overlay;
+  return createPortal(overlay, document.body);
 }
