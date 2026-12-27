@@ -10,6 +10,8 @@ import type {
 } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
+  albumOptimisticKey,
+  findJobsForAlbum,
   formatSpeed,
   useDownloadsUiStore,
   useEnqueueDownloads,
@@ -18,7 +20,7 @@ import {
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
-import { Badge, Button, Card, CoverImage, Icon, IconButton, Segmented } from '../ui';
+import { Badge, Button, Card, CoverImage, Icon, IconButton, Segmented, Skeleton } from '../ui';
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
@@ -195,6 +197,7 @@ export function MobileDeskTab({
   const homeSectionHidden = useUiPrefsStore((s) => s.homeSectionHidden);
   const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
   const isLight = theme === 'linen';
+  const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
 
   const offlineItems = useOfflineQueueStore((s) => s.items);
@@ -215,6 +218,8 @@ export function MobileDeskTab({
     try {
       const fresh = await api.getHomeRecommendations(true);
       qc.setQueryData(['catalog', 'recommendations'], fresh);
+      qc.invalidateQueries({ queryKey: ['catalog', 'recommendations'] });
+      qc.invalidateQueries({ queryKey: ['catalog', 'explore'] });
     } catch {
       // ignore transient error
     } finally {
@@ -269,21 +274,27 @@ export function MobileDeskTab({
     enabled: isOnline,
   });
 
+  const { data: audit, refetch: refetchAudit } = useQuery({
+    queryKey: ['audit', 'summary'],
+    queryFn: api.getAuditSummary,
+    enabled: isOnline,
+    staleTime: 1000 * 60 * 2,
+  });
+
   const { data: radar, refetch: refetchRadar } = useQuery({
     queryKey: ['radar', 'new-drops'],
     queryFn: api.getRadarDrops,
     enabled: isOnline,
   });
 
-  const { data: recommendations, refetch: refetchRecs } = useQuery({
+  const {
+    data: recommendations,
+    isLoading: recsLoading,
+    isError: recsError,
+    refetch: refetchRecs,
+  } = useQuery({
     queryKey: ['catalog', 'recommendations'],
-    queryFn: async () => {
-      const timeout = new Promise<null>((resolve) => {
-        window.setTimeout(() => resolve(null), 10000);
-      });
-      const res = await Promise.race([api.getHomeRecommendations(false), timeout]);
-      return res ?? { generated_at: Date.now(), recommended: [], discography_gaps: [] };
-    },
+    queryFn: () => api.getHomeRecommendations(false),
     enabled: isOnline,
     staleTime: 1000 * 60 * 15,
     retry: false,
@@ -316,6 +327,7 @@ export function MobileDeskTab({
         refetchSlskd(),
         refetchRecent(),
         refetchMissing(),
+        refetchAudit(),
         refetchRadar(),
         refetchRecs(),
       ]);
@@ -427,6 +439,11 @@ export function MobileDeskTab({
 
   const grabRecommendation = async (item: HomeRecommendationItem) => {
     if (grabbingRecId === item.id) return;
+    const albKey = albumOptimisticKey({
+      catalogAlbumId: item.id,
+      artist: item.artist_name,
+      album: item.title,
+    });
     setGrabbingRecId(item.id);
     try {
       const detail = await api.getCatalogAlbum(item.provider, item.id);
@@ -447,6 +464,7 @@ export function MobileDeskTab({
           catalog_track_id: t.id,
           cover_url: detail.album.cover_url ?? item.cover_url,
         })),
+        albumKey: albKey,
         toastTitle: `Grabbing ${targets.length} tracks`,
         toastSubtitle: `${item.artist_name} · ${item.title}`,
       });
@@ -520,7 +538,37 @@ export function MobileDeskTab({
     }
 
     let usedUpgradeAlbumId: number | null = null;
-    if ((stats?.mp3_count ?? 0) > 0) {
+    const upgradeTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
+    const upgradeTrackPool = upgradeTracks.slice(0, 8);
+    const topUpgradeTrack =
+      upgradeTrackPool.length > 0
+        ? upgradeTrackPool[rotationSeed % upgradeTrackPool.length]
+        : null;
+    if (topUpgradeTrack) {
+      const matchedAlbum = recentAlbums.find(
+        (a) =>
+          a.title.toLowerCase() === topUpgradeTrack.album_title.toLowerCase() ||
+          a.id === topUpgradeTrack.album_id,
+      );
+      usedUpgradeAlbumId = matchedAlbum?.id ?? topUpgradeTrack.album_id ?? null;
+      if (usedUpgradeAlbumId) usedLocalIds.add(usedUpgradeAlbumId);
+      cards.push({
+        key: `mastering-upgrades-${topUpgradeTrack.id}`,
+        eyebrow: `Lossless Upgrade · ${upgradeTracks.length}`,
+        title: topUpgradeTrack.title,
+        subtitle: `${topUpgradeTrack.artist_name} · ${topUpgradeTrack.album_title}`,
+        gradient:
+          'linear-gradient(145deg, color-mix(in srgb, var(--pd-warn) 34%, #18181f) 0%, #14141a 100%)',
+        accentDot: 'var(--pd-warn)',
+        coverUrl: usedUpgradeAlbumId
+          ? mediaUrl(`/api/v1/artwork/album/${usedUpgradeAlbumId}?size=320`)
+          : recentAlbums[0]
+            ? mediaUrl(`/api/v1/artwork/album/${recentAlbums[0].id}?size=320`)
+            : null,
+        coverFallback: matchedAlbum?.cover_url ?? recentAlbums[0]?.cover_url ?? null,
+        onOpen: () => onSwitchTab('shelf', 'lab'),
+      });
+    } else if ((stats?.mp3_count ?? 0) > 0) {
       const lossyAlbums = recentAlbums.filter((a) => a.mp3_count > 0);
       const upgradePool = lossyAlbums.length > 0 ? lossyAlbums : recentAlbums;
       const sample =
@@ -610,7 +658,7 @@ export function MobileDeskTab({
     }
 
     return cards;
-  }, [radar, missing, stats, recentAlbums, rotationSeed]);
+  }, [radar, missing, audit, stats, recentAlbums, rotationSeed]);
 
   const highlightsSignature = useMemo(
     () => highlights.map((c) => c.key).join('|'),
@@ -637,11 +685,7 @@ export function MobileDeskTab({
     return () => window.cancelAnimationFrame(raf);
   }, [highlightsSignature]);
 
-  const recommendedAlbums = useMemo(() => {
-    const raw = recommendations?.recommended ?? [];
-    if (raw.length <= 1) return raw;
-    return rotateArray(raw, rotationSeed);
-  }, [recommendations?.recommended, rotationSeed]);
+  const recommendedAlbums = recommendations?.recommended ?? [];
   const showSoulseekWarning = isOnline && Boolean(slskd?.paused_by_user);
 
   return (
@@ -916,7 +960,9 @@ export function MobileDeskTab({
               }
 
               if (sectionId === 'recommended') {
-                if (recommendedAlbums.length === 0) return null;
+                const showRecsSkeleton =
+                  recsLoading && !recsError && recommendedAlbums.length === 0;
+                if (recommendedAlbums.length === 0 && !showRecsSkeleton) return null;
                 const ps = recommendedRail.pullState;
                 return (
                   <section key="recommended" className="space-y-3">
@@ -942,6 +988,17 @@ export function MobileDeskTab({
                         See more
                       </Button>
                     </div>
+                    {showRecsSkeleton ? (
+                      <div className="pd-scrollbar-none -mx-4 flex gap-3 overflow-hidden px-4 pb-1">
+                        {Array.from({ length: 4 }).map((_, i) => (
+                          <div key={i} className="w-[144px] shrink-0 space-y-2">
+                            <Skeleton className="aspect-square w-full" radius="md" />
+                            <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                            <Skeleton className="h-3 w-1/2" radius="sm" />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
                     <div className="relative">
                       {/* Subtle elastic left-pull refresh feedback */}
                       {ps.side === 'left' && ps.progress > 0.15 && (
@@ -986,50 +1043,99 @@ export function MobileDeskTab({
                         style={recommendedRail.railStyle}
                         className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
                       >
-                        {recommendedAlbums.slice(0, 10).map((item) => (
-                          <div
-                            key={`${item.provider}-${item.id}`}
-                            className="relative w-[144px] shrink-0"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                              className="pd-press block w-full text-left"
+                        {recommendedAlbums.slice(0, 10).map((item) => {
+                          const albumJobs = findJobsForAlbum(jobs, {
+                            catalogAlbumId: item.id,
+                            artist: item.artist_name,
+                            album: item.title,
+                          });
+                          const albKey = albumOptimisticKey({
+                            catalogAlbumId: item.id,
+                            artist: item.artist_name,
+                            album: item.title,
+                          });
+                          const isQueued =
+                            Boolean(optimisticKeys[albKey]) ||
+                            albumJobs.some(
+                              (j) =>
+                                j.status === 'queued' ||
+                                j.status === 'searching' ||
+                                j.status === 'downloading' ||
+                                j.status === 'verifying' ||
+                                j.status === 'importing',
+                            );
+                          const isBusy = grabbingRecId === item.id;
+                          return (
+                            <div
+                              key={`${item.provider}-${item.id}`}
+                              className="relative w-[144px] shrink-0"
                             >
-                              <CoverImage
-                                src={item.cover_url}
-                                alt={item.title}
-                                radius="md"
-                                className="aspect-square w-full"
-                              />
-                              <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                                {item.title}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {item.artist_name}
-                              </p>
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Grab ${item.title}`}
-                              disabled={grabbingRecId === item.id}
-                              onClick={() => void grabRecommendation(item)}
-                              className="pd-press absolute right-1 top-[96px] z-10 flex h-11 w-11 items-end justify-end p-1"
-                            >
-                              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                                <Icon
-                                  name={
-                                    grabbingRecId === item.id ? 'progress_activity' : 'download'
-                                  }
-                                  size={19}
-                                  className={grabbingRecId === item.id ? 'animate-spin' : ''}
+                              <button
+                                type="button"
+                                onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                                className="pd-press block w-full text-left"
+                              >
+                                <CoverImage
+                                  src={item.cover_url}
+                                  alt={item.title}
+                                  radius="md"
+                                  className="aspect-square w-full"
                                 />
-                              </span>
-                            </button>
-                          </div>
-                        ))}
+                                <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
+                                  {item.title}
+                                </p>
+                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                  {item.artist_name}
+                                </p>
+                                {item.reason && (
+                                  <p className="pd-micro mt-0.5 truncate text-[var(--pd-ink-3)]">
+                                    {item.reason}
+                                  </p>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={
+                                  isQueued
+                                    ? `View active download for ${item.title}`
+                                    : `Grab ${item.title}`
+                                }
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (isQueued) {
+                                    onSwitchTab('deck');
+                                  } else {
+                                    void grabRecommendation(item);
+                                  }
+                                }}
+                                className="pd-press absolute right-1 top-[96px] z-10 flex h-11 w-11 items-end justify-end p-1"
+                              >
+                                <span
+                                  className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-xs ring-1 ring-white/15 ${
+                                    isQueued
+                                      ? 'bg-[var(--pd-accent)] text-[var(--pd-accent-ink)]'
+                                      : 'bg-black/70 text-white'
+                                  }`}
+                                >
+                                  <Icon
+                                    name={
+                                      isBusy
+                                        ? 'progress_activity'
+                                        : isQueued
+                                          ? 'downloading'
+                                          : 'download'
+                                    }
+                                    size={19}
+                                    className={isBusy ? 'animate-spin' : ''}
+                                  />
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
+                    )}
                   </section>
                 );
               }
@@ -1131,49 +1237,88 @@ export function MobileDeskTab({
                       </div>
                     ) : (
                       <div className="divide-y divide-[var(--pd-hairline)]">
-                        {discographyGaps.slice(0, 6).map((item) => (
-                          <div
-                            key={`${item.provider}-${item.id}`}
-                            className="flex min-h-[60px] items-center gap-3 py-2.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        {discographyGaps.slice(0, 6).map((item) => {
+                          const albumJobs = findJobsForAlbum(jobs, {
+                            catalogAlbumId: item.id,
+                            artist: item.artist_name,
+                            album: item.title,
+                          });
+                          const albKey = albumOptimisticKey({
+                            catalogAlbumId: item.id,
+                            artist: item.artist_name,
+                            album: item.title,
+                          });
+                          const isQueued =
+                            Boolean(optimisticKeys[albKey]) ||
+                            albumJobs.some(
+                              (j) =>
+                                j.status === 'queued' ||
+                                j.status === 'searching' ||
+                                j.status === 'downloading' ||
+                                j.status === 'verifying' ||
+                                j.status === 'importing',
+                            );
+                          const isBusy = grabbingRecId === item.id;
+                          return (
+                            <div
+                              key={`${item.provider}-${item.id}`}
+                              className="flex min-h-[60px] items-center gap-3 py-2.5"
                             >
-                              <CoverImage
-                                src={item.cover_url}
-                                alt={item.title}
-                                radius="sm"
-                                className="aspect-square h-12 w-12 shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                  {item.title}
-                                </p>
-                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                  {item.artist_name}
-                                  {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
-                                </p>
-                                {item.reason && (
-                                  <p className="pd-micro truncate text-[var(--pd-accent)]">
-                                    {item.reason}
+                              <button
+                                type="button"
+                                onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                              >
+                                <CoverImage
+                                  src={item.cover_url}
+                                  alt={item.title}
+                                  radius="sm"
+                                  className="aspect-square h-12 w-12 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                    {item.title}
                                   </p>
-                                )}
-                              </div>
-                            </button>
-                            <IconButton
-                              icon={grabbingRecId === item.id ? 'progress_activity' : 'download'}
-                              iconClassName={grabbingRecId === item.id ? 'animate-spin' : undefined}
-                              size="lg"
-                              variant="secondary"
-                              pill
-                              disabled={grabbingRecId === item.id}
-                              label={`Grab ${item.title}`}
-                              onClick={() => void grabRecommendation(item)}
-                            />
-                          </div>
-                        ))}
+                                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                    {item.artist_name}
+                                    {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
+                                  </p>
+                                  {item.reason && (
+                                    <p className="pd-micro truncate text-[var(--pd-accent)]">
+                                      {item.reason}
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                              <IconButton
+                                icon={
+                                  isBusy
+                                    ? 'progress_activity'
+                                    : isQueued
+                                      ? 'downloading'
+                                      : 'download'
+                                }
+                                iconClassName={isBusy ? 'animate-spin' : undefined}
+                                size="lg"
+                                variant={isQueued ? 'primary' : 'secondary'}
+                                pill
+                                disabled={isBusy}
+                                label={
+                                  isQueued
+                                    ? `View active download for ${item.title}`
+                                    : `Grab ${item.title}`
+                                }
+                                onClick={() => {
+                                  if (isQueued) {
+                                    onSwitchTab('deck');
+                                  } else {
+                                    void grabRecommendation(item);
+                                  }
+                                }}
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </section>

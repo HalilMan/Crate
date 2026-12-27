@@ -1169,6 +1169,9 @@ export function DigPage({
                                                   mediaUrl(
                                                     `/api/v1/stream/local/${tr.local_track_id}`,
                                                   ) ?? '',
+                                                localTrackId: tr.local_track_id,
+                                                catalogProvider: tr.provider ?? null,
+                                                catalogId: tr.album_id ?? null,
                                               });
                                             } else if (tr.preview_url) {
                                               playTrack({
@@ -1178,6 +1181,8 @@ export function DigPage({
                                                 coverUrl: tr.cover_url,
                                                 srcUrl: tr.preview_url,
                                                 isPreview: true,
+                                                catalogProvider: tr.provider ?? null,
+                                                catalogId: tr.album_id ?? null,
                                               });
                                             }
                                           },
@@ -1270,6 +1275,9 @@ export function DigPage({
                                       coverUrl: tr.cover_url,
                                       srcUrl:
                                         mediaUrl(`/api/v1/stream/local/${tr.local_track_id}`) ?? '',
+                                      localTrackId: tr.local_track_id,
+                                      catalogProvider: tr.provider ?? null,
+                                      catalogId: tr.album_id ?? null,
                                     });
                                   } else if (tr.preview_url) {
                                     playTrack({
@@ -1279,6 +1287,8 @@ export function DigPage({
                                       coverUrl: tr.cover_url,
                                       srcUrl: tr.preview_url,
                                       isPreview: true,
+                                      catalogProvider: tr.provider ?? null,
+                                      catalogId: tr.album_id ?? null,
                                     });
                                   }
                                 }}

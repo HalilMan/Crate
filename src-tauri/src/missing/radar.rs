@@ -1,15 +1,18 @@
-use crate::catalog::{CatalogAlbumResult, CatalogService};
+use crate::catalog::{canonical_album_key, CatalogAlbumResult, CatalogService};
 use crate::db::Database;
+use crate::missing::diff::normalize_title;
 use anyhow::Result;
 use chrono::{NaiveDate, Utc};
+use futures_util::stream::{self, StreamExt};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-const RADAR_CACHE_KEY: &str = "radar:new_drops_v1";
+pub const RADAR_CACHE_KEY: &str = "radar:new_drops_v1";
 const RADAR_DISMISSED_KEY: &str = "radar:dismissed_ids";
 const RADAR_TTL_SECS: i64 = 6 * 3600;
 const RADAR_WINDOW_DAYS: i64 = 60;
+const RADAR_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RadarRelease {
@@ -151,8 +154,33 @@ pub async fn dismiss_radar_drop(db: &Database, release_id: &str) -> Result<()> {
 
 pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) -> Result<RadarResponse> {
     let now = Utc::now().timestamp();
+    let today = Utc::now().date_naive();
+
+    let followed: Vec<(i64, String, Option<String>)> = catalog
+        .db
+        .run(|conn| {
+            let mut st = conn.prepare(
+                "SELECT id, display_name, deezer_id
+                 FROM local_artists
+                 WHERE track_discography = 1 AND is_local_only = 0
+                 ORDER BY display_name COLLATE NOCASE ASC",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.flatten().collect::<Vec<_>>())
+        })
+        .await?;
+
+    let followed_count = followed.len();
+    let followed_ids: HashSet<i64> = followed.iter().map(|(id, _, _)| *id).collect();
+    let followed_norm_names: HashSet<String> = followed
+        .iter()
+        .map(|(_, name, _)| normalize_title(name))
+        .collect();
+    let dismissed = load_dismissed_ids(&catalog.db).await;
+    let bundle = catalog.load_local_lookup().await?;
+
     if !force_refresh {
-        if let Ok(Some(cached)) = catalog
+        if let Ok(Some(mut cached)) = catalog
             .db
             .run(move |conn| {
                 let row: Option<(String, i64)> = conn
@@ -173,71 +201,104 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
             })
             .await
         {
+            let mut seen_ids: HashSet<String> = HashSet::new();
+            let mut seen_keys: HashSet<String> = HashSet::new();
+            cached.releases.retain_mut(|rel| {
+                if dismissed.contains(&rel.id) {
+                    return false;
+                }
+                if !followed_ids.contains(&rel.local_artist_id)
+                    && !followed_norm_names.contains(&normalize_title(&rel.artist_name))
+                {
+                    return false;
+                }
+                if bundle.album_by_catalog_id.contains_key(&rel.id) {
+                    return false;
+                }
+                let base_key = canonical_album_key(&rel.artist_name, &rel.title);
+                if bundle.owned_base_keys.contains(&base_key) {
+                    return false;
+                }
+                if let Ok(parsed) = NaiveDate::parse_from_str(
+                    rel.release_date.trim().get(0..10).unwrap_or(rel.release_date.trim()),
+                    "%Y-%m-%d",
+                ) {
+                    let days_ago = (today - parsed).num_days();
+                    if days_ago < 0 || days_ago > RADAR_WINDOW_DAYS {
+                        return false;
+                    }
+                    rel.days_ago = days_ago;
+                }
+                seen_ids.insert(rel.id.clone()) && seen_keys.insert(base_key)
+            });
+            cached.followed_artists = followed_count;
             return Ok(cached);
         }
     }
 
-    let followed: Vec<(i64, String, Option<String>)> = catalog
-        .db
-        .run(|conn| {
-            let mut st = conn.prepare(
-                "SELECT id, display_name, deezer_id
-                 FROM local_artists
-                 WHERE track_discography = 1 AND is_local_only = 0
-                 ORDER BY display_name COLLATE NOCASE ASC",
-            )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            Ok(rows.flatten().collect::<Vec<_>>())
-        })
-        .await?;
-
-    let dismissed = load_dismissed_ids(&catalog.db).await;
-    let today = Utc::now().date_naive();
-    let followed_count = followed.len();
     let mut all_releases: Vec<RadarRelease> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
 
-    for (local_id, name, mut deezer_id) in followed {
-        if deezer_id.is_none() {
-            if let Ok(hits) = catalog.deezer.search_artists(&name).await {
-                if let Some(best) = hits.first() {
-                    let did = best.id.to_string();
-                    deezer_id = Some(did.clone());
-                    let _ = catalog
-                        .db
-                        .run(move |conn| {
-                            conn.execute(
-                                "UPDATE local_artists SET deezer_id = ?1 WHERE id = ?2",
-                                params![did, local_id],
-                            )?;
-                            Ok(())
-                        })
-                        .await;
+    let per_artist_drops: Vec<Vec<RadarRelease>> = stream::iter(followed)
+        .map(|(local_id, name, mut deezer_id)| {
+            let catalog = catalog.clone();
+            let dismissed = dismissed.clone();
+            async move {
+                if deezer_id.is_none() {
+                    if let Ok(hits) = catalog.deezer.search_artists(&name).await {
+                        if let Some(best) = hits.first() {
+                            let did = best.id.to_string();
+                            deezer_id = Some(did.clone());
+                            let _ = catalog
+                                .db
+                                .run(move |conn| {
+                                    conn.execute(
+                                        "UPDATE local_artists SET deezer_id = ?1 WHERE id = ?2",
+                                        params![did, local_id],
+                                    )?;
+                                    Ok(())
+                                })
+                                .await;
+                        }
+                    }
                 }
-            }
-        }
-        let Some(did) = deezer_id else {
-            continue;
-        };
-        let detail = match catalog.artist_detail("deezer", &did).await {
-            Ok(d) => d,
-            Err(_) => continue,
-        };
-        let mut combined = Vec::new();
-        combined.extend(detail.albums);
-        combined.extend(detail.eps);
-        combined.extend(detail.singles);
+                let Some(did) = deezer_id else {
+                    return Vec::new();
+                };
+                let detail = match catalog.artist_detail("deezer", &did).await {
+                    Ok(d) => d,
+                    Err(_) => return Vec::new(),
+                };
+                let mut combined = Vec::new();
+                combined.extend(detail.albums);
+                combined.extend(detail.eps);
+                combined.extend(detail.singles);
 
-        let mut drops = filter_recent_missing_drops(
-            local_id,
-            &name,
-            &combined,
-            &dismissed,
-            today,
-            RADAR_WINDOW_DAYS,
-        );
-        for d in drops.drain(..) {
-            if seen_ids.insert(d.id.clone()) {
+                filter_recent_missing_drops(
+                    local_id,
+                    &name,
+                    &combined,
+                    &dismissed,
+                    today,
+                    RADAR_WINDOW_DAYS,
+                )
+            }
+        })
+        .buffer_unordered(RADAR_CONCURRENCY)
+        .collect()
+        .await;
+
+    for drops in per_artist_drops {
+        for d in drops {
+            if bundle.album_by_catalog_id.contains_key(&d.id) {
+                continue;
+            }
+            let base_key = canonical_album_key(&d.artist_name, &d.title);
+            if bundle.owned_base_keys.contains(&base_key) {
+                continue;
+            }
+            if seen_ids.insert(d.id.clone()) && seen_keys.insert(base_key) {
                 all_releases.push(d);
             }
         }

@@ -63,8 +63,11 @@ fn start_backend_services(
         let db = db.clone();
         let cfg = cfg.clone();
         let events = events_tx.clone();
+        let catalog = state.catalog.clone();
         async move {
-            let _ = scan_library(db, cfg, events).await;
+            if scan_library(db, cfg, events).await.is_ok() {
+                catalog.refresh_explore_in_background();
+            }
         }
     });
     spawn_library_watcher(db.clone(), cfg_arc.clone(), events_tx.clone());

@@ -152,8 +152,11 @@ pub async fn trigger_scan(
     let db = st.db.clone();
     let cfg = st.cfg.read().unwrap().clone();
     let events = st.events.clone();
+    let catalog = st.catalog.clone();
     tokio::spawn(async move {
-        let _ = scan_library(db, cfg, events).await;
+        if scan_library(db, cfg, events).await.is_ok() {
+            catalog.refresh_explore_in_background();
+        }
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
@@ -326,6 +329,12 @@ pub async fn patch_artist(
                     params![if lo { 1 } else { 0 }, id],
                 )?;
             }
+            if body.track_discography.is_some() || body.is_local_only.is_some() {
+                let _ = conn.execute(
+                    "DELETE FROM catalog_cache WHERE cache_key = ?1",
+                    params![crate::missing::radar::RADAR_CACHE_KEY],
+                );
+            }
             let artist = conn.query_row(
                 "SELECT ar.id, ar.folder_name, ar.display_name, ar.deezer_id, ar.mbid, ar.itunes_id,
                         ar.image_url, ar.banner_path, ar.track_discography, ar.is_local_only,
@@ -479,6 +488,11 @@ pub async fn follow_catalog_artist(
                     }
                 }
             };
+
+            let _ = conn.execute(
+                "DELETE FROM catalog_cache WHERE cache_key = ?1",
+                params![crate::missing::radar::RADAR_CACHE_KEY],
+            );
 
             let artist = conn.query_row(
                 "SELECT ar.id, ar.folder_name, ar.display_name, ar.deezer_id, ar.mbid, ar.itunes_id,

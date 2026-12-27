@@ -569,6 +569,7 @@ export interface PlayEventPayload {
   duration_listened_ms: number;
   track_duration_ms?: number | null;
   source?: 'local' | 'preview' | string;
+  played_at?: number;
 }
 
 export type RemoteDeviceKind = 'desktop' | 'mobile';

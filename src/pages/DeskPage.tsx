@@ -392,13 +392,7 @@ export function DeskPage({
     isError: recsError,
   } = useQuery({
     queryKey: ['catalog', 'recommendations'],
-    queryFn: async () => {
-      const timeout = new Promise<null>((resolve) => {
-        window.setTimeout(() => resolve(null), 10000);
-      });
-      const res = await Promise.race([api.getHomeRecommendations(false), timeout]);
-      return res ?? { generated_at: Date.now(), recommended: [], discography_gaps: [] };
-    },
+    queryFn: () => api.getHomeRecommendations(false),
     staleTime: 1000 * 60 * 15,
     retry: false,
   });
@@ -407,6 +401,8 @@ export function DeskPage({
     mutationFn: () => api.getHomeRecommendations(true),
     onSuccess: (res) => {
       qc.setQueryData(['catalog', 'recommendations'], res);
+      qc.invalidateQueries({ queryKey: ['catalog', 'recommendations'] });
+      qc.invalidateQueries({ queryKey: ['catalog', 'explore'] });
       bumpRotationSeed();
       pushToast({ title: 'Refreshed recommendations' });
     },
@@ -430,11 +426,7 @@ export function DeskPage({
   const incompleteGroups = missing?.groups ?? [];
   const upgradeTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
   const radarReleases = radar?.releases ?? [];
-  const recommendedAlbums = useMemo(() => {
-    const raw = recommendations?.recommended ?? [];
-    if (raw.length <= 1) return raw;
-    return rotateArray(raw, rotationSeed);
-  }, [recommendations?.recommended, rotationSeed]);
+  const recommendedAlbums = recommendations?.recommended ?? [];
   const discographyGaps = recommendations?.discography_gaps ?? [];
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
@@ -921,22 +913,22 @@ export function DeskPage({
     if (sectionId === 'highlights') {
       return (
         <section key="highlights" className="space-y-4">
-          <div className="flex items-end justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="pd-display-md text-[var(--pd-ink-1)]">Highlights</h1>
-              <p className="pd-body-sm mt-0.5 text-[var(--pd-ink-2)]">
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Highlights</h2>
+              <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
                 Fresh drops, records close to completion, and picks from your vault.
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <IconButton
-                size="md"
+                size="sm"
                 variant="ghost"
                 icon="refresh"
                 label="Rotate highlights"
                 onClick={bumpRotationSeed}
               />
-              <Button variant="ghost" size="md" icon="search" onClick={onOpenDig}>
+              <Button variant="ghost" size="sm" icon="search" onClick={onOpenDig}>
                 Find music
               </Button>
             </div>
@@ -1101,14 +1093,14 @@ export function DeskPage({
       }
       return (
         <section key="recommended" className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recommended For You</h2>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
                 Personalized discovery from your listening rotation and collection.
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <IconButton
                 size="sm"
                 variant="ghost"
@@ -1573,7 +1565,7 @@ export function DeskPage({
       if (radarReleases.length === 0) return null;
       return (
         <section key="drops" className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Icon name="podcasts" size={20} style={{ color: 'var(--pd-accent)' }} />
               <div>
@@ -1585,15 +1577,17 @@ export function DeskPage({
                 </p>
               </div>
             </div>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon="refresh"
-              label="Refresh New Drops"
-              disabled={refreshRadarMut.isPending}
-              iconClassName={refreshRadarMut.isPending ? 'animate-spin' : undefined}
-              onClick={() => refreshRadarMut.mutate()}
-            />
+            <div className="flex items-center gap-2">
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon="refresh"
+                label="Refresh New Drops"
+                disabled={refreshRadarMut.isPending}
+                iconClassName={refreshRadarMut.isPending ? 'animate-spin' : undefined}
+                onClick={() => refreshRadarMut.mutate()}
+              />
+            </div>
           </div>
 
           <HorizontalRail itemCount={radarReleases.length}>
@@ -1675,7 +1669,7 @@ export function DeskPage({
       if (completedImports.length === 0) return null;
       return (
         <section key="imports" className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -1683,9 +1677,11 @@ export function DeskPage({
               </p>
             </div>
             {onOpenDownloads && (
-              <Button variant="ghost" size="sm" iconRight="arrow_forward" onClick={onOpenDownloads}>
-                Downloads
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" iconRight="arrow_forward" onClick={onOpenDownloads}>
+                  Downloads
+                </Button>
+              </div>
             )}
           </div>
           <Card radius="xl" padding="none" className="overflow-hidden">

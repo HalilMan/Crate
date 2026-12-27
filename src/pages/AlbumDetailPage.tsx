@@ -315,6 +315,7 @@ export function AlbumDetailPage({
             ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
             : (t.preview_url ?? ''),
           isPreview: !t.local_track_id,
+          localTrackId: t.local_track_id ?? null,
           ...albumMeta,
         }));
     }
@@ -324,6 +325,7 @@ export function AlbumDetailPage({
       album: title,
       coverUrl: coverSrc,
       srcUrl: mediaUrl(`/api/v1/stream/local/${t.id}`) ?? '',
+      localTrackId: t.id,
       ...albumMeta,
     }));
   }, [
@@ -787,6 +789,7 @@ export function AlbumDetailPage({
                     coverUrl: coverSrc,
                     srcUrl: trackSrcUrl,
                     isPreview: !t.local_track_id,
+                    localTrackId: t.local_track_id ?? null,
                     localAlbumId: effectiveLocalAlbumId,
                     catalogProvider: resolvedProvider ?? null,
                     catalogId: resolvedId ?? null,
@@ -1026,6 +1029,7 @@ export function AlbumDetailPage({
                     album: title,
                     coverUrl: coverSrc,
                     srcUrl: trackSrcUrl,
+                    localTrackId: t.id,
                     localAlbumId: effectiveLocalAlbumId,
                     catalogProvider: resolvedProvider ?? null,
                     catalogId: resolvedId ?? null,

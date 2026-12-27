@@ -107,6 +107,20 @@ impl DeezerClient {
         Ok(res.data)
     }
 
+    pub async fn chart_albums(&self, limit: usize) -> Result<Vec<DeezerAlbum>> {
+        self.limiter.until_ready().await;
+        let url = format!("https://api.deezer.com/chart/0/albums?limit={}", limit.max(1));
+        let res: DeezerList<DeezerAlbum> = get_deezer_json(&self.http, &url).await?;
+        Ok(res.data)
+    }
+
+    pub async fn chart_artists(&self, limit: usize) -> Result<Vec<DeezerArtist>> {
+        self.limiter.until_ready().await;
+        let url = format!("https://api.deezer.com/chart/0/artists?limit={}", limit.max(1));
+        let res: DeezerList<DeezerArtist> = get_deezer_json(&self.http, &url).await?;
+        Ok(res.data)
+    }
+
     pub async fn album_tracks_page(
         &self,
         id: &str,

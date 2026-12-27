@@ -548,7 +548,9 @@ export function MiniPlayerBar({
     listenedMs: number;
     lastTickAt: number | null;
     durationMs: number | null;
-    reported: boolean;
+    startedAtSec: number;
+    initialReported: boolean;
+    lastSentMs: number;
   } | null>(null);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
   const lastTrackRef = useRef<PlayerTrack | null>(null);
@@ -842,21 +844,41 @@ export function MiniPlayerBar({
     }
   }, [remoteState, remoteReceivedAt, remoteServerElapsed, localCurrent, localDevice]);
 
-  // Flush listening telemetry (non-blocking, failure-safe) once per play session
-  const flushPlaySession = (force = false) => {
+  // Flush listening telemetry (non-blocking, failure-safe).
+  // Fires an initial milestone report once the listen threshold is crossed, then
+  // keeps accumulating listenedMs until track end/switch/unmount and sends the
+  // final duration into telemetry.rs's dedupe window (updating duration_listened_ms to max).
+  const flushPlaySession = (final = false) => {
     const sess = playSessionRef.current;
-    if (!sess || sess.reported) return;
+    if (!sess) return;
     if (sess.lastTickAt !== null) {
       const now = Date.now();
       sess.listenedMs += Math.max(0, Math.min(5000, now - sess.lastTickAt));
-      sess.lastTickAt = null;
+      sess.lastTickAt = final ? null : now;
     }
-    const minMs = sess.track.isPreview ? 4000 : 10000;
-    const minForceMs = 2500;
-    if ((!force && sess.listenedMs < minMs) || (force && sess.listenedMs < minForceMs)) {
+    const roundedMs = Math.round(sess.listenedMs);
+    if (!final && sess.initialReported) {
       return;
     }
-    sess.reported = true;
+    const localMilestoneMs =
+      sess.durationMs && sess.durationMs > 0
+        ? Math.min(30000, Math.max(5000, Math.round(sess.durationMs * 0.25)))
+        : 30000;
+    const minMs = sess.track.isPreview ? 10000 : localMilestoneMs;
+    const minFinalMs = sess.track.isPreview ? 10000 : localMilestoneMs;
+    if (!final && roundedMs < minMs) {
+      return;
+    }
+    if (final) {
+      if (roundedMs < minFinalMs && !sess.initialReported) {
+        return;
+      }
+      if (roundedMs <= sess.lastSentMs) {
+        return;
+      }
+    }
+    sess.initialReported = true;
+    sess.lastSentMs = roundedMs;
     const t = sess.track;
     void api
       .recordPlayEvent({
@@ -869,9 +891,10 @@ export function MiniPlayerBar({
         catalog_provider: t.catalogProvider ?? t.catalogArtistProvider ?? null,
         catalog_album_id: t.catalogId ?? null,
         catalog_artist_id: t.catalogArtistId ?? null,
-        duration_listened_ms: Math.round(sess.listenedMs),
+        duration_listened_ms: roundedMs,
         track_duration_ms: sess.durationMs,
         source: t.isPreview ? 'preview' : 'local',
+        played_at: sess.startedAtSec,
       })
       .catch(() => {
         // telemetry is strictly non-blocking and failure-safe
@@ -900,7 +923,9 @@ export function MiniPlayerBar({
         listenedMs: 0,
         lastTickAt: localPlaying ? Date.now() : null,
         durationMs: null,
-        reported: false,
+        startedAtSec: Math.floor(Date.now() / 1000),
+        initialReported: false,
+        lastSentMs: 0,
       };
     }
   }, [localCurrent]);
@@ -991,8 +1016,16 @@ export function MiniPlayerBar({
           st.current &&
           (!playSessionRef.current ||
             playSessionRef.current.srcUrl !== st.current.srcUrl ||
-            (playSessionRef.current.reported && e.currentTarget.currentTime < 2))
+            (playSessionRef.current.initialReported && e.currentTarget.currentTime < 2))
         ) {
+          if (
+            playSessionRef.current &&
+            playSessionRef.current.srcUrl === st.current.srcUrl &&
+            playSessionRef.current.initialReported &&
+            e.currentTarget.currentTime < 2
+          ) {
+            flushPlaySession(true);
+          }
           const dur = e.currentTarget.duration;
           playSessionRef.current = {
             srcUrl: st.current.srcUrl,
@@ -1000,7 +1033,9 @@ export function MiniPlayerBar({
             listenedMs: 0,
             lastTickAt: Date.now(),
             durationMs: Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : null,
-            reported: false,
+            startedAtSec: Math.floor(Date.now() / 1000),
+            initialReported: false,
+            lastSentMs: 0,
           };
         } else if (playSessionRef.current && playSessionRef.current.lastTickAt === null) {
           playSessionRef.current.lastTickAt = Date.now();
@@ -1049,15 +1084,21 @@ export function MiniPlayerBar({
       }}
       onTimeUpdate={(e) => {
         const sess = playSessionRef.current;
-        if (sess && !sess.reported && !e.currentTarget.paused) {
+        if (sess && !e.currentTarget.paused) {
           const now = Date.now();
           if (sess.lastTickAt !== null) {
             sess.listenedMs += Math.max(0, Math.min(5000, now - sess.lastTickAt));
           }
           sess.lastTickAt = now;
-          const threshold = sess.track.isPreview ? 10000 : 20000;
-          if (sess.listenedMs >= threshold) {
-            flushPlaySession(false);
+          if (!sess.initialReported) {
+            const localMilestoneMs =
+              sess.durationMs && sess.durationMs > 0
+                ? Math.min(30000, Math.max(5000, Math.round(sess.durationMs * 0.25)))
+                : 30000;
+            const threshold = sess.track.isPreview ? 10000 : localMilestoneMs;
+            if (sess.listenedMs >= threshold) {
+              flushPlaySession(false);
+            }
           }
         }
         setProgress(e.currentTarget.currentTime, e.currentTarget.duration || 0);
