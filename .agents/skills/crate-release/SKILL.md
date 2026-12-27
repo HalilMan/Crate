@@ -16,7 +16,7 @@ Update the version string (`X.Y.Z`) in all three files:
 *(Optional: update `android/app/build.gradle` `versionName` / `versionCode` if not automated by CI.)*
 
 ## 2. Local Verification Before Tagging
-Run all checks from the repo root (`C:\Users\roblo\Documents\PROJEKT CODE\music-manager`):
+Run all checks from the repo root (`C:\Users\roblo\Documents\PROJEKT CODE\Crate`):
 ```powershell
 pnpm typecheck
 pnpm build
