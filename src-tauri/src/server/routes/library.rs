@@ -1,6 +1,7 @@
 use crate::config::thumb_cache_dir;
 use crate::db::{LibraryStats, LocalAlbum, LocalAlbumSummary, LocalArtist, LocalTrack, PairedAlbumInfo};
 use crate::library::pairs::{delete_manual_pair, load_all_album_pairs, upsert_manual_pair};
+use crate::library::sanitizer::sanitize_windows_component;
 use crate::library::scanner::scan_library;
 use crate::server::is_direct_local_request;
 use crate::server::routes::audit::OptionalPeerAddr;
@@ -17,7 +18,55 @@ use lofty::probe::Probe;
 use md5::{Digest, Md5};
 use rusqlite::params;
 use serde::Deserialize;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::SeekFrom;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+const MAX_THUMB_CACHE_BYTES: u64 = 200 * 1024 * 1024; // 200 MiB LRU cap
+const STREAM_CHUNK_BYTES: usize = 64 * 1024; // 64 KiB async streaming chunks
+
+pub fn snap_artwork_size(size: u32) -> u32 {
+    if size <= 128 {
+        128
+    } else if size <= 320 {
+        320
+    } else if size <= 640 {
+        640
+    } else {
+        1024
+    }
+}
+
+pub fn enforce_thumb_cache_cap(cache_dir: &std::path::Path, max_bytes: u64) {
+    let Ok(rd) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            let len = meta.len();
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            total = total.saturating_add(len);
+            files.push((path, len, mtime));
+        }
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    for (path, len, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
 
 pub async fn get_stats(State(st): State<AppState>) -> Result<Json<LibraryStats>, ApiError> {
     let lib_path = st.cfg.read().unwrap().library_path.clone();
@@ -392,7 +441,7 @@ pub async fn follow_catalog_artist(
                 )?;
                 id
             } else {
-                let folder_name = name.clone();
+                let folder_name = sanitize_windows_component(&name);
                 let res = conn.execute(
                     "INSERT INTO local_artists (folder_name, display_name, deezer_id, itunes_id, image_url, track_discography, is_local_only, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
@@ -409,7 +458,10 @@ pub async fn follow_catalog_artist(
                 match res {
                     Ok(_) => conn.last_insert_rowid(),
                     Err(_) => {
-                        let unique_folder = format!("{} ({}:{})", name, provider, catalog_id);
+                        let unique_folder = sanitize_windows_component(&format!(
+                            "{} ({}_{})",
+                            name, provider, catalog_id
+                        ));
                         conn.execute(
                             "INSERT INTO local_artists (folder_name, display_name, deezer_id, itunes_id, image_url, track_discography, is_local_only, updated_at)
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
@@ -1112,7 +1164,7 @@ async fn serve_artwork_with_thumb_cache(
     size_opt: Option<u32>,
     req_headers: &HeaderMap,
 ) -> Response {
-    let clamped_size = size_opt.map(|s| s.clamp(64, 1024));
+    let clamped_size = size_opt.map(snap_artwork_size);
     let mut hasher = Md5::new();
     hasher.update(kind.as_bytes());
     hasher.update(id.to_le_bytes());
@@ -1179,6 +1231,11 @@ async fn serve_artwork_with_thumb_cache(
                 if tokio::fs::write(&tmp_path, &jpeg_bytes).await.is_ok() {
                     if tokio::fs::rename(&tmp_path, &cache_path).await.is_err() {
                         let _ = tokio::fs::remove_file(&tmp_path).await;
+                    } else {
+                        let cap_dir = cache_dir.clone();
+                        tokio::task::spawn_blocking(move || {
+                            enforce_thumb_cache_cap(&cap_dir, MAX_THUMB_CACHE_BYTES);
+                        });
                     }
                 }
                 return Response::builder()
@@ -1341,7 +1398,8 @@ pub async fn reveal_in_explorer(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<RevealBody>,
 ) -> Result<Response, ApiError> {
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Reveal in Explorer is only available on desktop" })),
@@ -1576,6 +1634,58 @@ async fn extract_embedded_cover(track_path: &str) -> Option<(Vec<u8>, String)> {
     .flatten()
 }
 
+fn parse_byte_range(range_hdr: &str, total: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = range_hdr.strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if total == 0 {
+        return Some(Err(()));
+    }
+    if start_s.is_empty() {
+        let suffix = end_s.parse::<u64>().ok()?;
+        if suffix == 0 {
+            return Some(Err(()));
+        }
+        let start = total.saturating_sub(suffix);
+        return Some(Ok((start, total - 1)));
+    }
+    let start = start_s.parse::<u64>().ok()?;
+    if start >= total {
+        return Some(Err(()));
+    }
+    let end = if end_s.is_empty() {
+        total - 1
+    } else {
+        end_s.parse::<u64>().ok()?.min(total - 1)
+    };
+    if start > end {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end)))
+}
+
+fn stream_file_body(file: tokio::fs::File, remaining: u64) -> Body {
+    let stream = futures_util::stream::unfold((file, remaining), |(mut f, rem)| async move {
+        if rem == 0 {
+            return None;
+        }
+        let to_read = (rem as usize).min(STREAM_CHUNK_BYTES);
+        let mut buf = vec![0u8; to_read];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((
+                    Ok::<Vec<u8>, std::io::Error>(buf),
+                    (f, rem.saturating_sub(n as u64)),
+                ))
+            }
+            Err(e) => Some((Err(e), (f, 0))),
+        }
+    });
+    Body::from_stream(stream)
+}
+
 pub async fn stream_local_track(
     State(st): State<AppState>,
     Path(track_id): Path<i64>,
@@ -1602,28 +1712,22 @@ pub async fn stream_local_track(
         .first_or_octet_stream()
         .to_string();
 
-    let Ok(mut file) = std::fs::File::open(&file_path) else {
+    let Ok(mut file) = tokio::fs::File::open(&file_path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(meta) = file.metadata() else {
+    let Ok(meta) = file.metadata().await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let total = meta.len();
 
     if let Some(range_hdr) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
-        if let Some(spec) = range_hdr.strip_prefix("bytes=") {
-            let parts: Vec<&str> = spec.split('-').collect();
-            let start = parts.first().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-            let end = parts
-                .get(1)
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or_else(|| total.saturating_sub(1))
-                .min(total.saturating_sub(1));
-
-            if start <= end && start < total {
-                let len = (end - start + 1) as usize;
-                let mut buf = vec![0u8; len];
-                if file.seek(SeekFrom::Start(start)).is_ok() && file.read_exact(&mut buf).is_ok() {
+        if let Some(parsed) = parse_byte_range(range_hdr, total) {
+            match parsed {
+                Ok((start, end)) => {
+                    let len = end - start + 1;
+                    if file.seek(SeekFrom::Start(start)).await.is_err() {
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
                     return Response::builder()
                         .status(StatusCode::PARTIAL_CONTENT)
                         .header(header::CONTENT_TYPE, mime)
@@ -1633,23 +1737,27 @@ pub async fn stream_local_track(
                             format!("bytes {}-{}/{}", start, end, total),
                         )
                         .header(header::CONTENT_LENGTH, len)
-                        .body(Body::from(buf))
+                        .body(stream_file_body(file, len))
+                        .unwrap();
+                }
+                Err(()) => {
+                    return Response::builder()
+                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                        .header(header::CONTENT_RANGE, format!("bytes */{}", total))
+                        .body(Body::empty())
                         .unwrap();
                 }
             }
         }
     }
 
-    match tokio::fs::read(&file_path).await {
-        Ok(bytes) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, bytes.len())
-            .body(Body::from(bytes))
-            .unwrap(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
-    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total)
+        .body(stream_file_body(file, total))
+        .unwrap()
 }
 
 #[cfg(test)]

@@ -43,6 +43,8 @@ impl Database {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path).context("open SQLite database")?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")
+            .context("set SQLite busy_timeout")?;
         conn.execute_batch(SCHEMA_SQL)
             .context("initialize SQLite schema")?;
         run_migrations(&conn).context("apply SQLite migrations")?;
@@ -53,6 +55,7 @@ impl Database {
 
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(SCHEMA_SQL)?;
         run_migrations(&conn)?;
         Ok(Self {

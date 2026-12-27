@@ -65,7 +65,38 @@ async fn lookup_album_folder(st: &AppState, album_id: i64) -> Option<(PathBuf, S
         .flatten()
 }
 
-async fn lookup_artist_folder(st: &AppState, artist_id: i64, library_path: String) -> Option<(PathBuf, String)> {
+pub fn resolve_safe_artist_dir(library_root: &Path, folder_name: &str) -> Option<PathBuf> {
+    let trimmed = folder_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return None;
+    }
+    let mut comps = rel.components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return None,
+    }
+    let canon_root = std::fs::canonicalize(library_root).ok()?;
+    let candidate = canon_root.join(rel);
+    let canon_dir = std::fs::canonicalize(&candidate).ok()?;
+    if !canon_dir.starts_with(&canon_root) || !canon_dir.is_dir() {
+        return None;
+    }
+    Some(canon_dir)
+}
+
+async fn lookup_artist_folder(
+    st: &AppState,
+    artist_id: i64,
+    library_path: String,
+) -> Option<(PathBuf, String)> {
     st.db
         .run(move |conn| {
             let res = conn.query_row(
@@ -73,7 +104,13 @@ async fn lookup_artist_folder(st: &AppState, artist_id: i64, library_path: Strin
                 params![artist_id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             );
-            Ok(res.ok().map(|(folder, name)| (PathBuf::from(&library_path).join(folder), name)))
+            let Ok((folder, name)) = res else {
+                return Ok(None);
+            };
+            let Some(safe_dir) = resolve_safe_artist_dir(Path::new(&library_path), &folder) else {
+                return Ok(None);
+            };
+            Ok(Some((safe_dir, name)))
         })
         .await
         .ok()
@@ -289,13 +326,26 @@ pub async fn stream_local_artist_media(
     headers: HeaderMap,
 ) -> Response {
     let library_path = st.cfg.read().unwrap().library_path.clone();
-    let Some((folder, _)) = lookup_artist_folder(&st, artist_id, library_path).await else {
+    let Some((folder, _)) = lookup_artist_folder(&st, artist_id, library_path.clone()).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(hit) = tokio::task::spawn_blocking(move || detect_local_artist_media(&folder))
-        .await
-        .ok()
-        .flatten()
+    let lib_root = PathBuf::from(&library_path);
+    let Some(hit) = tokio::task::spawn_blocking(move || {
+        let canon_root = std::fs::canonicalize(&lib_root).ok()?;
+        let canon_folder = std::fs::canonicalize(&folder).ok()?;
+        if !canon_folder.starts_with(&canon_root) {
+            return None;
+        }
+        let hit = detect_local_artist_media(&canon_folder)?;
+        let canon_hit = std::fs::canonicalize(&hit.path).ok()?;
+        if !canon_hit.starts_with(&canon_root) {
+            return None;
+        }
+        Some(hit)
+    })
+    .await
+    .ok()
+    .flatten()
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -336,4 +386,46 @@ pub async fn clear_media_cache_handler() -> Json<ClearCacheResult> {
             freed_bytes: 0,
         });
     Json(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_safe_artist_dir_rejects_traversal_and_unc_paths() {
+        let root = std::env::temp_dir().join(format!("crate_media_safe_{}", uuid::Uuid::new_v4()));
+        let outside =
+            std::env::temp_dir().join(format!("crate_media_outside_{}", uuid::Uuid::new_v4()));
+        let artist_dir = root.join("Madvillain");
+        std::fs::create_dir_all(&artist_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        assert!(resolve_safe_artist_dir(&root, "Madvillain").is_some());
+
+        let outside_name = outside.file_name().unwrap().to_string_lossy().to_string();
+        let rel_escape = format!("..\\{}", outside_name);
+        let rel_escape_slash = format!("../{}", outside_name);
+        for bad in [
+            "",
+            ".",
+            "..",
+            &rel_escape,
+            &rel_escape_slash,
+            "\\\\evil-server\\share",
+            "C:\\Windows\\System32",
+            "Madvillain/sub",
+            "Madvillain\\sub",
+            "NonExistentArtist",
+        ] {
+            assert!(
+                resolve_safe_artist_dir(&root, bad).is_none(),
+                "expected folder_name to be rejected: {:?}",
+                bad
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
 }

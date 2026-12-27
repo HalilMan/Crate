@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const NEGATIVE_CACHE_PREFIX: &str = "v3:";
 const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024; // 25 MiB cap for cached loops
+const MAX_MEDIA_CACHE_BYTES: u64 = 500 * 1024 * 1024; // 500 MiB LRU disk cap
+const MAX_MISS_FILES: usize = 5000;
 const APPLE_REFERER: &str = "https://music.apple.com/";
 const META_TIMEOUT: Duration = Duration::from_secs(8);
 const BINARY_TRANSFER_TIMEOUT: Duration = Duration::from_secs(25);
@@ -340,12 +342,111 @@ pub fn clear_cache(cache_root: &Path) -> ClearCacheResult {
     }
 }
 
+pub fn enforce_media_cache_cap(cache_root: &Path, max_bytes: u64) {
+    // 1. LRU eviction on cached media files
+    let fdir = files_dir(cache_root);
+    if let Ok(rd) = fs::read_dir(&fdir) {
+        let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+        let mut total: u64 = 0;
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                let len = meta.len();
+                let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+                total = total.saturating_add(len);
+                files.push((p, len, mtime));
+            }
+        }
+        if total > max_bytes {
+            files.sort_by_key(|(_, _, mtime)| *mtime);
+            for (p, len, _) in files {
+                if total <= max_bytes {
+                    break;
+                }
+                if fs::remove_file(&p).is_ok() {
+                    total = total.saturating_sub(len);
+                }
+            }
+        }
+    }
+
+    // 2. Prune expired, malformed, or excess .miss markers
+    let mdir = misses_dir(cache_root);
+    if let Ok(rd) = fs::read_dir(&mdir) {
+        let now = now_unix_secs();
+        let mut valid_misses: Vec<(PathBuf, u64)> = Vec::new();
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let keep = fs::read_to_string(&p)
+                .ok()
+                .and_then(|raw| raw.trim().strip_prefix(NEGATIVE_CACHE_PREFIX).map(str::to_string))
+                .and_then(|ts_s| ts_s.parse::<u64>().ok())
+                .filter(|ts| now.saturating_sub(*ts) < NEGATIVE_CACHE_TTL_SECS);
+            if let Some(ts) = keep {
+                valid_misses.push((p, ts));
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+        if valid_misses.len() > MAX_MISS_FILES {
+            valid_misses.sort_by_key(|(_, ts)| *ts);
+            let excess = valid_misses.len() - MAX_MISS_FILES;
+            for (p, _) in valid_misses.into_iter().take(excess) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+pub fn is_allowed_apple_media_url(raw: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if let Some(port) = parsed.port() {
+        if port != 443 {
+            return false;
+        }
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    lower == "music.apple.com"
+        || lower == "itunes.apple.com"
+        || lower == "mvod.itunes.apple.com"
+        || lower == "mzstatic.com"
+        || lower.ends_with(".mzstatic.com")
+        || lower.ends_with(".itunes.apple.com")
+}
+
 fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
             .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("too many redirects");
+                }
+                if is_allowed_apple_media_url(attempt.url().as_str()) {
+                    attempt.follow()
+                } else {
+                    attempt.error("redirect to non-Apple host blocked")
+                }
+            }))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -355,6 +456,35 @@ fn apple_get(url: &str) -> reqwest::RequestBuilder {
     http_client()
         .get(url)
         .header(reqwest::header::REFERER, APPLE_REFERER)
+}
+
+async fn read_bounded_bytes(
+    mut res: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, ()> {
+    if let Some(len) = res.content_length() {
+        if len == 0 || (len as usize) > max_bytes {
+            return Ok(None);
+        }
+    }
+    let mut buf = Vec::new();
+    loop {
+        match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, res.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                if buf.len().saturating_add(chunk.len()) > max_bytes {
+                    return Ok(None);
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(Ok(None)) => break,
+            _ => return Err(()),
+        }
+    }
+    if buf.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(buf))
+    }
 }
 
 pub fn is_valid_mp4_bytes(bytes: &[u8]) -> bool {
@@ -374,6 +504,9 @@ async fn download_to_cache(
     source: MediaSource,
     default_ext: &str,
 ) -> Result<Option<CachedMediaEntry>, ()> {
+    if source == MediaSource::AppleMusic && !is_allowed_apple_media_url(url) {
+        return Ok(None);
+    }
     let req = if source == MediaSource::AppleMusic {
         apple_get(url)
     } else {
@@ -407,37 +540,31 @@ async fn download_to_cache(
         default_ext
     };
 
-    if let Some(len) = res.content_length() {
-        if len == 0 || (len as usize) > MAX_DOWNLOAD_BYTES {
-            return Ok(None);
-        }
-    }
-
-    let bytes = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, res.bytes()).await {
-        Ok(Ok(b)) => b,
-        _ => return Err(()),
-    };
-    if bytes.is_empty() || bytes.len() > MAX_DOWNLOAD_BYTES {
+    let Some(bytes) = read_bounded_bytes(res, MAX_DOWNLOAD_BYTES).await? else {
         return Ok(None);
-    }
+    };
     if ext == "mp4" && !is_valid_mp4_bytes(&bytes) {
         return Ok(None);
     }
 
     let dir = files_dir(cache_root);
-    if fs::create_dir_all(&dir).is_err() {
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
         return Err(());
     }
     let filename = format!("{}_{}.{}", cache_key, source_tag(source), ext);
-    let tmp_path = dir.join(format!("{}.tmp", filename));
+    let tmp_path = dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
     let final_path = dir.join(&filename);
-    if fs::write(&tmp_path, &bytes).is_err() {
+    if tokio::fs::write(&tmp_path, &bytes).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(());
     }
-    if fs::rename(&tmp_path, &final_path).is_err() {
-        let _ = fs::remove_file(&tmp_path);
+    if tokio::fs::rename(&tmp_path, &final_path).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(());
     }
+
+    let cap_root = cache_root.to_path_buf();
+    tokio::task::spawn_blocking(move || enforce_media_cache_cap(&cap_root, MAX_MEDIA_CACHE_BYTES));
 
     let Some((mime, media_kind)) = classify_media_path(&final_path) else {
         return Ok(None);
@@ -763,6 +890,13 @@ async fn download_segments_to_cache(
     }
 
     for url in urls {
+        if source == MediaSource::AppleMusic && !is_allowed_apple_media_url(url) {
+            return Ok(None);
+        }
+        let remaining = MAX_DOWNLOAD_BYTES.saturating_sub(combined.len());
+        if remaining == 0 {
+            return Ok(None);
+        }
         let req = if source == MediaSource::AppleMusic {
             apple_get(url)
         } else {
@@ -778,13 +912,9 @@ async fn download_segments_to_cache(
         if !res.status().is_success() {
             return Ok(None);
         }
-        let chunk = match tokio::time::timeout(BINARY_TRANSFER_TIMEOUT, res.bytes()).await {
-            Ok(Ok(b)) => b,
-            _ => return Err(()),
-        };
-        if combined.len().saturating_add(chunk.len()) > MAX_DOWNLOAD_BYTES {
+        let Some(chunk) = read_bounded_bytes(res, remaining).await? else {
             return Ok(None);
-        }
+        };
         combined.extend_from_slice(&chunk);
     }
 
@@ -793,19 +923,23 @@ async fn download_segments_to_cache(
     }
 
     let dir = files_dir(cache_root);
-    if fs::create_dir_all(&dir).is_err() {
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
         return Err(());
     }
     let filename = format!("{}_{}.mp4", cache_key, source_tag(source));
-    let tmp_path = dir.join(format!("{}.tmp", filename));
+    let tmp_path = dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
     let final_path = dir.join(&filename);
-    if fs::write(&tmp_path, &combined).is_err() {
+    if tokio::fs::write(&tmp_path, &combined).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(());
     }
-    if fs::rename(&tmp_path, &final_path).is_err() {
-        let _ = fs::remove_file(&tmp_path);
+    if tokio::fs::rename(&tmp_path, &final_path).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(());
     }
+
+    let cap_root = cache_root.to_path_buf();
+    tokio::task::spawn_blocking(move || enforce_media_cache_cap(&cap_root, MAX_MEDIA_CACHE_BYTES));
 
     let Some((mime, media_kind)) = classify_media_path(&final_path) else {
         return Ok(None);
@@ -829,6 +963,9 @@ async fn resolve_apple_hls_masters_to_cache(
     let mut had_transient = false;
 
     for master_url in master_urls.iter().take(3) {
+        if !is_allowed_apple_media_url(master_url) {
+            continue;
+        }
         let res = match tokio::time::timeout(META_TIMEOUT, apple_get(master_url).send()).await {
             Ok(Ok(r)) => r,
             _ => {
@@ -891,6 +1028,9 @@ async fn resolve_apple_hls_masters_to_cache(
 
     let ranked = rank_hls_variants(&all_variants, kind);
     for candidate in ranked.into_iter().take(3) {
+        if !is_allowed_apple_media_url(&candidate.url) {
+            continue;
+        }
         let variant_res =
             match tokio::time::timeout(META_TIMEOUT, apple_get(&candidate.url).send()).await {
                 Ok(Ok(r)) => r,
@@ -1067,6 +1207,9 @@ async fn fetch_apple_music_animated(
 
     let mut had_transient = false;
     for target_url in candidate_urls {
+        if !is_allowed_apple_media_url(&target_url) {
+            continue;
+        }
         let page_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&target_url).send()).await
         {
             Ok(Ok(r)) => r,
@@ -1147,11 +1290,10 @@ async fn fetch_ytdlp_backdrop(
     }
 
     let dir = files_dir(cache_root);
-    fs::create_dir_all(&dir).ok()?;
+    tokio::fs::create_dir_all(&dir).await.ok()?;
     let filename = format!("{}_ytdlp.mp4", cache_key);
     let final_path = dir.join(&filename);
-    let tmp_path = dir.join(format!("{}.tmp.mp4", cache_key));
-    let _ = fs::remove_file(&tmp_path);
+    let tmp_path = dir.join(format!(".{}.{}.tmp.mp4", cache_key, uuid::Uuid::new_v4()));
 
     let mut cmd = tokio::process::Command::new("yt-dlp");
     cmd.args([
@@ -1180,21 +1322,25 @@ async fn fetch_ytdlp_backdrop(
         .ok()?
         .ok()?;
 
-    if !status.success() || !tmp_path.is_file() {
-        let _ = fs::remove_file(&tmp_path);
+    let meta = tokio::fs::metadata(&tmp_path).await.ok();
+    if !status.success() || !meta.as_ref().map(|m| m.is_file()).unwrap_or(false) {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return None;
     }
 
-    let size = fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
+    let size = meta.map(|m| m.len()).unwrap_or(0);
     if size == 0 || (size as usize) > MAX_DOWNLOAD_BYTES {
-        let _ = fs::remove_file(&tmp_path);
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return None;
     }
 
-    if fs::rename(&tmp_path, &final_path).is_err() {
-        let _ = fs::remove_file(&tmp_path);
+    if tokio::fs::rename(&tmp_path, &final_path).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
         return None;
     }
+
+    let cap_root = cache_root.to_path_buf();
+    tokio::task::spawn_blocking(move || enforce_media_cache_cap(&cap_root, MAX_MEDIA_CACHE_BYTES));
 
     let (mime, media_kind) = classify_media_path(&final_path)?;
     Some(CachedMediaEntry {
@@ -1223,25 +1369,43 @@ pub async fn resolve_remote_media(
 
     let cache_key = build_cache_key(kind, artist, album_or_title);
 
-    // 1. Instant local cache hit
-    if let Some(hit) = find_cached_media(cache_root, &cache_key, allow_apple, allow_ytdlp) {
+    // 1. Instant local cache hit (offloaded to blocking pool)
+    let hit = {
+        let root = cache_root.to_path_buf();
+        let key = cache_key.clone();
+        tokio::task::spawn_blocking(move || find_cached_media(&root, &key, allow_apple, allow_ytdlp))
+            .await
+            .ok()
+            .flatten()
+    };
+    if let Some(hit) = hit {
         return Some(hit);
     }
 
     // 2. Apple Music Animated Artwork
-    if allow_apple
-        && !is_negative_cached(
-            cache_root,
-            &cache_key,
-            MediaSource::AppleMusic,
-            NEGATIVE_CACHE_TTL_SECS,
-        )
-    {
+    let apple_neg = if allow_apple {
+        let root = cache_root.to_path_buf();
+        let key = cache_key.clone();
+        tokio::task::spawn_blocking(move || {
+            is_negative_cached(&root, &key, MediaSource::AppleMusic, NEGATIVE_CACHE_TTL_SECS)
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        true
+    };
+    if allow_apple && !apple_neg {
         match fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title).await
         {
             RemoteFetchOutcome::Hit(entry) => return Some(entry),
             RemoteFetchOutcome::DefinitiveMiss => {
-                write_negative_cache(cache_root, &cache_key, MediaSource::AppleMusic);
+                let root = cache_root.to_path_buf();
+                let key = cache_key.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    write_negative_cache(&root, &key, MediaSource::AppleMusic);
+                    enforce_media_cache_cap(&root, MAX_MEDIA_CACHE_BYTES);
+                })
+                .await;
             }
             RemoteFetchOutcome::TransientError => {
                 // Never poison the 24h miss cache on transient timeouts or 5xx/network errors
@@ -1250,20 +1414,30 @@ pub async fn resolve_remote_media(
     }
 
     // 3. Optional Music Video Backdrops (via local yt-dlp if installed & enabled)
-    if allow_ytdlp
-        && !is_negative_cached(
-            cache_root,
-            &cache_key,
-            MediaSource::YtDlp,
-            NEGATIVE_CACHE_TTL_SECS,
-        )
-    {
+    let ytdlp_neg = if allow_ytdlp {
+        let root = cache_root.to_path_buf();
+        let key = cache_key.clone();
+        tokio::task::spawn_blocking(move || {
+            is_negative_cached(&root, &key, MediaSource::YtDlp, NEGATIVE_CACHE_TTL_SECS)
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        true
+    };
+    if allow_ytdlp && !ytdlp_neg {
         if let Some(entry) =
             fetch_ytdlp_backdrop(cache_root, &cache_key, kind, artist, album_or_title).await
         {
             return Some(entry);
         }
-        write_negative_cache(cache_root, &cache_key, MediaSource::YtDlp);
+        let root = cache_root.to_path_buf();
+        let key = cache_key.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            write_negative_cache(&root, &key, MediaSource::YtDlp);
+            enforce_media_cache_cap(&root, MAX_MEDIA_CACHE_BYTES);
+        })
+        .await;
     }
 
     None

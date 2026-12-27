@@ -10,7 +10,211 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
 use rusqlite::params;
+use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const MAX_COVER_BYTES: usize = 10 * 1024 * 1024; // 10 MiB hard streaming cap
+const COVER_TIMEOUT: Duration = Duration::from_secs(10);
+
+const ALLOWED_ARTWORK_DOMAINS: &[&str] = &[
+    "dzcdn.net",
+    "deezer.com",
+    "mzstatic.com",
+    "scdn.co",
+    "spotifycdn.com",
+    "coverartarchive.org",
+    "archive.org",
+];
+
+fn host_matches_allowed_domain(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    ALLOWED_ARTWORK_DOMAINS
+        .iter()
+        .any(|d| lower == *d || lower.ends_with(&format!(".{}", d)))
+}
+
+pub fn validate_cover_url(raw: &str) -> Result<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw.trim()).context("invalid cover URL")?;
+    if parsed.scheme() != "https" {
+        anyhow::bail!("cover URL must use https");
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        anyhow::bail!("cover URL must not contain credentials");
+    }
+    if let Some(port) = parsed.port() {
+        if port != 443 {
+            anyhow::bail!("cover URL must use default HTTPS port");
+        }
+    }
+    let host = parsed
+        .host_str()
+        .context("cover URL missing host")?;
+    if host.parse::<IpAddr>().is_ok()
+        || host.starts_with('[')
+        || host.eq_ignore_ascii_case("localhost")
+        || host.to_ascii_lowercase().ends_with(".local")
+        || host.to_ascii_lowercase().ends_with(".internal")
+        || host.to_ascii_lowercase().ends_with(".localhost")
+    {
+        anyhow::bail!("cover URL host is private or loopback");
+    }
+    if !host_matches_allowed_domain(host) {
+        anyhow::bail!("cover URL host '{}' is not an allowed artwork CDN", host);
+    }
+    Ok(parsed)
+}
+
+pub async fn fetch_validated_cover_bytes(raw_url: &str) -> Result<(Vec<u8>, MimeType)> {
+    let url = validate_cover_url(raw_url)?;
+    let client = reqwest::Client::builder()
+        .timeout(COVER_TIMEOUT)
+        .connect_timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("too many cover redirects");
+            }
+            if validate_cover_url(attempt.url().as_str()).is_ok() {
+                attempt.follow()
+            } else {
+                attempt.error("cover redirect target blocked")
+            }
+        }))
+        .build()
+        .context("build cover HTTP client")?;
+
+    let mut res = client
+        .get(url)
+        .send()
+        .await
+        .context("fetch cover artwork")?
+        .error_for_status()
+        .context("cover artwork HTTP error")?;
+
+    if let Some(len) = res.content_length() {
+        if len == 0 || (len as usize) > MAX_COVER_BYTES {
+            anyhow::bail!("cover artwork exceeds {} byte cap", MAX_COVER_BYTES);
+        }
+    }
+
+    let mut buf = Vec::new();
+    while let Some(chunk) = res.chunk().await.context("read cover chunk")? {
+        if buf.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+            anyhow::bail!("cover artwork exceeds {} byte cap", MAX_COVER_BYTES);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    if buf.is_empty() {
+        anyhow::bail!("cover artwork response was empty");
+    }
+
+    // Verify decoded image bytes before embedding
+    let verified = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, MimeType)> {
+        let fmt = image::guess_format(&buf).context("unrecognized cover image format")?;
+        let _decoded = image::load_from_memory_with_format(&buf, fmt)
+            .context("cover bytes failed image decode verification")?;
+        let mime = match fmt {
+            image::ImageFormat::Jpeg => MimeType::Jpeg,
+            image::ImageFormat::Png => MimeType::Png,
+            image::ImageFormat::WebP => MimeType::Unknown("image/webp".to_string()),
+            image::ImageFormat::Gif => MimeType::Gif,
+            image::ImageFormat::Bmp => MimeType::Bmp,
+            image::ImageFormat::Tiff => MimeType::Tiff,
+            _ => anyhow::bail!("unsupported cover image format {:?}", fmt),
+        };
+        Ok((buf, mime))
+    })
+    .await
+    .context("cover decode task panicked")??;
+
+    Ok(verified)
+}
+
+/// Atomically move a file from `src` to `dest`, falling back to a unique hidden
+/// sibling temp file + `sync_all()` + byte-count verification + atomic rename on
+/// cross-volume moves. Removes `src` only after `dest` is safely in place.
+pub fn move_file_atomic(src: &Path, dest: &Path) -> Result<()> {
+    if std::fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    let parent = dest
+        .parent()
+        .context("destination path has no parent directory")?;
+    let expected_len = std::fs::metadata(src)
+        .with_context(|| format!("stat source file {:?}", src))?
+        .len();
+    let tmp_path = parent.join(format!(".crate_tmp_{}.tmp", uuid::Uuid::new_v4()));
+
+    let copy_res = (|| -> Result<()> {
+        let mut reader = std::fs::File::open(src)
+            .with_context(|| format!("open source file {:?}", src))?;
+        let mut writer = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .with_context(|| format!("create sibling temp file {:?}", tmp_path))?;
+        let copied = std::io::copy(&mut reader, &mut writer)
+            .with_context(|| format!("copy {:?} to {:?}", src, tmp_path))?;
+        writer.flush()?;
+        writer.sync_all().context("sync sibling temp file")?;
+        drop(writer);
+
+        let actual_len = std::fs::metadata(&tmp_path)?.len();
+        if copied != expected_len || actual_len != expected_len {
+            anyhow::bail!(
+                "short copy: expected {} bytes, copied {}, on disk {}",
+                expected_len,
+                copied,
+                actual_len
+            );
+        }
+        std::fs::rename(&tmp_path, dest)
+            .with_context(|| format!("rename {:?} to {:?}", tmp_path, dest))?;
+        Ok(())
+    })();
+
+    if let Err(e) = copy_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    std::fs::remove_file(src)
+        .with_context(|| format!("remove source file {:?} after verified copy", src))?;
+    Ok(())
+}
+
+/// Safely move a library file into `<library_root>/.trash/` with canonicalized
+/// library-root containment verification, collision-free naming, and verified
+/// copy-sync-rename-delete fallback.
+pub fn move_file_to_trash(src: &Path, library_root: &Path) -> Result<PathBuf> {
+    let canon_root = std::fs::canonicalize(library_root)
+        .with_context(|| format!("canonicalize library root {:?}", library_root))?;
+    let canon_src = std::fs::canonicalize(src)
+        .with_context(|| format!("canonicalize source file {:?}", src))?;
+    if !canon_src.starts_with(&canon_root) {
+        anyhow::bail!(
+            "Refusing to move file outside library root to .trash: {:?}",
+            src
+        );
+    }
+    if !canon_src.is_file() {
+        anyhow::bail!("Refusing to move non-file path to .trash: {:?}", src);
+    }
+
+    let tdir = trash_dir(&canon_root);
+    std::fs::create_dir_all(&tdir).context("create .trash directory")?;
+    let fname = canon_src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "trashed.bin".to_string());
+    let uniq = uuid::Uuid::new_v4().to_string();
+    let short_id = &uniq[..8];
+    let trash_dest = tdir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
+
+    move_file_atomic(&canon_src, &trash_dest).context("move file to .trash")?;
+    Ok(trash_dest)
+}
 
 pub fn render_filename_stem(
     template: &str,
@@ -97,22 +301,20 @@ pub async fn tag_and_import_file(
     meta: ImportMetadata,
     report: &ForensicsReport,
 ) -> Result<PathBuf> {
-    let cover_bytes = if let Some(url) = meta.cover_url.as_deref() {
-        if !url.is_empty() {
-            reqwest::get(url)
-                .await
-                .ok()
-                .and_then(|r| if r.status().is_success() { Some(r) } else { None })
-                .map(|r| async move { r.bytes().await.ok() })
+    let cover_data = if let Some(url) = meta.cover_url.as_deref() {
+        if !url.trim().is_empty() {
+            match fetch_validated_cover_bytes(url).await {
+                Ok(pair) => Some(pair),
+                Err(e) => {
+                    tracing::warn!("Skipping cover embed for '{}': {}", url, e);
+                    None
+                }
+            }
         } else {
             None
         }
     } else {
         None
-    };
-    let cover_data = match cover_bytes {
-        Some(fut) => fut.await.map(|b| b.to_vec()),
-        None => None,
     };
 
     let lib_root = PathBuf::from(&cfg.library_path);
@@ -156,10 +358,10 @@ pub async fn tag_and_import_file(
                 ItemKey::Unknown("MUSICMANAGER_QUALITY".to_string()),
                 tier,
             );
-            if let Some(bytes) = cover_data {
+            if let Some((bytes, mime)) = cover_data {
                 let pic = Picture::new_unchecked(
                     PictureType::CoverFront,
-                    Some(MimeType::Jpeg),
+                    Some(mime),
                     None,
                     bytes,
                 );
@@ -172,26 +374,36 @@ pub async fn tag_and_import_file(
     .await??;
 
     // 2. Build clean Noctis-compatible path and atomically move from .incoming -> Library FIRST
-    let artist_dir_name = resolve_existing_artist_dir(&lib_root, &meta.artist);
-    let album_dir_name = sanitize_windows_component(&meta.album);
-    let file_stem = render_filename_stem(
-        &cfg.filename_template,
-        &meta.artist,
-        &meta.album,
-        &meta.title,
-        meta.track_number,
-        meta.disc_number,
-    );
+    let lib_root_move = lib_root.clone();
+    let staging_move = staging_file.to_path_buf();
+    let artist_move = meta.artist.clone();
+    let album_move = meta.album.clone();
+    let title_move = meta.title.clone();
+    let tpl_move = cfg.filename_template.clone();
+    let tn_move = meta.track_number;
+    let dn_move = meta.disc_number;
+    let ext_move = ext.clone();
 
-    let dest_dir = lib_root.join(artist_dir_name).join(album_dir_name);
-    std::fs::create_dir_all(&dest_dir).context("create destination album directory")?;
-    let dest_file = unique_dest_path(&dest_dir, &file_stem, &ext);
+    let dest_file = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+        let artist_dir_name = resolve_existing_artist_dir(&lib_root_move, &artist_move);
+        let album_dir_name = sanitize_windows_component(&album_move);
+        let file_stem = render_filename_stem(
+            &tpl_move,
+            &artist_move,
+            &album_move,
+            &title_move,
+            tn_move,
+            dn_move,
+        );
 
-    if std::fs::rename(staging_file, &dest_file).is_err() {
-        // Cross-device fallback (copy then remove staging)
-        std::fs::copy(staging_file, &dest_file).context("copy staging file to library")?;
-        let _ = std::fs::remove_file(staging_file);
-    }
+        let dest_dir = lib_root_move.join(artist_dir_name).join(album_dir_name);
+        std::fs::create_dir_all(&dest_dir).context("create destination album directory")?;
+        let dest_file = unique_dest_path(&dest_dir, &file_stem, &ext_move);
+        move_file_atomic(&staging_move, &dest_file).context("move staging file to library")?;
+        Ok(dest_file)
+    })
+    .await
+    .context("library import move task panicked")??;
 
     // 3. Only after the new file is safely placed, move any replaced old file to .trash
     //    (keeping any .lrc/.elrc sidecars untouched!).
@@ -210,15 +422,10 @@ pub async fn tag_and_import_file(
         if let Some(old_path_str) = old_path_opt {
             let old_path = PathBuf::from(&old_path_str);
             if old_path.exists() && old_path != dest_file {
-                let tdir = trash_dir(&lib_root);
-                std::fs::create_dir_all(&tdir)?;
-                let fname = old_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "replaced.bin".to_string());
-                let trash_dest = tdir.join(format!("{}_{}", Utc::now().timestamp(), fname));
-                std::fs::rename(&old_path, &trash_dest)
-                    .context("move replaced file to .trash")?;
+                let lib_root_trash = lib_root.clone();
+                tokio::task::spawn_blocking(move || move_file_to_trash(&old_path, &lib_root_trash))
+                    .await
+                    .context("trash move task panicked")??;
             }
         }
     }
@@ -378,5 +585,40 @@ mod tests {
         assert_ne!(p2, p3);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_cover_url_blocks_ssrf_and_allows_known_artwork_cdns() {
+        for good in [
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/cover.jpg",
+            "https://e-cdns-images.dzcdn.net/images/cover/abc123/1000x1000.jpg",
+            "https://i.scdn.co/image/ab67616d0000b273123456",
+            "https://coverartarchive.org/release/abc/front-500.jpg",
+        ] {
+            assert!(
+                validate_cover_url(good).is_ok(),
+                "expected artwork URL to be allowed: {}",
+                good
+            );
+        }
+
+        for bad in [
+            "http://is1-ssl.mzstatic.com/image/cover.jpg",
+            "https://127.0.0.1/cover.jpg",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/cover.jpg",
+            "https://localhost/cover.jpg",
+            "https://internal.local/cover.jpg",
+            "https://evil.example.com/cover.jpg",
+            "https://user:pass@is1-ssl.mzstatic.com/cover.jpg",
+            "https://is1-ssl.mzstatic.com:8443/cover.jpg",
+            "file:///C:/Windows/win.ini",
+        ] {
+            assert!(
+                validate_cover_url(bad).is_err(),
+                "expected cover URL to be rejected: {}",
+                bad
+            );
+        }
     }
 }

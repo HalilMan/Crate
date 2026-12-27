@@ -123,19 +123,39 @@ async fn static_handler(uri: Uri) -> impl IntoResponse {
     StatusCode::NOT_FOUND.into_response()
 }
 
-pub fn is_direct_local_request(peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
-    const PROXY_HEADERS: [&str; 4] = [
+pub fn is_direct_local_request(
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    server_port: u16,
+) -> bool {
+    const PROXY_HEADERS: [&str; 7] = [
         "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
         "forwarded",
         "x-real-ip",
         "cf-connecting-ip",
+        "via",
     ];
     for name in PROXY_HEADERS {
         if headers.contains_key(name) {
             return false;
         }
     }
-    matches!(peer, Some(addr) if addr.ip().is_loopback())
+    if !matches!(peer, Some(addr) if addr.ip().is_loopback()) {
+        return false;
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+    else {
+        return false;
+    };
+    let expected_v4 = format!("127.0.0.1:{}", server_port);
+    let expected_lh = format!("localhost:{}", server_port);
+    let expected_v6 = format!("[::1]:{}", server_port);
+    host == expected_v4 || host == expected_lh || host == expected_v6
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -179,12 +199,34 @@ fn extract_query_token(uri: &Uri) -> Option<String> {
     None
 }
 
+fn is_query_token_allowed_route(method: &Method, path: &str) -> bool {
+    if *method != Method::GET {
+        return false;
+    }
+    if path == "/ws"
+        || path.starts_with("/ws/")
+        || path.starts_with("/api/v1/stream/")
+        || path.starts_with("/api/v1/artwork/")
+        || path.starts_with("/api/v1/media/local-album/")
+        || path.starts_with("/api/v1/media/local-artist/")
+    {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/media/cache/") {
+        if rest == "stats" || rest == "clear" {
+            return false;
+        }
+        return crate::media_cache::is_valid_cache_filename(rest) && rest.contains('.');
+    }
+    false
+}
+
 async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -> Response {
     if req.method() == Method::OPTIONS {
         return next.run(req).await;
     }
 
-    let path = req.uri().path();
+    let path = req.uri().path().to_string();
     if path == "/api/v1/health" {
         return next.run(req).await;
     }
@@ -194,18 +236,42 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         return next.run(req).await;
     }
 
+    let (cfg_snapshot, server_port, enabled, expected) = {
+        let cfg = st.cfg.read().unwrap();
+        (
+            cfg.clone(),
+            cfg.server_port,
+            cfg.remote_access_enabled,
+            cfg.remote_api_token.clone(),
+        )
+    };
+
+    // Enforce Origin validation on WebSocket upgrades and all state-changing HTTP methods
+    // to prevent local-browser CSRF and Cross-Site WebSocket Hijacking (CSWSH).
+    let is_ws = path == "/ws" || path.starts_with("/ws/");
+    let is_state_changing = matches!(
+        *req.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
+    if is_ws || is_state_changing {
+        if let Some(origin) = req.headers().get(header::ORIGIN) {
+            if !is_allowed_origin(origin, &cfg_snapshot) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({ "error": "forbidden_origin" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0);
-    if is_direct_local_request(peer, req.headers()) {
+    if is_direct_local_request(peer, req.headers(), server_port) {
         return next.run(req).await;
     }
-
-    let (enabled, expected) = {
-        let cfg = st.cfg.read().unwrap();
-        (cfg.remote_access_enabled, cfg.remote_api_token.clone())
-    };
 
     if !enabled {
         return (
@@ -215,27 +281,33 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
             .into_response();
     }
 
-    let allow_query_token = path == "/ws"
-        || path.starts_with("/ws/")
-        || path.starts_with("/api/v1/stream/")
-        || path.starts_with("/api/v1/artwork/")
-        || path.starts_with("/api/v1/media/local-album/")
-        || path.starts_with("/api/v1/media/local-artist/")
-        || path.starts_with("/api/v1/media/cache/");
-    let supplied = extract_bearer_token(req.headers()).or_else(|| {
-        if allow_query_token {
-            extract_query_token(req.uri())
-        } else {
-            None
-        }
-    });
+    let allow_query_token = is_query_token_allowed_route(req.method(), &path);
+    let bearer = extract_bearer_token(req.headers());
+    let query_token = if bearer.is_none() && allow_query_token {
+        extract_query_token(req.uri())
+    } else {
+        None
+    };
+    let used_query_token = query_token.is_some();
+    let supplied = bearer.or(query_token);
     let authorized = supplied
         .as_deref()
         .map(|tok| !expected.is_empty() && constant_time_eq(tok, &expected))
         .unwrap_or(false);
 
     if authorized {
-        next.run(req).await
+        let mut res = next.run(req).await;
+        if used_query_token {
+            res.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private"),
+            );
+            res.headers_mut().insert(
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            );
+        }
+        res
     } else {
         (
             StatusCode::UNAUTHORIZED,
@@ -284,7 +356,19 @@ fn is_allowed_origin(origin: &HeaderValue, cfg: &crate::config::AppConfig) -> bo
             && parsed.query().is_none()
             && parsed.fragment().is_none()
         {
-            return true;
+            let allowed_port = parsed.port() == Some(cfg.server_port) || {
+                #[cfg(debug_assertions)]
+                {
+                    parsed.port() == Some(5173)
+                }
+                #[cfg(not(debug_assertions))]
+                {
+                    false
+                }
+            };
+            if allowed_port {
+                return true;
+            }
         }
     }
     if let Some(configured) = extract_origin_root(&cfg.remote_public_url) {
@@ -542,6 +626,10 @@ mod tests {
         headers: Vec<(&str, &str)>,
     ) -> Request<Body> {
         let mut builder = Request::builder().method(method).uri(uri);
+        let has_host = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host"));
+        if !has_host {
+            builder = builder.header("host", "127.0.0.1:48120");
+        }
         for (k, v) in headers {
             builder = builder.header(k, v);
         }
@@ -634,7 +722,7 @@ mod tests {
             .unwrap();
         assert_eq!(res_query_api.status(), StatusCode::UNAUTHORIZED);
 
-        // Query token is allowed on media/artwork/WS routes
+        // Query token is allowed on GET artwork routes and sets private/no-referrer headers
         let res_query_media = app
             .clone()
             .oneshot(req_with_peer(
@@ -646,6 +734,45 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(res_query_media.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            res_query_media
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private")
+        );
+        assert_eq!(
+            res_query_media
+                .headers()
+                .get(header::REFERRER_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-referrer")
+        );
+
+        // Query token is rejected on media cache stats & clear routes
+        let res_cache_stats = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/media/cache/stats?token=0123456789abcdef0123456789abcdef",
+                lo,
+                vec![("x-forwarded-for", "203.0.113.5")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res_cache_stats.status(), StatusCode::UNAUTHORIZED);
+
+        let res_cache_clear = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::POST,
+                "/api/v1/media/cache/clear?token=0123456789abcdef0123456789abcdef",
+                lo,
+                vec![("x-forwarded-for", "203.0.113.5")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res_cache_clear.status(), StatusCode::UNAUTHORIZED);
 
         // Pairing endpoint must still forbid proxied access even with valid token
         let res_pair_remote = app
@@ -713,6 +840,15 @@ mod tests {
             &cfg
         ));
         assert!(is_allowed_origin(
+            &HeaderValue::from_static("http://127.0.0.1:48120"),
+            &cfg
+        ));
+        assert!(is_allowed_origin(
+            &HeaderValue::from_static("http://localhost:48120"),
+            &cfg
+        ));
+        // Arbitrary loopback ports must be rejected
+        assert!(!is_allowed_origin(
             &HeaderValue::from_static("http://127.0.0.1:8080"),
             &cfg
         ));
@@ -728,6 +864,115 @@ mod tests {
             &HeaderValue::from_static("https://evil.example.com"),
             &cfg
         ));
+    }
+
+    #[test]
+    fn is_direct_local_request_enforces_host_and_rejects_proxy_headers() {
+        let lo = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51200));
+        let remote = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)), 51200));
+
+        // Valid loopback + matching Host
+        for host in ["127.0.0.1:48120", "localhost:48120", "[::1]:48120"] {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+            assert!(is_direct_local_request(lo, &h, 48120), "host {} should pass", host);
+        }
+
+        // Missing Host or mismatched Host/port must fail
+        let empty = HeaderMap::new();
+        assert!(!is_direct_local_request(lo, &empty, 48120));
+        for bad_host in ["127.0.0.1:9999", "localhost:5173", "crate.example.com"] {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(bad_host).unwrap());
+            assert!(!is_direct_local_request(lo, &h, 48120), "host {} should fail", bad_host);
+        }
+
+        // Non-loopback peer must fail even with matching Host
+        let mut h_ok = HeaderMap::new();
+        h_ok.insert(header::HOST, HeaderValue::from_static("127.0.0.1:48120"));
+        assert!(!is_direct_local_request(remote, &h_ok, 48120));
+
+        // Any proxy header must fail even with loopback peer + matching Host
+        for proxy_hdr in [
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "forwarded",
+            "x-real-ip",
+            "cf-connecting-ip",
+            "via",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:48120"));
+            h.insert(
+                axum::http::HeaderName::from_bytes(proxy_hdr.as_bytes()).unwrap(),
+                HeaderValue::from_static("1.1 proxy"),
+            );
+            assert!(
+                !is_direct_local_request(lo, &h, 48120),
+                "proxy header {} must fail",
+                proxy_hdr
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn blocks_cross_origin_csrf_cswsh_and_remote_host_settings() {
+        let app = build_router(test_state(true));
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51020);
+
+        // Local-browser CSRF attempt with foreign Origin on state-changing endpoint -> 403
+        let mut csrf_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
+            .header("origin", "https://evil.example.com")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"command":"play"}"#))
+            .unwrap();
+        csrf_req.extensions_mut().insert(ConnectInfo(lo));
+        let csrf_res = app.clone().oneshot(csrf_req).await.unwrap();
+        assert_eq!(csrf_res.status(), StatusCode::FORBIDDEN);
+
+        // CSWSH attempt on /ws with foreign Origin -> 403
+        let ws_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/ws",
+                lo,
+                vec![("origin", "https://evil.example.com")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(ws_res.status(), StatusCode::FORBIDDEN);
+
+        // Remote authenticated client attempting to modify host-sensitive settings -> 403
+        for payload in [
+            r#"{"library_path":"C:\\Evil"}"#,
+            r#"{"soulseek_password":"pwned"}"#,
+            r#"{"remote_access_enabled":false}"#,
+            r#"{"live_media_ytdlp_enabled":true}"#,
+            r#"{"listen_port":12345}"#,
+        ] {
+            let mut req = Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/v1/settings")
+                .header("host", "crate.example.com")
+                .header("x-forwarded-for", "203.0.113.5")
+                .header("authorization", "Bearer 0123456789abcdef0123456789abcdef")
+                .header("content-type", "application/json")
+                .body(Body::from(payload))
+                .unwrap();
+            req.extensions_mut().insert(ConnectInfo(lo));
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::FORBIDDEN,
+                "remote host-sensitive settings payload must be forbidden: {}",
+                payload
+            );
+        }
     }
 
     #[tokio::test]
@@ -768,6 +1013,7 @@ mod tests {
         let mut req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/player/remote/report")
+            .header("host", "127.0.0.1:48120")
             .header("content-type", "application/json")
             .body(Body::from(report_body.to_string()))
             .unwrap();
@@ -825,6 +1071,7 @@ mod tests {
         let mut req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
             .header("content-type", "application/json")
             .body(Body::from(handoff_body.to_string()))
             .unwrap();
@@ -852,6 +1099,7 @@ mod tests {
         let mut seek_req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
             .header("content-type", "application/json")
             .body(Body::from(seek_body.to_string()))
             .unwrap();
@@ -869,6 +1117,7 @@ mod tests {
         let mut bad_req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
             .header("content-type", "application/json")
             .body(Body::from(bad_body.to_string()))
             .unwrap();

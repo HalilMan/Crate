@@ -1,8 +1,8 @@
-use crate::config::{slskd_bin_path, trash_dir};
+use crate::config::slskd_bin_path;
 use crate::db::DownloadJob;
 use crate::forensics::ForensicsReport;
 use crate::importer::lyrics::fetch_and_save_lyrics_if_missing;
-use crate::importer::tagger::{tag_and_import_file, ImportMetadata};
+use crate::importer::tagger::{move_file_to_trash, tag_and_import_file, ImportMetadata};
 use crate::library::scanner::{scan_library, upsert_single_local_file};
 use crate::missing::diff::remove_imported_track_from_missing_cache;
 use crate::server::state::{ApiError, AppState};
@@ -748,15 +748,6 @@ pub async fn approve_all_suspect_jobs(
     Ok(Json(serde_json::json!({ "approved": approved, "failed": errors })))
 }
 
-fn move_file_to_trash(fp: &std::path::Path, trash_dest: &std::path::Path) -> std::io::Result<()> {
-    if std::fs::rename(fp, trash_dest).is_ok() {
-        return Ok(());
-    }
-    std::fs::copy(fp, trash_dest)?;
-    std::fs::remove_file(fp)?;
-    Ok(())
-}
-
 pub async fn trash_and_repick_job(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -797,20 +788,13 @@ pub async fn trash_and_repick_job(
     if let Some(fp_str) = target_file_str {
         let fp = PathBuf::from(&fp_str);
         if fp.exists() {
-            let tdir = trash_dir(std::path::Path::new(&cfg.library_path));
-            let _ = std::fs::create_dir_all(&tdir);
-            let fname = fp
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "trashed_import.bin".to_string());
-            let trash_dest = tdir.join(format!("{}_{}", Utc::now().timestamp(), fname));
-            if let Err(e) = move_file_to_trash(&fp, &trash_dest) {
-                tracing::warn!(
-                    "Failed to move {:?} to trash {:?}: {}",
-                    fp,
-                    trash_dest,
-                    e
-                );
+            let lib_root = PathBuf::from(&cfg.library_path);
+            let fp_clone = fp.clone();
+            let res = tokio::task::spawn_blocking(move || move_file_to_trash(&fp_clone, &lib_root))
+                .await
+                .map_err(|e| ApiError(e.into()))?;
+            if let Err(e) = res {
+                tracing::warn!("Failed to move {:?} to trash: {}", fp, e);
                 return Err(ApiError(anyhow::anyhow!(
                     "Failed to move imported file to .trash: {}",
                     e
@@ -1150,21 +1134,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn move_file_to_trash_preserves_source_if_copy_fails() {
-        let dir = std::env::temp_dir().join(format!("mm_trash_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("song.flac");
-        std::fs::write(&src, b"keep-me").unwrap();
+    fn move_file_to_trash_rejects_outside_root_and_moves_safely() {
+        let root = std::env::temp_dir().join(format!("mm_trash_root_{}", uuid::Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("mm_trash_out_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
 
-        let bad_dest = dir.join("nonexistent_dir").join("song.flac");
-        assert!(move_file_to_trash(&src, &bad_dest).is_err());
-        assert!(src.exists(), "source file must remain if trash move/copy fails");
+        let outside_file = outside.join("secret.flac");
+        std::fs::write(&outside_file, b"keep-me").unwrap();
+        assert!(move_file_to_trash(&outside_file, &root).is_err());
+        assert!(
+            outside_file.exists(),
+            "file outside library root must never be moved or deleted"
+        );
 
-        let ok_dest = dir.join("trashed.flac");
-        assert!(move_file_to_trash(&src, &ok_dest).is_ok());
-        assert!(!src.exists());
-        assert!(ok_dest.exists());
+        let inside_a = root.join("song.flac");
+        let inside_b = root.join("sub").join("song.flac");
+        std::fs::create_dir_all(inside_b.parent().unwrap()).unwrap();
+        std::fs::write(&inside_a, b"track-a").unwrap();
+        std::fs::write(&inside_b, b"track-b").unwrap();
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let trashed_a = move_file_to_trash(&inside_a, &root).unwrap();
+        let trashed_b = move_file_to_trash(&inside_b, &root).unwrap();
+        assert!(!inside_a.exists());
+        assert!(!inside_b.exists());
+        assert!(trashed_a.exists());
+        assert!(trashed_b.exists());
+        assert_ne!(trashed_a, trashed_b, "trash names must be collision-free");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

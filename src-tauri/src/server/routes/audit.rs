@@ -232,8 +232,32 @@ pub struct UpdateSettingsBody {
 
 pub async fn update_settings(
     State(st): State<AppState>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<UpdateSettingsBody>,
-) -> Result<Json<PublicSettings>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    let server_port = st.cfg.read().unwrap().server_port;
+    let is_local = is_direct_local_request(peer, &headers, server_port);
+
+    let touches_host_sensitive = body.library_path.is_some()
+        || body.excluded_share_dirs.is_some()
+        || body.remote_public_url.is_some()
+        || body.remote_access_enabled.is_some()
+        || body.launch_at_startup.is_some()
+        || body.soulseek_username.is_some()
+        || body.soulseek_password.is_some()
+        || body.listen_port.is_some()
+        || body.live_media_ytdlp_enabled.is_some();
+    if touches_host_sensitive && !is_local {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "Host-sensitive settings can only be modified from local desktop"
+            })),
+        )
+            .into_response());
+    }
+
     let mut needs_slskd_restart = false;
     let mut launch_changed: Option<bool> = None;
     let mut custom_titlebar_changed: Option<bool> = None;
@@ -411,7 +435,7 @@ pub async fn update_settings(
         let _ = st.slskd.restart(&updated);
     }
 
-    Ok(Json(PublicSettings::from(&updated)))
+    Ok(Json(PublicSettings::from(&updated)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -442,7 +466,8 @@ pub async fn get_window_state(
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
     use tauri::Manager;
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Window state is only available from local desktop" })),
@@ -470,7 +495,8 @@ pub async fn window_action(
     Json(body): Json<WindowActionBody>,
 ) -> axum::response::Response {
     use tauri::Manager;
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Window controls are only available from local desktop" })),
@@ -533,7 +559,8 @@ pub async fn get_remote_pairing(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Pairing is only available from local desktop" })),
@@ -555,7 +582,8 @@ pub async fn regenerate_remote_token(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<axum::response::Response, ApiError> {
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Token regeneration is only available from local desktop" })),
@@ -653,7 +681,8 @@ pub async fn install_desktop_update(
     use std::sync::Arc;
     use tauri_plugin_updater::UpdaterExt;
 
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Desktop updates can only be installed locally" })),
@@ -764,7 +793,8 @@ pub async fn pick_library_folder(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Folder picker is only available on local desktop" })),
@@ -795,7 +825,8 @@ pub async fn cleanup_staging(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<axum::response::Response, ApiError> {
-    if !is_direct_local_request(peer, &headers) {
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Staging cleanup is only available on local desktop" })),
@@ -803,21 +834,35 @@ pub async fn cleanup_staging(
             .into_response());
     }
 
-    let active_paths: std::collections::HashSet<String> = st
+    let (active_jobs, review_paths): (i64, Vec<String>) = st
         .db
         .run(|conn| {
+            let active: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM download_jobs
+                 WHERE status IN ('searching', 'downloading', 'verifying', 'importing')",
+                [],
+                |r| r.get(0),
+            )?;
             let mut stmt = conn.prepare(
                 "SELECT staging_path FROM download_jobs
-                 WHERE status IN ('downloading', 'verifying', 'importing', 'needs_review')
+                 WHERE status = 'needs_review'
                    AND staging_path IS NOT NULL",
             )?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            Ok(rows
-                .flatten()
-                .map(|p| p.to_ascii_lowercase())
-                .collect())
+            let paths: Vec<String> = rows.flatten().collect();
+            Ok((active, paths))
         })
         .await?;
+
+    if active_jobs > 0 {
+        return Ok(Json(serde_json::json!({
+            "removed_files": 0,
+            "freed_bytes": 0,
+            "skipped": true,
+            "active_jobs": active_jobs
+        }))
+        .into_response());
+    }
 
     let lib_path = st.cfg.read().unwrap().library_path.clone();
     let dirs_to_clean = vec![
@@ -827,6 +872,15 @@ pub async fn cleanup_staging(
     ];
 
     let (removed_files, freed_bytes) = tokio::task::spawn_blocking(move || {
+        let protected_canon: std::collections::HashSet<PathBuf> = review_paths
+            .iter()
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .collect();
+        let protected_raw: std::collections::HashSet<String> = review_paths
+            .iter()
+            .map(|p| p.to_ascii_lowercase())
+            .collect();
+
         let mut removed = 0usize;
         let mut freed = 0u64;
         for dir in dirs_to_clean {
@@ -835,8 +889,13 @@ pub async fn cleanup_staging(
             }
             for entry in walkdir::WalkDir::new(&dir).into_iter().flatten() {
                 if entry.file_type().is_file() {
+                    if let Ok(canon) = std::fs::canonicalize(entry.path()) {
+                        if protected_canon.contains(&canon) {
+                            continue;
+                        }
+                    }
                     let p_str = entry.path().to_string_lossy().to_ascii_lowercase();
-                    if active_paths.contains(&p_str) {
+                    if protected_raw.contains(&p_str) {
                         continue;
                     }
                     let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);

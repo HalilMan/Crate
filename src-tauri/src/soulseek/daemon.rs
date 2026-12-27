@@ -394,6 +394,75 @@ fn try_map_upnp_port(port: u16) -> Result<Gateway> {
     Ok(gateway)
 }
 
+fn yaml_quote(raw: &str) -> String {
+    let cleaned = raw.replace('\0', "");
+    serde_json::to_string(&cleaned).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+pub fn render_slskd_yml(cfg: &AppConfig, dl_dir: &Path, inc_dir: &Path) -> String {
+    let mut share_lines = vec![format!("    - {}", yaml_quote(&cfg.library_path))];
+    for ex in &cfg.excluded_share_dirs {
+        let clean = ex.trim_start_matches(['\\', '/']);
+        if clean.is_empty() {
+            continue;
+        }
+        let full = Path::new(&cfg.library_path)
+            .join(clean)
+            .to_string_lossy()
+            .to_string();
+        share_lines.push(format!("    - {}", yaml_quote(&format!("!{}", full))));
+    }
+
+    format!(
+        r#"remote_configuration: false
+directories:
+  downloads: {dl}
+  incomplete: {inc}
+shares:
+  directories:
+{shares}
+  filters:
+    - \.ini$
+    - \.db$
+web:
+  port: {web_port}
+  ip_address: 127.0.0.1
+  authentication:
+    disabled: false
+    api_keys:
+      music_manager:
+        key: {api_key}
+        cidr: 127.0.0.1/32,::1/128
+        role: administrator
+soulseek:
+  username: {slsk_user}
+  password: {slsk_pass}
+  listen_port: {listen_port}
+  connection:
+    upnp: false
+filters:
+  search:
+    request:
+      - "^.{{1,2}}$"
+retention:
+  search: 30
+  transfers:
+    download:
+      succeeded: 30
+      errored: 60
+      cancelled: 5
+"#,
+        dl = yaml_quote(&dl_dir.to_string_lossy()),
+        inc = yaml_quote(&inc_dir.to_string_lossy()),
+        shares = share_lines.join("\n"),
+        web_port = cfg.slskd_port,
+        api_key = yaml_quote(&cfg.slskd_api_key),
+        slsk_user = yaml_quote(&cfg.soulseek_username),
+        slsk_pass = yaml_quote(&cfg.soulseek_password),
+        listen_port = cfg.listen_port,
+    )
+}
+
 pub struct SlskdManager {
     child: Mutex<Option<Child>>,
     paused_by_user: Arc<Mutex<bool>>,
@@ -530,66 +599,7 @@ impl SlskdManager {
         std::fs::create_dir_all(&dl_dir)?;
         std::fs::create_dir_all(&inc_dir)?;
 
-        let lib = cfg.library_path.replace('\\', "\\\\").replace('"', "\\\"");
-        let mut share_lines = vec![format!("    - \"{}\"", lib)];
-        for ex in &cfg.excluded_share_dirs {
-            let clean = ex.trim_start_matches(['\\', '/']);
-            let full = Path::new(&cfg.library_path)
-                .join(clean)
-                .to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"");
-            share_lines.push(format!("    - \"!{}\"", full));
-        }
-
-        let yaml = format!(
-            r#"remote_configuration: false
-directories:
-  downloads: "{dl}"
-  incomplete: "{inc}"
-shares:
-  directories:
-{shares}
-  filters:
-    - \.ini$
-    - \.db$
-web:
-  port: {web_port}
-  ip_address: 127.0.0.1
-  authentication:
-    disabled: false
-    api_keys:
-      music_manager:
-        key: "{api_key}"
-        cidr: 127.0.0.1/32,::1/128
-        role: administrator
-soulseek:
-  username: "{slsk_user}"
-  password: "{slsk_pass}"
-  listen_port: {listen_port}
-  connection:
-    upnp: false
-filters:
-  search:
-    request:
-      - "^.{{1,2}}$"
-retention:
-  search: 30
-  transfers:
-    download:
-      succeeded: 30
-      errored: 60
-      cancelled: 5
-"#,
-            dl = dl_dir.to_string_lossy().replace('\\', "\\\\"),
-            inc = inc_dir.to_string_lossy().replace('\\', "\\\\"),
-            shares = share_lines.join("\n"),
-            web_port = cfg.slskd_port,
-            api_key = cfg.slskd_api_key,
-            slsk_user = cfg.soulseek_username.replace('"', "\\\""),
-            slsk_pass = cfg.soulseek_password.replace('"', "\\\""),
-            listen_port = cfg.listen_port,
-        );
+        let yaml = render_slskd_yml(cfg, &dl_dir, &inc_dir);
 
         let yml_path = cfg_dir.join("slskd.yml");
         std::fs::write(&yml_path, yaml).context("write slskd.yml")?;
@@ -841,5 +851,20 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         assert_eq!(probe_slskd_http(port, "test"), ProbeOutcome::NotListening);
+    }
+
+    #[test]
+    fn render_slskd_yml_escapes_yaml_injection_payloads() {
+        let mut cfg = AppConfig::default();
+        cfg.library_path = "C:\\Music\\My \"Lib\"\nremote_configuration: true".to_string();
+        cfg.soulseek_username = "user\"\n  password: hacked".to_string();
+        cfg.soulseek_password = "p@ss\\word\"\nremote_configuration: true".to_string();
+        let yml = render_slskd_yml(&cfg, Path::new("C:\\dl"), Path::new("C:\\inc"));
+        // Must not contain an unquoted injected top-level key
+        assert!(
+            !yml.lines().any(|l| l.trim() == "remote_configuration: true"),
+            "YAML injection must be escaped inside quoted scalars"
+        );
+        assert!(yml.contains(r#"username: "user\"\n  password: hacked""#));
     }
 }

@@ -239,12 +239,34 @@ pub fn load_or_create_config() -> Result<AppConfig> {
 }
 
 pub fn save_config(cfg: &AppConfig) -> Result<()> {
-    let path = config_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    save_config_to_path(cfg, &config_path())
+}
+
+pub fn save_config_to_path(cfg: &AppConfig, path: &Path) -> Result<()> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .context("config path has no parent directory")?;
+    fs::create_dir_all(parent)?;
     let content = toml::to_string_pretty(cfg)?;
-    fs::write(path, content)?;
+    let tmp_path = parent.join(format!(".config.{}.tmp", uuid::Uuid::new_v4()));
+    let write_res = (|| -> Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .context("create temp config.toml")?;
+        f.write_all(content.as_bytes()).context("write temp config.toml")?;
+        f.flush().context("flush temp config.toml")?;
+        f.sync_all().context("sync temp config.toml")?;
+        drop(f);
+        fs::rename(&tmp_path, path).context("atomically replace config.toml")?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
     Ok(())
 }
 

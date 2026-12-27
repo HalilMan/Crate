@@ -84,9 +84,63 @@ fn extract_deezer_playlist_id(url: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-fn is_apple_music_playlist_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.contains("music.apple.com") && lower.contains("playlist")
+const MAX_PLAYLIST_RESPONSE_BYTES: usize = 4 * 1024 * 1024; // 4 MiB hard cap
+
+pub fn validate_apple_music_playlist_url(raw: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.port().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if !host.eq_ignore_ascii_case("music.apple.com") {
+        return None;
+    }
+    let path = parsed.path();
+    let valid_path = if path.starts_with("/playlist/") {
+        path.len() > "/playlist/".len()
+    } else {
+        let mut segs = path.split('/').filter(|s| !s.is_empty());
+        match (segs.next(), segs.next(), segs.next()) {
+            (Some(cc), Some(kind), Some(_rest)) => {
+                cc.len() == 2
+                    && cc.bytes().all(|b| b.is_ascii_alphabetic())
+                    && kind.eq_ignore_ascii_case("playlist")
+            }
+            _ => false,
+        }
+    };
+    if !valid_path {
+        return None;
+    }
+    Some(parsed)
+}
+
+async fn read_bounded_text(mut res: reqwest::Response, max_bytes: usize) -> Result<String> {
+    if let Some(len) = res.content_length() {
+        if len as usize > max_bytes {
+            anyhow::bail!(
+                "Playlist response exceeds maximum allowed size ({} bytes)",
+                max_bytes
+            );
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = res.chunk().await.context("read playlist response chunk")? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!(
+                "Playlist response exceeds maximum allowed size ({} bytes)",
+                max_bytes
+            );
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).context("playlist response is not valid UTF-8")
 }
 
 fn extract_json_script_by_id(html: &str, id: &str) -> Option<String> {
@@ -336,41 +390,56 @@ pub async fn import_playlist_from_url(
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("too many redirects");
+            }
+            let same_host = attempt
+                .previous()
+                .first()
+                .and_then(|u| u.host_str())
+                .zip(attempt.url().host_str())
+                .map(|(orig, next)| orig.eq_ignore_ascii_case(next))
+                .unwrap_or(false);
+            if same_host && attempt.url().scheme() == "https" {
+                attempt.follow()
+            } else {
+                attempt.error("cross-host or non-HTTPS redirect blocked")
+            }
+        }))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .build()?;
 
     let parsed: ParsedPlaylist = if let Some(sp_id) = extract_spotify_playlist_id(url) {
         let embed_url = format!("https://open.spotify.com/embed/playlist/{}", sp_id);
-        let html = client
+        let res = client
             .get(&embed_url)
             .send()
             .await
             .context("Failed to fetch Spotify playlist")?
             .error_for_status()
-            .context("Spotify playlist unavailable or private")?
-            .text()
-            .await?;
+            .context("Spotify playlist unavailable or private")?;
+        let html = read_bounded_text(res, MAX_PLAYLIST_RESPONSE_BYTES).await?;
         parse_spotify_embed_html(&html)?
-    } else if is_apple_music_playlist_url(url) {
-        let html = client
-            .get(url)
+    } else if let Some(apple_url) = validate_apple_music_playlist_url(url) {
+        let res = client
+            .get(apple_url)
             .send()
             .await
             .context("Failed to fetch Apple Music playlist")?
             .error_for_status()
-            .context("Apple Music playlist unavailable")?
-            .text()
-            .await?;
+            .context("Apple Music playlist unavailable")?;
+        let html = read_bounded_text(res, MAX_PLAYLIST_RESPONSE_BYTES).await?;
         parse_apple_music_html(&html)?
     } else if let Some(dz_id) = extract_deezer_playlist_id(url) {
         let api_url = format!("https://api.deezer.com/playlist/{}", dz_id);
-        let v: Value = client
+        let res = client
             .get(&api_url)
             .send()
             .await?
-            .error_for_status()?
-            .json()
-            .await?;
+            .error_for_status()?;
+        let body = read_bounded_text(res, MAX_PLAYLIST_RESPONSE_BYTES).await?;
+        let v: Value = serde_json::from_str(&body).context("parse Deezer playlist JSON")?;
         let name = v
             .get("title")
             .and_then(Value::as_str)
@@ -600,5 +669,36 @@ mod tests {
         assert_eq!(p.tracks[0].artist, "Travis Scott");
         assert_eq!(p.tracks[0].album, "Rodeo");
         assert_eq!(p.tracks[0].duration_ms, 339_000);
+    }
+
+    #[test]
+    fn apple_music_playlist_url_rejects_ssrf_and_invalid_paths() {
+        assert!(validate_apple_music_playlist_url(
+            "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb"
+        )
+        .is_some());
+        assert!(validate_apple_music_playlist_url(
+            "https://music.apple.com/playlist/late-night/pl.12345"
+        )
+        .is_some());
+
+        // Reject HTTP, spoofed host, IP literal, credentials, non-default port, non-playlist path
+        for bad in [
+            "http://music.apple.com/us/playlist/foo/pl.123",
+            "https://evil.example.com/music.apple.com/playlist/foo",
+            "https://music.apple.com.evil.com/us/playlist/foo/pl.123",
+            "https://127.0.0.1/music.apple.com/playlist/foo",
+            "https://user:pass@music.apple.com/us/playlist/foo/pl.123",
+            "https://music.apple.com:8443/us/playlist/foo/pl.123",
+            "https://music.apple.com/us/album/rodeo/12345",
+            "https://music.apple.com/playlist/",
+            "https://music.apple.com/foo/bar/playlist/baz",
+        ] {
+            assert!(
+                validate_apple_music_playlist_url(bad).is_none(),
+                "expected Apple Music playlist URL to be rejected: {}",
+                bad
+            );
+        }
     }
 }
