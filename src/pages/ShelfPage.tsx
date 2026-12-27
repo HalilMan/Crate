@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LocalTrack, MissingTrackItem } from '../api/types';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
@@ -108,9 +109,14 @@ export function ShelfPage({
     collectionScope?: CollectionFilter;
     searchText?: string;
   }) => void;
-  onOpenLocalAlbum: (id: number) => void;
-  onOpenCatalogAlbum?: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenLocalArtist: (id: number) => void;
+  onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum?: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
   const { scanning, scanProgress } = useRealtimeStore();
@@ -607,7 +613,17 @@ export function ShelfPage({
                     return (
                       <div
                         key={alb.id}
-                        onClick={() => onOpenLocalAlbum(alb.id)}
+                        onClick={() =>
+                          onOpenLocalAlbum(alb.id, {
+                            title: alb.title,
+                            artistName: alb.artist_name,
+                            coverUrl:
+                              mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                            year: alb.release_year ? String(alb.release_year) : null,
+                            releaseType: alb.release_type,
+                            trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                          })
+                        }
                         onContextMenu={(e) =>
                           pdOpenCrateContextMenu(
                             e,
@@ -747,7 +763,17 @@ export function ShelfPage({
                     <button
                       key={alb.id}
                       type="button"
-                      onClick={() => onOpenLocalAlbum(alb.id)}
+                      onClick={() =>
+                        onOpenLocalAlbum(alb.id, {
+                          title: alb.title,
+                          artistName: alb.artist_name,
+                          coverUrl:
+                            mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                          year: alb.release_year ? String(alb.release_year) : null,
+                          releaseType: alb.release_type,
+                          trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                        })
+                      }
                       onContextMenu={(e) =>
                         pdOpenCrateContextMenu(
                           e,
@@ -892,7 +918,14 @@ export function ShelfPage({
                 {filteredArtists.map((artist) => (
                   <div
                     key={artist.id}
-                    onClick={() => onOpenLocalArtist(artist.id)}
+                    onClick={() =>
+                      onOpenLocalArtist(artist.id, {
+                        name: artist.display_name,
+                        imageUrl:
+                          mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`) ??
+                          artist.image_url,
+                      })
+                    }
                     onContextMenu={(e) =>
                       pdOpenCrateContextMenu(
                         e,
@@ -978,7 +1011,14 @@ export function ShelfPage({
                 <button
                   key={artist.id}
                   type="button"
-                  onClick={() => onOpenLocalArtist(artist.id)}
+                  onClick={() =>
+                    onOpenLocalArtist(artist.id, {
+                      name: artist.display_name,
+                      imageUrl:
+                        mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`) ??
+                        artist.image_url,
+                    })
+                  }
                   onContextMenu={(e) =>
                     pdOpenCrateContextMenu(
                       e,

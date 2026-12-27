@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
+import type { AlbumDetailSeed } from '../lib/detailSeed';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import type {
   ForensicsReport,
@@ -172,19 +173,20 @@ function DesktopHighlightCard({
 }) {
   const artworkRgb = useAmbientArtworkColor(card.coverSrc ?? card.coverFallback);
   const bgGradient = buildHighlightCardGradient(artworkRgb, isLight, card.toneVar);
-  const badgeTone = artworkRgb ? `rgb(${artworkRgb})` : card.toneVar;
+  const eyebrowTint = artworkRgb ? `rgb(${artworkRgb})` : card.toneVar;
 
   return (
-    <div
+    <button
+      type="button"
       onClick={card.onCardClick}
       onContextMenu={(e) => openCrateContextMenu(e, card.menuItems, card.title)}
       style={{
         borderRadius: 'var(--r-lg)',
-        padding: '16px',
+        padding: '8px',
         background: bgGradient,
         border: 'none',
       }}
-      className={`pd-highlight-card group relative flex min-h-[224px] cursor-pointer flex-col justify-between overflow-hidden ${
+      className={`pd-highlight-card pd-press group relative flex min-h-[164px] w-full cursor-pointer flex-col justify-between overflow-hidden text-left transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-xl ${
         isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
       }`}
     >
@@ -216,100 +218,69 @@ function DesktopHighlightCard({
         </>
       )}
 
-      {/* Top row: editorial eyebrow pill + subtle menu button */}
-      <div className="relative z-10 flex items-center justify-between gap-2">
+      {/* Top row: calm, discrete unboxed eyebrow + subtle hover arrow affordance */}
+      <div className="relative z-10 flex items-center justify-between gap-2 px-2 pt-2">
         <span
-          style={
-            isLight
-              ? {
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: `color-mix(in srgb, ${badgeTone} 16%, rgba(255, 255, 255, 0.80))`,
-                  color: 'var(--pd-ink-1)',
-                }
-              : { borderRadius: 'var(--r-pill)' }
-          }
-          className={`pd-micro pd-tabular inline-flex h-8 max-w-[calc(100%-40px)] items-center gap-1.5 px-3 ${
-            isLight ? '' : 'bg-black/45 text-white/95 backdrop-blur-xs'
+          className={`pd-micro pd-tabular inline-flex min-w-0 items-center gap-1.5 ${
+            isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/75'
           }`}
         >
-          <Icon name={card.badgeIcon} size={16} filled />
+          <Icon
+            name={card.badgeIcon}
+            size={15}
+            filled
+            style={{
+              color: isLight
+                ? `color-mix(in srgb, ${eyebrowTint} 78%, var(--pd-ink-1))`
+                : 'rgba(255, 255, 255, 0.85)',
+            }}
+          />
           <span className="truncate">{card.badge}</span>
         </span>
 
-        <button
-          type="button"
-          aria-label="More options"
-          onClick={(e) => {
-            e.stopPropagation();
-            openCrateContextMenu(e, card.menuItems, card.title);
-          }}
-          style={{ borderRadius: 'var(--r-pill)' }}
-          className={`pd-press flex h-8 w-8 shrink-0 items-center justify-center transition-colors ${
-            isLight
-              ? 'bg-black/[0.06] text-[var(--pd-ink-2)] hover:bg-black/[0.12] hover:text-[var(--pd-ink-1)]'
-              : 'bg-black/45 text-white/85 backdrop-blur-xs hover:bg-black/70 hover:text-white'
+        <Icon
+          name="arrow_forward"
+          size={16}
+          className={`shrink-0 opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-100 ${
+            isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
           }`}
-        >
-          <Icon name="more_horiz" size={18} />
-        </button>
+        />
       </div>
 
-      {/* Editorial body: sharp aligned artwork thumbnail cleanly integrated with title & metadata */}
-      <div className="relative z-10 mt-auto space-y-4 pt-5">
-        <div className="flex items-center gap-3">
-          {card.coverSrc && (
-            <div
-              style={{ borderRadius: 'var(--r-md)' }}
-              className="h-14 w-14 shrink-0 overflow-hidden shadow-lg"
-            >
-              <CoverImage
-                src={card.coverSrc}
-                fallbackSrc={card.coverFallback}
-                alt={card.title}
-                radius="md"
-                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-              />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <h2
-              className={`pd-display-md line-clamp-2 text-[17px] leading-[1.18] [text-wrap:balance] ${
-                isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
-              }`}
-            >
-              {card.title}
-            </h2>
-            <p
-              className={`pd-caption mt-1 truncate ${
-                isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
-              }`}
-            >
-              {card.subtitle}
-            </p>
-          </div>
-        </div>
-
-        <div onClick={(e) => e.stopPropagation()}>
-          <Button
-            size="sm"
-            variant={isLight ? 'secondary' : 'glassOnDark'}
-            icon={card.actionIcon}
-            onClick={card.onAction}
-            style={
-              isLight
-                ? {
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: 'rgba(255, 255, 255, 0.84)',
-                    color: 'var(--pd-ink-1)',
-                  }
-                : { borderRadius: 'var(--r-pill)' }
-            }
+      {/* Editorial body: prominent concentric cover art (8px radius + 8px pad = 16px outer) + bold metadata */}
+      <div className="relative z-10 mt-auto flex items-end gap-3.5 pt-4">
+        {card.coverSrc && (
+          <div
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className="h-[92px] w-[92px] shrink-0 overflow-hidden shadow-lg"
           >
-            {card.actionLabel}
-          </Button>
+            <CoverImage
+              src={card.coverSrc}
+              fallbackSrc={card.coverFallback}
+              alt={card.title}
+              radius="sm"
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+            />
+          </div>
+        )}
+        <div className="min-w-0 flex-1 pb-1 pr-2">
+          <h2
+            className={`pd-display-md line-clamp-2 text-[17px] leading-[1.18] [text-wrap:balance] ${
+              isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
+            }`}
+          >
+            {card.title}
+          </h2>
+          <p
+            className={`pd-caption mt-1 truncate ${
+              isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
+            }`}
+          >
+            {card.subtitle}
+          </p>
         </div>
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -325,8 +296,13 @@ export function DeskPage({
   onOpenExplore?: () => void;
   onOpenShelfTab: (sub: 'collection' | 'wanted' | 'lab') => void;
   onOpenDownloads?: () => void;
-  onOpenLocalAlbum: (id: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
+  onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
 }) {
   const qc = useQueryClient();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
@@ -431,6 +407,21 @@ export function DeskPage({
   const recommendedAlbums = recommendations?.recommended ?? [];
   const isAlbumOwned = useOwnedAlbumMatcher();
   const discographyGaps = recommendations?.discography_gaps ?? [];
+  // Ensure Recommended For You always populates enough items to fill the desktop row cleanly
+  const displayRecommended = useMemo(() => {
+    if (recommendedAlbums.length >= 10) return recommendedAlbums;
+    const seen = new Set(recommendedAlbums.map((r) => `${r.provider}:${r.id}`));
+    const merged = [...recommendedAlbums];
+    for (const gap of discographyGaps) {
+      const k = `${gap.provider}:${gap.id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(gap);
+      }
+      if (merged.length >= 12) break;
+    }
+    return merged;
+  }, [recommendedAlbums, discographyGaps]);
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
     [jobs],
@@ -959,11 +950,22 @@ export function DeskPage({
             <div className="flex items-center gap-2">
               <Segmented<'standard' | 'compact'>
                 size="sm"
+                aria-label="Recently Added grid density"
                 value={homeRecentCols === 'compact' ? 'compact' : 'standard'}
                 onChange={setHomeRecentCols}
                 options={[
-                  { value: 'standard', label: 'Standard' },
-                  { value: 'compact', label: 'Compact' },
+                  {
+                    value: 'standard',
+                    icon: 'grid_view',
+                    tooltip: 'Standard grid',
+                    ariaLabel: 'Standard grid',
+                  },
+                  {
+                    value: 'compact',
+                    icon: 'apps',
+                    tooltip: 'Compact grid',
+                    ariaLabel: 'Compact grid',
+                  },
                 ]}
               />
               <Button
@@ -996,7 +998,16 @@ export function DeskPage({
                   <button
                     key={alb.id}
                     type="button"
-                    onClick={() => onOpenLocalAlbum(alb.id)}
+                    onClick={() =>
+                      onOpenLocalAlbum(alb.id, {
+                        title: alb.title,
+                        artistName: alb.artist_name,
+                        coverUrl: mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                        year: alb.release_year ? String(alb.release_year) : null,
+                        releaseType: alb.release_type,
+                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                      })
+                    }
                     onContextMenu={(e) =>
                       openCrateContextMenu(
                         e,
@@ -1091,7 +1102,7 @@ export function DeskPage({
     }
 
     if (sectionId === 'recommended') {
-      if (!(recommendedAlbums.length > 0 || (recsLoading && !recsError && recentAlbums.length > 0))) {
+      if (!(displayRecommended.length > 0 || (recsLoading && !recsError && recentAlbums.length > 0))) {
         return null;
       }
       return (
@@ -1123,10 +1134,10 @@ export function DeskPage({
             </div>
           </div>
 
-          {recsLoading && recommendedAlbums.length === 0 ? (
+          {recsLoading && displayRecommended.length === 0 ? (
             <div className="flex gap-4 overflow-hidden">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="w-[184px] shrink-0 space-y-2">
+                <div key={i} className="min-w-[184px] flex-1 space-y-2">
                   <Skeleton className="aspect-square w-full" radius="md" />
                   <Skeleton className="h-3.5 w-3/4" radius="sm" />
                   <Skeleton className="h-3 w-1/2" radius="sm" />
@@ -1134,8 +1145,8 @@ export function DeskPage({
               ))}
             </div>
           ) : (
-            <HorizontalRail itemCount={recommendedAlbums.length}>
-              {recommendedAlbums.map((item) => {
+            <HorizontalRail itemCount={displayRecommended.length}>
+              {displayRecommended.map((item) => {
                 const albumJobs = findJobsForAlbum(jobs, {
                   catalogAlbumId: item.id,
                   artist: item.artist_name,
@@ -1156,6 +1167,14 @@ export function DeskPage({
                       j.status === 'verifying' ||
                       j.status === 'importing',
                   );
+                const itemSeed: AlbumDetailSeed = {
+                  title: item.title,
+                  artistName: item.artist_name,
+                  coverUrl: item.cover_url,
+                  year: item.release_date ? item.release_date.slice(0, 4) : null,
+                  releaseType: item.release_type,
+                  trackCount: item.track_count,
+                };
 
                 return (
                   <div
@@ -1168,7 +1187,7 @@ export function DeskPage({
                           {
                             label: 'Open Release',
                             icon: 'album',
-                            onSelect: () => onOpenCatalogAlbum(item.provider, item.id),
+                            onSelect: () => onOpenCatalogAlbum(item.provider, item.id, null, itemSeed),
                           },
                           {
                             label: 'Grab Release',
@@ -1189,11 +1208,11 @@ export function DeskPage({
                         item.title,
                       )
                     }
-                    className="group flex w-[188px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+                    className="group flex min-w-[184px] flex-1 max-w-[236px] shrink-0 flex-col justify-between gap-2.5 overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
                     <button
                       type="button"
-                      onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                      onClick={() => onOpenCatalogAlbum(item.provider, item.id, null, itemSeed)}
                       className="flex min-w-0 cursor-pointer flex-col text-left"
                     >
                       <div
@@ -1223,6 +1242,7 @@ export function DeskPage({
                       variant="secondary"
                       fullWidth
                       icon={isQueued ? 'downloading' : 'download'}
+                      style={{ borderRadius: 'var(--r-md)' }}
                       onClick={() => {
                         if (isQueued) {
                           if (onOpenDownloads) onOpenDownloads();
@@ -1696,6 +1716,7 @@ export function DeskPage({
                     variant="secondary"
                     fullWidth
                     icon="download"
+                    style={{ borderRadius: 'var(--r-md)' }}
                     onClick={() => void grabRadarRelease(rel)}
                   >
                     Grab

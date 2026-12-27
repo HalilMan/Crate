@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type {
   CatalogAlbumResult,
   CatalogArtistResult,
@@ -110,10 +111,15 @@ export function DigPage({
   initialQuery?: string;
   onChangeSourceMode?: (mode: 'catalog' | 'peers') => void;
   onChangeQuery?: (query: string, mode: 'catalog' | 'peers') => void;
-  onOpenCatalogArtist: (provider: string, id: string) => void;
-  onOpenLocalArtist?: (id: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenLocalAlbum?: (id: number) => void;
+  onOpenCatalogArtist: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
+  onOpenLocalArtist?: (id: number, seed?: ArtistDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenLocalAlbum?: (id: number, seed?: AlbumDetailSeed) => void;
 }) {
   const [localSourceMode, setLocalSourceMode] = useState<'catalog' | 'peers'>(
     controlledSourceMode ?? 'catalog',
@@ -926,7 +932,12 @@ export function DigPage({
                       <button
                         key={`${art.provider}-${art.id}`}
                         type="button"
-                        onClick={() => onOpenCatalogArtist(art.provider, art.id)}
+                        onClick={() =>
+                          onOpenCatalogArtist(art.provider, art.id, {
+                            name: art.name,
+                            imageUrl: art.image_url,
+                          })
+                        }
                         onContextMenu={(e) =>
                           openCrateContextMenu(
                             e,
@@ -998,7 +1009,14 @@ export function DigPage({
                           <button
                             type="button"
                             onClick={() =>
-                              onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id)
+                              onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id, {
+                                title: alb.title,
+                                artistName: alb.artist_name,
+                                coverUrl: alb.cover_url,
+                                year: alb.release_date ? alb.release_date.slice(0, 4) : null,
+                                releaseType: alb.release_type,
+                                trackCount: alb.track_count,
+                              })
                             }
                             onContextMenu={(e) =>
                               openCrateContextMenu(

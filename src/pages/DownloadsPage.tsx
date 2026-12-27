@@ -95,6 +95,8 @@ export function DownloadsPage() {
   const openFromReport = useCertificateModalStore((s) => s.openFromReport);
   const { pinnedJobIds, togglePinJob, pushToast } = useDownloadsUiStore();
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
+  const theme = useUiPrefsStore((s) => s.theme);
+  const isLight = theme === 'linen';
   const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
   const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
 
@@ -898,14 +900,55 @@ export function DownloadsPage() {
             const groupSubtitlePrefix = cleanAlbum && cleanArtist ? `${cleanArtist} · ` : !cleanAlbum && cleanArtist ? 'Single / Standalone · ' : '';
             return (
               <Card key={key} radius="xl" padding="none" className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                <div className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden px-5 py-3.5">
+                  {/* Intentional, contrast-clamped ambient cover strip on collapsed group headers */}
+                  {grp.coverUrl && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          maskImage:
+                            'linear-gradient(to right, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.46) 46%, rgba(0,0,0,0.08) 100%)',
+                          WebkitMaskImage:
+                            'linear-gradient(to right, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.46) 46%, rgba(0,0,0,0.08) 100%)',
+                        }}
+                        className={`pointer-events-none absolute inset-0 z-0 overflow-hidden transition-opacity duration-300 ${
+                          isCollapsed
+                            ? isLight
+                              ? 'opacity-[0.22]'
+                              : 'opacity-[0.30]'
+                            : 'opacity-0'
+                        }`}
+                      >
+                        <CoverImage
+                          src={grp.coverUrl}
+                          alt=""
+                          radius="none"
+                          ratio="none"
+                          className="h-full w-full scale-115 object-cover blur-[18px] saturate-150"
+                        />
+                      </div>
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          background: isLight
+                            ? 'linear-gradient(90deg, rgba(244,242,237,0.52) 0%, rgba(244,242,237,0.78) 54%, rgba(244,242,237,0.96) 100%)'
+                            : 'linear-gradient(90deg, rgba(24,24,29,0.48) 0%, rgba(24,24,29,0.78) 54%, rgba(24,24,29,0.95) 100%)',
+                        }}
+                        className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-300 ${
+                          isCollapsed ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      />
+                    </>
+                  )}
+
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
                     onClick={() =>
                       setCollapsedAlbums((prev) => ({ ...prev, [key]: !prev[key] }))
                     }
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                    className="relative z-10 flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
                   >
                     <Icon
                       name="expand_more"
@@ -914,12 +957,14 @@ export function DownloadsPage() {
                         isCollapsed ? '-rotate-90' : 'rotate-0'
                       }`}
                     />
-                    <CoverImage
-                      src={grp.coverUrl}
-                      alt={groupTitle}
-                      radius="sm"
-                      className="h-[38px] w-[38px] shrink-0"
-                    />
+                    <div className="h-10 w-10 aspect-square shrink-0 overflow-hidden rounded-[8px] shadow-sm">
+                      <CoverImage
+                        src={grp.coverUrl}
+                        alt={groupTitle}
+                        radius="sm"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
                     <div className="min-w-0 flex-1">
                       <p className="pd-body-md truncate font-semibold text-[var(--pd-ink-1)]">
                         {groupTitle}
@@ -934,7 +979,7 @@ export function DownloadsPage() {
                     </div>
                   </button>
 
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="relative z-10 flex shrink-0 items-center gap-2">
                     {grp.suspectIds.length > 0 && (
                       <Button
                         size="sm"

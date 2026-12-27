@@ -6,6 +6,7 @@ import { InlineAlbumAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
@@ -113,6 +114,7 @@ export function ArtistDetailPage({
   localArtistId,
   catalogProvider,
   catalogId,
+  seed,
   discographyTab: controlledTab,
   onChangeDiscographyTab,
   onOpenLocalAlbum,
@@ -122,10 +124,16 @@ export function ArtistDetailPage({
   localArtistId?: number;
   catalogProvider?: string;
   catalogId?: string;
+  seed?: ArtistDetailSeed;
   discographyTab?: ArtistDiscographyTab;
   onChangeDiscographyTab?: (t: ArtistDiscographyTab) => void;
-  onOpenLocalAlbum: (albumId: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
+  onOpenLocalAlbum: (albumId: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
 }) {
   const [localTab, setLocalTab] = useState<ArtistDiscographyTab>(coerceTab(controlledTab));
   const [avatarLightboxOpen, setAvatarLightboxOpen] = useState(false);
@@ -215,7 +223,7 @@ export function ArtistDetailPage({
   const localData = localDirectQuery.data ?? localFromCatalogQuery.data;
 
   const artistName =
-    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? 'Artist';
+    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
   const isTracked =
     localData?.artist.track_discography ??
     catalogQuery.data?.artist.track_discography ??
@@ -480,9 +488,9 @@ export function ArtistDetailPage({
 
   const headerArtPrimary = effectiveLocalId
     ? mediaUrl(`/api/v1/artwork/artist/${effectiveLocalId}`)
-    : (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? null);
+    : (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null);
   const headerArtFallback = effectiveLocalId
-    ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? null)
+    ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null)
     : null;
   const ambientRgb = useAmbientArtworkColor(headerArtPrimary ?? headerArtFallback);
   const artistBanner = useLiveMedia({
@@ -514,14 +522,23 @@ export function ArtistDetailPage({
     (localDirectQuery.isLoading || catalogQuery.isLoading) && !localData && !catalogQuery.data;
 
   const openRelease = (rel: UnifiedRelease) => {
+    const relSeed: AlbumDetailSeed = {
+      title: rel.title,
+      artistName: rel.artistName,
+      coverUrl: rel.coverPrimary ?? rel.coverFallback,
+      year: rel.year,
+      releaseType: rel.releaseTypeLabel,
+      trackCount: rel.totalTracks || null,
+    };
     if (rel.catalogAlbum) {
       onOpenCatalogAlbum(
         rel.catalogAlbum.provider,
         rel.catalogAlbum.id,
         rel.localAlbum?.id ?? rel.catalogAlbum.local_album_id,
+        relSeed,
       );
     } else if (rel.localAlbum) {
-      onOpenLocalAlbum(rel.localAlbum.id);
+      onOpenLocalAlbum(rel.localAlbum.id, relSeed);
     }
   };
 
@@ -778,8 +795,9 @@ export function ArtistDetailPage({
 
   const showLayoutToggle =
     tab === 'albums' || tab === 'singles_eps' || tab === 'not_in_library';
+  const hasSeedHero = Boolean(seed && (seed.name || seed.imageUrl));
 
-  if (isInitialLoading) {
+  if (isInitialLoading && !hasSeedHero) {
     return (
       <div>
         <Skeleton className="h-[300px] w-full" radius="none" />
@@ -1002,6 +1020,18 @@ export function ArtistDetailPage({
 
       {/* Active Discography Tab Content */}
       <div key={tab} className="pd-view-enter">
+        {isInitialLoading && hasSeedHero ? (
+          <div className={`grid gap-4 ${gridClass}`}>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <Skeleton className="aspect-square w-full" radius="md" />
+                <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                <Skeleton className="h-3 w-1/2" radius="sm" />
+              </div>
+            ))}
+          </div>
+        ) : (
+        <>
         {/* TAB 1: OVERVIEW */}
         {tab === 'overview' && (
         <div className="space-y-8">
@@ -1255,6 +1285,8 @@ export function ArtistDetailPage({
               : `No matching online catalog discography was found for ${artistName}.`,
           )
         ))}
+        </>
+        )}
       </div>
 
       <ArtworkLightbox

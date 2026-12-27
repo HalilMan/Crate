@@ -141,7 +141,8 @@ export function CoverImage({
   const radiusStyle: CSSProperties = { borderRadius: RADIUS_MAP[radius], ...style };
   const isPill = radius === 'pill';
   const ratioClass = ratio === 'none' ? '' : 'aspect-square w-full';
-  const hasExplicitSize = /\bh-(?:\d+|\[[^\]]+\])\b/.test(className) && !/\bh-full\b/.test(className);
+  const hasExplicitSize =
+    /(?:^|\s)h-(?:\d+|\[[^\]]+\])(?=\s|$)/.test(className) && !/\bh-full\b/.test(className);
   const appliedRatioClass = hasExplicitSize ? '' : ratioClass;
   const pillGuardClass = isPill ? 'aspect-square rounded-full overflow-hidden' : '';
   const resolvedFallbackClassName = hasExplicitSize

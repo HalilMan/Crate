@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import {
@@ -32,9 +33,14 @@ export function ExplorePage({
   onBack: () => void;
   onOpenDig: () => void;
   onOpenDownloads?: () => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenCatalogArtist: (provider: string, id: string) => void;
-  onOpenLocalArtist: (id: number) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenCatalogArtist: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
+  onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
@@ -193,7 +199,16 @@ export function ExplorePage({
             >
               <button
                 type="button"
-                onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+                onClick={() =>
+                  onOpenCatalogAlbum(item.provider, item.id, null, {
+                    title: item.title,
+                    artistName: item.artist_name,
+                    coverUrl: item.cover_url,
+                    year: item.release_date ? item.release_date.slice(0, 4) : null,
+                    releaseType: item.release_type,
+                    trackCount: item.track_count,
+                  })
+                }
                 className="flex min-w-0 cursor-pointer flex-col text-left"
               >
                 <div
@@ -226,6 +241,7 @@ export function ExplorePage({
                 fullWidth
                 loading={isGrabbing}
                 icon={isQueued ? 'downloading' : 'download'}
+                style={{ borderRadius: 'var(--r-md)' }}
                 onClick={() => {
                   if (isQueued) {
                     onOpenDownloads?.();
@@ -244,10 +260,14 @@ export function ExplorePage({
   };
 
   const openArtist = (artist: ExploreArtistItem) => {
+    const seed: ArtistDetailSeed = {
+      name: artist.name,
+      imageUrl: artist.image_url,
+    };
     if (artist.in_library && artist.local_artist_id) {
-      onOpenLocalArtist(artist.local_artist_id);
+      onOpenLocalArtist(artist.local_artist_id, seed);
     } else {
-      onOpenCatalogArtist(artist.provider, artist.id);
+      onOpenCatalogArtist(artist.provider, artist.id, seed);
     }
   };
 

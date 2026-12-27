@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type {
   CatalogAlbumResult,
   CatalogTrackResult,
@@ -370,10 +371,15 @@ export function MobileDigTab({
   onOpenOfflineAlbum,
   onOpenPicker,
 }: {
-  onOpenCatalogArtist: (provider: string, id: string) => void;
-  onOpenLocalArtist?: (id: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenOfflineAlbum: (provider: string, id: string) => void;
+  onOpenCatalogArtist: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
+  onOpenLocalArtist?: (id: number, seed?: ArtistDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenOfflineAlbum: (provider: string, id: string, seed?: AlbumDetailSeed) => void;
   onOpenPicker: (job: DownloadJob) => void;
 }) {
   const pcStatus = useConnectionStore((s) => s.pcStatus);
@@ -530,10 +536,18 @@ export function MobileDigTab({
   };
 
   const openAlbum = (al: CatalogAlbumResult) => {
+    const seed: AlbumDetailSeed = {
+      title: al.title,
+      artistName: al.artist_name,
+      coverUrl: al.cover_url,
+      year: al.release_date ? al.release_date.slice(0, 4) : null,
+      releaseType: al.release_type,
+      trackCount: al.track_count,
+    };
     if (!isOnline) {
-      onOpenOfflineAlbum(al.provider, al.id);
+      onOpenOfflineAlbum(al.provider, al.id, seed);
     } else {
-      onOpenCatalogAlbum(al.provider, al.id, al.local_album_id);
+      onOpenCatalogAlbum(al.provider, al.id, al.local_album_id, seed);
     }
   };
 
@@ -1177,7 +1191,12 @@ export function MobileDigTab({
                       <button
                         key={ar.id}
                         type="button"
-                        onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                        onClick={() =>
+                          onOpenCatalogArtist(ar.provider, ar.id, {
+                            name: ar.name,
+                            imageUrl: ar.image_url,
+                          })
+                        }
                         className="pd-press flex w-[116px] shrink-0 flex-col items-center text-center"
                       >
                         <ArtistAvatar
@@ -1199,7 +1218,12 @@ export function MobileDigTab({
                         <button
                           key={ar.id}
                           type="button"
-                          onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                          onClick={() =>
+                          onOpenCatalogArtist(ar.provider, ar.id, {
+                            name: ar.name,
+                            imageUrl: ar.image_url,
+                          })
+                        }
                           className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
                         >
                           <ArtistAvatar
@@ -1229,7 +1253,12 @@ export function MobileDigTab({
                         <button
                           key={ar.id}
                           type="button"
-                          onClick={() => onOpenCatalogArtist(ar.provider, ar.id)}
+                          onClick={() =>
+                          onOpenCatalogArtist(ar.provider, ar.id, {
+                            name: ar.name,
+                            imageUrl: ar.image_url,
+                          })
+                        }
                           className="pd-press flex min-w-0 flex-col items-center text-center"
                         >
                           <ArtistAvatar

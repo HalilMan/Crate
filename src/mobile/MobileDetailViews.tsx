@@ -11,6 +11,7 @@ import type {
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
@@ -200,6 +201,8 @@ export function MobileAlbumView({
   localAlbumId,
   catalogProvider,
   catalogId,
+  seed,
+  onOpenLocalAlbum,
   onOpenLocalArtist,
   onOpenCatalogArtist,
   onOpenPicker,
@@ -210,8 +213,10 @@ export function MobileAlbumView({
   localAlbumId?: number;
   catalogProvider?: string;
   catalogId?: string;
-  onOpenLocalArtist?: (artistId: number) => void;
-  onOpenCatalogArtist?: (provider: string, id: string) => void;
+  seed?: AlbumDetailSeed;
+  onOpenLocalAlbum?: (albumId: number, seed?: AlbumDetailSeed) => void;
+  onOpenLocalArtist?: (artistId: number, seed?: ArtistDetailSeed) => void;
+  onOpenCatalogArtist?: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
   onOpenPicker: (job: DownloadJob) => void;
   onOpenCert: (cert: MobileCertPayload) => void;
   onRegisterHeaderAction?: (action: MobileHeaderActionConfig | null) => void;
@@ -233,6 +238,7 @@ export function MobileAlbumView({
   const [coverLightboxOpen, setCoverLightboxOpen] = useState(false);
   const [coverBust, setCoverBust] = useState(0);
   const [mergeSheetOpen, setMergeSheetOpen] = useState(false);
+  const [linkedSheetOpen, setLinkedSheetOpen] = useState(false);
   const [auditingTrackId, setAuditingTrackId] = useState<number | null>(null);
   const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
   useEffect(() => {
@@ -406,19 +412,25 @@ export function MobileAlbumView({
   }, [localTracks]);
 
   const missingTracks = catTracks.filter((t) => !t.local_track_id);
-  const title = catAlbum?.title ?? localQuery.data?.album.title ?? 'Album';
-  const artistName = catAlbum?.artist_name ?? localQuery.data?.album.artist_name ?? '';
-  const releaseType = formatReleaseType(catAlbum?.release_type ?? localQuery.data?.album.release_type);
+  const title = catAlbum?.title ?? localQuery.data?.album.title ?? seed?.title ?? 'Album';
+  const artistName =
+    catAlbum?.artist_name ?? localQuery.data?.album.artist_name ?? seed?.artistName ?? '';
+  const releaseType = formatReleaseType(
+    catAlbum?.release_type ?? localQuery.data?.album.release_type ?? seed?.releaseType,
+  );
   const releaseYear =
     catAlbum?.release_date?.slice(0, 4) ??
-    (localQuery.data?.album.release_year ? String(localQuery.data.album.release_year) : null);
+    (localQuery.data?.album.release_year ? String(localQuery.data.album.release_year) : null) ??
+    seed?.year ??
+    null;
   const localArtistId = localQuery.data?.album.artist_id ?? null;
   const localFolderPath = localQuery.data?.album.folder_path ?? null;
 
   const localArtUrl = effectiveLocalId
     ? mediaUrl(`/api/v1/artwork/album/${effectiveLocalId}${coverBust ? `?v=${coverBust}` : ''}`)
     : null;
-  const catalogCoverUrl = catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? null;
+  const catalogCoverUrl =
+    catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? seed?.coverUrl ?? null;
   const coverPrimary = effectiveLocalId ? localArtUrl : catalogCoverUrl;
   const coverFallback = effectiveLocalId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
@@ -447,7 +459,9 @@ export function MobileAlbumView({
   }, [ambientRgb]);
 
   const totalCount =
-    catAlbum?.track_count ?? (catTracks.length > 0 ? catTracks.length : localTracks.length);
+    (catAlbum?.track_count ??
+      (catTracks.length > 0 ? catTracks.length : localTracks.length)) ||
+    (seed?.trackCount ?? 0);
   const totalDurationMs = useMemo(() => {
     const srcList = catTracks.length > 0 ? catTracks : localTracks;
     return srcList.reduce((acc, t) => acc + (t.duration_ms ?? 0), 0);
@@ -683,9 +697,9 @@ export function MobileAlbumView({
   );
   const handleArtistClick = () => {
     if (localArtistId && onOpenLocalArtist) {
-      onOpenLocalArtist(localArtistId);
+      onOpenLocalArtist(localArtistId, { name: artistName });
     } else if (catAlbum?.provider && catAlbum?.artist_id && onOpenCatalogArtist) {
-      onOpenCatalogArtist(catAlbum.provider, catAlbum.artist_id);
+      onOpenCatalogArtist(catAlbum.provider, catAlbum.artist_id, { name: artistName });
     }
   };
 
@@ -939,9 +953,33 @@ export function MobileAlbumView({
           </button>
 
           <div className="min-w-0 flex-1 pt-0.5">
-            <MarqueeText as="h1" className="pd-display-md selectable text-[var(--pd-ink-1)]">
-              {title}
-            </MarqueeText>
+            <div className="flex items-start gap-1">
+              <MarqueeText
+                as="h1"
+                className="pd-display-md selectable min-w-0 flex-1 text-[var(--pd-ink-1)]"
+              >
+                {title}
+              </MarqueeText>
+              {effectiveLocalId && isOnline && pairs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLinkedSheetOpen(true)}
+                  aria-label={`Linked editions (${pairs.length})`}
+                  className="pd-press -mr-2 -mt-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                >
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: 'var(--pd-accent-soft)',
+                      color: 'var(--pd-accent)',
+                    }}
+                    className="inline-flex h-7 w-7 items-center justify-center"
+                  >
+                    <Icon name="link" size={16} />
+                  </span>
+                </button>
+              )}
+            </div>
             <button
               type="button"
               disabled={!canOpenArtist}
@@ -963,30 +1001,6 @@ export function MobileAlbumView({
               <p className="pd-micro pd-tabular mt-1 text-[var(--pd-accent)]">
                 {missingTracks.length} {missingTracks.length === 1 ? 'track' : 'tracks'} missing
               </p>
-            )}
-            {effectiveLocalId && isOnline && pairs.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {pairs.map((p) => (
-                  <span
-                    key={p.album_id}
-                    style={{ borderRadius: 'var(--r-pill)' }}
-                    className="pd-micro inline-flex min-h-[30px] items-center gap-1 bg-[var(--pd-surface-2)]/90 pl-2.5 pr-1 text-[var(--pd-ink-1)]"
-                  >
-                    <Icon name="link" size={14} style={{ color: 'var(--pd-accent)' }} />
-                    <span className="max-w-[150px] truncate">{p.title}</span>
-                    {!p.is_auto && (
-                      <button
-                        type="button"
-                        aria-label={`Unmerge ${p.title}`}
-                        onClick={() => removePairMut.mutate(p.album_id)}
-                        className="-my-1.5 -mr-1.5 inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--pd-ink-3)] active:text-[var(--pd-err)]"
-                      >
-                        <Icon name="close" size={16} />
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
             )}
           </div>
         </div>
@@ -1512,6 +1526,90 @@ export function MobileAlbumView({
       />
 
       <MobileSheet
+        open={linkedSheetOpen}
+        onClose={() => setLinkedSheetOpen(false)}
+        title="Linked Editions"
+        subtitle={`Shared track ownership with "${title}"`}
+      >
+        <div className="space-y-4">
+          <p className="pd-body-sm text-[var(--pd-ink-2)]">
+            Owned tracks from linked editions count toward this release so you never re-download
+            duplicates across standard and deluxe versions.
+          </p>
+          <div className="divide-y divide-[var(--pd-hairline)]">
+            {pairs.map((p) => (
+              <div
+                key={p.album_id}
+                className="flex min-h-[56px] items-center justify-between gap-2 py-2"
+              >
+                <button
+                  type="button"
+                  disabled={!onOpenLocalAlbum}
+                  onClick={() => {
+                    setLinkedSheetOpen(false);
+                    onOpenLocalAlbum?.(p.album_id, {
+                      title: p.title,
+                      artistName,
+                      coverUrl: mediaUrl(`/api/v1/artwork/album/${p.album_id}?size=320`),
+                    });
+                  }}
+                  className="pd-press flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+                >
+                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
+                    <CoverImage
+                      src={mediaUrl(`/api/v1/artwork/album/${p.album_id}?size=320`)}
+                      alt={p.title}
+                      radius="sm"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                      {p.title}
+                    </p>
+                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                      {p.is_auto ? 'Auto-linked edition' : 'Manually linked edition'}
+                    </p>
+                  </div>
+                  {onOpenLocalAlbum && (
+                    <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
+                  )}
+                </button>
+                {!p.is_auto && (
+                  <IconButton
+                    size="lg"
+                    variant="ghost"
+                    pill
+                    icon="link_off"
+                    label={`Unmerge ${p.title}`}
+                    disabled={removePairMut.isPending}
+                    onClick={() => {
+                      hapticMedium();
+                      removePairMut.mutate(p.album_id);
+                    }}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+          {pairCandidates.length > 0 && (
+            <Button
+              variant="secondary"
+              size="lg"
+              fullWidth
+              icon="link"
+              onClick={() => {
+                setLinkedSheetOpen(false);
+                setMergeSheetOpen(true);
+              }}
+            >
+              Merge another edition
+            </Button>
+          )}
+        </div>
+      </MobileSheet>
+
+      <MobileSheet
         open={mergeSheetOpen}
         onClose={() => setMergeSheetOpen(false)}
         title="Merge with another edition"
@@ -1586,6 +1684,7 @@ export function MobileArtistView({
   localArtistId,
   catalogProvider,
   catalogId,
+  seed,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
   onOpenCert,
@@ -1595,8 +1694,14 @@ export function MobileArtistView({
   localArtistId?: number;
   catalogProvider?: string;
   catalogId?: string;
-  onOpenLocalAlbum: (id: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
+  seed?: ArtistDetailSeed;
+  onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
   onOpenCert?: (cert: MobileCertPayload) => void;
   onRegisterHeaderAction?: (action: MobileHeaderActionConfig | null) => void;
 }) {
@@ -1690,7 +1795,7 @@ export function MobileArtistView({
   const localData = localDirectQuery.data ?? localFromCatalogQuery.data;
 
   const artistName =
-    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? 'Artist';
+    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
 
   const songsQuery = useQuery({
     queryKey: ['library', 'artist-tracks', effectiveLocalId, artistName],
@@ -1774,9 +1879,9 @@ export function MobileArtistView({
 
   const headerArtPrimary = effectiveLocalId
     ? mediaUrl(`/api/v1/artwork/artist/${effectiveLocalId}`)
-    : (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? null);
+    : (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null);
   const headerArtFallback = effectiveLocalId
-    ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? null)
+    ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null)
     : null;
   const headerArt = headerArtPrimary ?? headerArtFallback;
   const ambientRgb = useAmbientArtworkColor(headerArt);
@@ -1953,14 +2058,23 @@ export function MobileArtistView({
   }, [onRegisterHeaderAction, artistName]);
 
   const openRelease = (rel: UnifiedArtistRelease) => {
+    const relSeed: AlbumDetailSeed = {
+      title: rel.title,
+      artistName: rel.artistName,
+      coverUrl: rel.coverPrimary ?? rel.coverFallback,
+      year: rel.year,
+      releaseType: rel.releaseTypeLabel,
+      trackCount: rel.totalTracks || null,
+    };
     if (rel.catalogAlbum) {
       onOpenCatalogAlbum(
         rel.catalogAlbum.provider,
         rel.catalogAlbum.id,
         rel.localAlbum?.id ?? rel.catalogAlbum.local_album_id,
+        relSeed,
       );
     } else if (rel.localAlbum) {
-      onOpenLocalAlbum(rel.localAlbum.id);
+      onOpenLocalAlbum(rel.localAlbum.id, relSeed);
     }
   };
 

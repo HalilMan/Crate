@@ -1,6 +1,7 @@
 import { useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import {
@@ -13,6 +14,7 @@ import {
 import { Button, CoverImage, EmptyState, Icon, OwnedCoverBadge, Skeleton } from '../ui';
 import { hapticMedium } from './mobileNative';
 import { useElasticRail } from './useElasticRail';
+import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { usePullToRefresh } from './usePullToRefresh';
 
 export function MobileExploreView({
@@ -24,9 +26,14 @@ export function MobileExploreView({
   onOpenDownloads,
 }: {
   scrollRef?: RefObject<HTMLElement | null>;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenCatalogArtist: (provider: string, id: string) => void;
-  onOpenLocalArtist: (id: number) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenCatalogArtist: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
+  onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
   onOpenSearch: () => void;
   onOpenDownloads?: () => void;
 }) {
@@ -120,10 +127,14 @@ export function MobileExploreView({
   };
 
   const openArtist = (artist: ExploreArtistItem) => {
+    const seed: ArtistDetailSeed = {
+      name: artist.name,
+      imageUrl: artist.image_url,
+    };
     if (artist.in_library && artist.local_artist_id) {
-      onOpenLocalArtist(artist.local_artist_id);
+      onOpenLocalArtist(artist.local_artist_id, seed);
     } else {
-      onOpenCatalogArtist(artist.provider, artist.id);
+      onOpenCatalogArtist(artist.provider, artist.id, seed);
     }
   };
 
@@ -158,7 +169,16 @@ export function MobileExploreView({
         <div className="relative">
           <button
             type="button"
-            onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+            onClick={() =>
+              onOpenCatalogAlbum(item.provider, item.id, null, {
+                title: item.title,
+                artistName: item.artist_name,
+                coverUrl: item.cover_url,
+                year: item.release_date ? item.release_date.slice(0, 4) : null,
+                releaseType: item.release_type,
+                trackCount: item.track_count,
+              })
+            }
             className="pd-press block w-full text-left"
           >
             <CoverImage
@@ -202,7 +222,16 @@ export function MobileExploreView({
         </div>
         <button
           type="button"
-          onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
+          onClick={() =>
+            onOpenCatalogAlbum(item.provider, item.id, null, {
+              title: item.title,
+              artistName: item.artist_name,
+              coverUrl: item.cover_url,
+              year: item.release_date ? item.release_date.slice(0, 4) : null,
+              releaseType: item.release_type,
+              trackCount: item.track_count,
+            })
+          }
           className="mt-2 block w-full text-left"
         >
           <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
@@ -228,18 +257,7 @@ export function MobileExploreView({
 
   return (
     <div {...ptr.handlers} className="space-y-7 pb-4">
-      {(ptr.pullDist > 6 || refreshMut.isPending) && (
-        <div
-          style={{ height: refreshMut.isPending ? 40 : Math.min(52, ptr.pullDist) }}
-          className="flex items-center justify-center overflow-hidden text-[var(--pd-ink-2)]"
-        >
-          <Icon
-            name="progress_activity"
-            size={20}
-            className={refreshMut.isPending ? 'animate-spin text-[var(--pd-accent)]' : ''}
-          />
-        </div>
-      )}
+      <PullToRefreshIndicator state={ptr} />
 
       {/* Subtitle + Refresh strip */}
       <div className="flex items-center justify-between gap-2">

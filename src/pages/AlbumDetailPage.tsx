@@ -5,6 +5,7 @@ import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownlo
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
@@ -84,6 +85,7 @@ export function AlbumDetailPage({
   localAlbumId,
   catalogProvider,
   catalogId,
+  seed,
   onOpenLocalArtist,
   onOpenCatalogArtist,
 }: {
@@ -91,8 +93,9 @@ export function AlbumDetailPage({
   localAlbumId?: number;
   catalogProvider?: string;
   catalogId?: string;
-  onOpenLocalArtist?: (artistId: number) => void;
-  onOpenCatalogArtist?: (provider: string, id: string) => void;
+  seed?: AlbumDetailSeed;
+  onOpenLocalArtist?: (artistId: number, seed?: ArtistDetailSeed) => void;
+  onOpenCatalogArtist?: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
@@ -250,9 +253,12 @@ export function AlbumDetailPage({
   }, [localTracks]);
   const missingTracks = catTracks.filter((t) => !t.local_track_id);
 
-  const title = catAlbum?.title ?? localQuery.data?.album.title ?? 'Album';
-  const artistName = catAlbum?.artist_name ?? localQuery.data?.album.artist_name ?? '';
-  const releaseType = formatReleaseType(catAlbum?.release_type ?? localQuery.data?.album.release_type);
+  const title = catAlbum?.title ?? localQuery.data?.album.title ?? seed?.title ?? 'Album';
+  const artistName =
+    catAlbum?.artist_name ?? localQuery.data?.album.artist_name ?? seed?.artistName ?? '';
+  const releaseType = formatReleaseType(
+    catAlbum?.release_type ?? localQuery.data?.album.release_type ?? seed?.releaseType,
+  );
   const localArtistId = localQuery.data?.album.artist_id ?? null;
   const localFolderPath = localQuery.data?.album.folder_path ?? null;
   const localArtUrl = effectiveLocalAlbumId
@@ -260,7 +266,8 @@ export function AlbumDetailPage({
         `/api/v1/artwork/album/${effectiveLocalAlbumId}${coverBust ? `?v=${coverBust}` : ''}`,
       )
     : null;
-  const catalogCoverUrl = catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? null;
+  const catalogCoverUrl =
+    catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? seed?.coverUrl ?? null;
   const coverPrimary = effectiveLocalAlbumId ? localArtUrl : catalogCoverUrl;
   const coverFallback = effectiveLocalAlbumId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
@@ -290,7 +297,9 @@ export function AlbumDetailPage({
   }, [ambientRgb]);
 
   const totalCount =
-    catAlbum?.track_count ?? (catTracks.length > 0 ? catTracks.length : localTracks.length);
+    (catAlbum?.track_count ??
+      (catTracks.length > 0 ? catTracks.length : localTracks.length)) ||
+    (seed?.trackCount ?? 0);
   const ownedCount =
     catAlbum?.owned_tracks ??
     localQuery.data?.album.effective_owned_tracks ??
@@ -306,7 +315,9 @@ export function AlbumDetailPage({
 
   const releaseYear =
     catAlbum?.release_date?.slice(0, 4) ??
-    (localQuery.data?.album.release_year ? String(localQuery.data.album.release_year) : null);
+    (localQuery.data?.album.release_year ? String(localQuery.data.album.release_year) : null) ??
+    seed?.year ??
+    null;
 
   // Build album playback queue (preferring local streams, falling back to 30s previews)
   const playableQueue = useMemo<PlayerTrack[]>(() => {
@@ -456,8 +467,9 @@ export function AlbumDetailPage({
 
   // Primary CTA decision (strictly 1 primary pill per view)
   const showPrimaryPlay = hasLocalPlayable || (playableQueue.length > 0 && missingTracks.length === 0);
+  const hasSeedHero = Boolean(seed && (seed.title || seed.coverUrl));
 
-  if (isInitialLoading) {
+  if (isInitialLoading && !hasSeedHero) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-[208px] w-full" radius="xl" />
@@ -611,9 +623,9 @@ export function AlbumDetailPage({
                   type="button"
                   onClick={() => {
                     if (localArtistId && onOpenLocalArtist) {
-                      onOpenLocalArtist(localArtistId);
+                      onOpenLocalArtist(localArtistId, { name: artistName });
                     } else if (catAlbum?.provider && catAlbum?.artist_id && onOpenCatalogArtist) {
-                      onOpenCatalogArtist(catAlbum.provider, catAlbum.artist_id);
+                      onOpenCatalogArtist(catAlbum.provider, catAlbum.artist_id, { name: artistName });
                     }
                   }}
                   className="cursor-pointer font-semibold text-[var(--pd-ink-1)] hover:underline"
@@ -725,7 +737,14 @@ export function AlbumDetailPage({
       </div>
 
       {/* Inline Catalog Fallback / Retry Banner when tracks are missing or catalog failed */}
-      {catTracks.length === 0 &&
+      {isInitialLoading && hasSeedHero && (
+        <Card radius="xl" padding="md" className="space-y-3">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <Skeleton key={i} className="h-[44px] w-full" radius="sm" />
+          ))}
+        </Card>
+      )}
+      {!isInitialLoading && catTracks.length === 0 &&
         !catalogQuery.isLoading &&
         ((localQuery.data?.album.expected_tracks ?? 0) > localTracks.length ||
           (Boolean(resolvedProvider && resolvedId) && catalogQuery.isError)) && (
@@ -781,6 +800,7 @@ export function AlbumDetailPage({
         )}
 
       {/* Unified Tracklist on shared PD1 TrackRow */}
+      {!(isInitialLoading && hasSeedHero) && (
       <Card radius="xl" padding="none" className="overflow-hidden">
         {catTracks.length > 0 ? (
           <div className="divide-y divide-[var(--pd-hairline)]">
@@ -1179,6 +1199,7 @@ export function AlbumDetailPage({
           </div>
         )}
       </Card>
+      )}
 
       {/* Merge with another edition modal */}
       <Modal

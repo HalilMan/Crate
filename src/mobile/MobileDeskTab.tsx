@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
+import type { AlbumDetailSeed } from '../lib/detailSeed';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import type {
   ForensicsReport,
@@ -25,6 +26,7 @@ import { Badge, Button, Card, CoverImage, Icon, IconButton, OwnedCoverBadge, Seg
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
+import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { usePullToRefresh } from './usePullToRefresh';
 
 const RADAR_NOTIFIED_KEY = 'crate.radar.notified.v1';
@@ -184,8 +186,13 @@ export function MobileDeskTab({
     shelfSub?: 'albums' | 'artists' | 'wanted' | 'lab',
   ) => void;
   onOpenExplore?: () => void;
-  onOpenLocalAlbum: (id: number) => void;
-  onOpenCatalogAlbum: (provider: string, id: string, localAlbumId?: number | null) => void;
+  onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
   onOpenCert: (cert: MobileCertPayload) => void;
   onOpenSettings: () => void;
 }) {
@@ -692,16 +699,7 @@ export function MobileDeskTab({
 
   return (
     <div {...ptr.handlers} className="space-y-6">
-      {ptr.pullDist > 16 && (
-        <div className="pd-caption flex items-center justify-center gap-1.5 py-1 text-[var(--pd-ink-2)]">
-          <Icon
-            name="refresh"
-            size={18}
-            className={ptr.ready ? 'text-[var(--pd-accent)]' : ''}
-          />
-          <span>{ptr.ready ? 'Release to refresh' : 'Pull to refresh'}</span>
-        </div>
-      )}
+      <PullToRefreshIndicator state={ptr} />
 
       {/* Warning-only Soulseek paused banner (never shown when healthy) */}
       {showSoulseekWarning && (

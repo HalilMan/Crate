@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
@@ -25,6 +26,7 @@ import {
 import { hapticMedium } from './mobileNative';
 import { MobileSheet } from './MobileSheet';
 import type { MobileCertPayload } from './MobileSheets';
+import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { usePullToRefresh } from './usePullToRefresh';
 
 export type MobileShelfSub = 'albums' | 'artists' | 'wanted' | 'lab';
@@ -117,9 +119,14 @@ export function MobileShelfTab({
   scrollRef?: RefObject<HTMLElement | null>;
   sub: MobileShelfSub;
   onChangeSub: (sub: MobileShelfSub) => void;
-  onOpenLocalAlbum: (id: number) => void;
-  onOpenCatalogAlbum?: (provider: string, id: string, localAlbumId?: number | null) => void;
-  onOpenLocalArtist: (id: number) => void;
+  onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenCatalogAlbum?: (
+    provider: string,
+    id: string,
+    localAlbumId?: number | null,
+    seed?: AlbumDetailSeed,
+  ) => void;
+  onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
   onOpenCert: (cert: MobileCertPayload) => void;
 }) {
   const qc = useQueryClient();
@@ -418,16 +425,7 @@ export function MobileShelfTab({
 
   return (
     <div {...ptr.handlers} className="space-y-5">
-      {ptr.pullDist > 16 && (
-        <div className="pd-caption flex items-center justify-center gap-1.5 py-1 text-[var(--pd-ink-2)]">
-          <Icon
-            name="refresh"
-            size={18}
-            className={ptr.ready ? 'text-[var(--pd-accent)]' : ''}
-          />
-          <span>{ptr.ready ? 'Release to refresh' : 'Pull to refresh'}</span>
-        </div>
-      )}
+      <PullToRefreshIndicator state={ptr} />
 
       {/* Uniform 44px controls — all 4 tabs fit inside 360px with zero scroll or truncation */}
       <div className="space-y-2.5">
@@ -569,7 +567,17 @@ export function MobileShelfTab({
                   type="button"
                   disabled={!isOnline}
                   onClick={() => {
-                    if (isOnline) onOpenLocalAlbum(alb.id);
+                    if (isOnline) {
+                      onOpenLocalAlbum(alb.id, {
+                        title: alb.title,
+                        artistName: alb.artist_name,
+                        coverUrl:
+                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                        year: alb.release_year ? String(alb.release_year) : null,
+                        releaseType: alb.release_type,
+                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                      });
+                    }
                   }}
                   className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
                 >
@@ -636,7 +644,17 @@ export function MobileShelfTab({
                   type="button"
                   disabled={!isOnline}
                   onClick={() => {
-                    if (isOnline) onOpenLocalAlbum(alb.id);
+                    if (isOnline) {
+                      onOpenLocalAlbum(alb.id, {
+                        title: alb.title,
+                        artistName: alb.artist_name,
+                        coverUrl:
+                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                        year: alb.release_year ? String(alb.release_year) : null,
+                        releaseType: alb.release_type,
+                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                      });
+                    }
                   }}
                   className="pd-press min-w-0 text-left disabled:opacity-90"
                 >

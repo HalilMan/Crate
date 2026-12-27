@@ -35,6 +35,7 @@ import { ExplorePage } from './pages/ExplorePage';
 import { ShelfPage } from './pages/ShelfPage';
 import { MobileShell } from './mobile/MobileShell';
 import { isNativeMobile } from './state/connection';
+import type { AlbumDetailSeed, ArtistDetailSeed } from './lib/detailSeed';
 import { useDownloadsUiStore, useLiveDownloadJobs } from './state/downloadsUi';
 import {
   useUiPrefsStore,
@@ -69,7 +70,7 @@ export type DigSourceMode = 'catalog' | 'peers';
 
 type ViewState =
   | { tab: 'desk' }
-  | { tab: 'explore' }
+  | { tab: 'explore'; tabOrigin?: SidebarNavId }
   | { tab: 'dig'; mode?: DigSourceMode; query?: string }
   | {
       tab: 'shelf';
@@ -82,10 +83,30 @@ type ViewState =
   | { tab: 'downloads' }
   | { tab: 'now_playing' }
   | { tab: 'settings'; section?: SettingsTab }
-  | { tab: 'artist_local'; id: number; discographyTab?: ArtistDiscographyTab }
-  | { tab: 'artist_catalog'; provider: string; id: string; discographyTab?: ArtistDiscographyTab }
-  | { tab: 'album_local'; id: number }
-  | { tab: 'album_catalog'; provider: string; id: string; localAlbumId?: number | null };
+  | {
+      tab: 'artist_local';
+      id: number;
+      discographyTab?: ArtistDiscographyTab;
+      seed?: ArtistDetailSeed;
+      tabOrigin?: SidebarNavId;
+    }
+  | {
+      tab: 'artist_catalog';
+      provider: string;
+      id: string;
+      discographyTab?: ArtistDiscographyTab;
+      seed?: ArtistDetailSeed;
+      tabOrigin?: SidebarNavId;
+    }
+  | { tab: 'album_local'; id: number; seed?: AlbumDetailSeed; tabOrigin?: SidebarNavId }
+  | {
+      tab: 'album_catalog';
+      provider: string;
+      id: string;
+      localAlbumId?: number | null;
+      seed?: AlbumDetailSeed;
+      tabOrigin?: SidebarNavId;
+    };
 
 interface CrateHistoryState {
   __crate: true;
@@ -359,7 +380,27 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
   }
 }
 
+function rootViewForSidebarNav(id: SidebarNavId): ViewState {
+  switch (id) {
+    case 'home':
+      return { tab: 'desk' };
+    case 'search':
+      return { tab: 'dig' };
+    case 'library':
+      return { tab: 'shelf', sub: 'collection' };
+    case 'wanted':
+      return { tab: 'shelf', sub: 'wanted' };
+    case 'mastering':
+      return { tab: 'shelf', sub: 'lab' };
+    case 'downloads':
+      return { tab: 'downloads' };
+  }
+}
+
 function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
+  if ('tabOrigin' in view && view.tabOrigin) {
+    return view.tabOrigin;
+  }
   switch (view.tab) {
     case 'desk':
     case 'explore':
@@ -417,6 +458,9 @@ function Shell() {
   const [historyLen, setHistoryLen] = useState<number>(1);
   const [digFocusNonce, setDigFocusNonce] = useState(0);
   const [digPreset, setDigPreset] = useState<DigPreset | null>(null);
+  const tabMemoryRef = useRef<Partial<Record<SidebarNavId, { view: ViewState; scrollTop: number }>>>(
+    {},
+  );
 
   const drawerOpen = useDownloadsUiStore((s) => s.drawerOpen);
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
@@ -533,21 +577,36 @@ function Shell() {
   );
 
   const pushView = useCallback(
-    (rawNext: ViewState) => {
-      const next = normalizeView(rawNext);
+    (rawNext: ViewState, scrollOverride?: number) => {
       const { stack, idx } = navRef.current;
       const current = stack[idx];
+      let hydratedNext = rawNext;
+      if (
+        (rawNext.tab === 'artist_local' ||
+          rawNext.tab === 'artist_catalog' ||
+          rawNext.tab === 'album_local' ||
+          rawNext.tab === 'album_catalog' ||
+          rawNext.tab === 'explore') &&
+        !rawNext.tabOrigin &&
+        current
+      ) {
+        const curOwner = activeSidebarNavForView(current.view);
+        if (curOwner !== 'settings') {
+          hydratedNext = { ...rawNext, tabOrigin: curOwner };
+        }
+      }
+      const next = normalizeView(hydratedNext);
       if (current && viewsEqual(current.view, next)) return;
       const trimmed = stack.slice(0, idx + 1);
       if (trimmed[idx]) {
         trimmed[idx] = { ...trimmed[idx], scrollTop: mainRef.current?.scrollTop ?? 0 };
       }
-      trimmed.push({ view: next, scrollTop: 0 });
+      trimmed.push({ view: next, scrollTop: scrollOverride ?? 0 });
       const bounded =
         trimmed.length > MAX_HISTORY_ENTRIES
           ? trimmed.slice(trimmed.length - MAX_HISTORY_ENTRIES)
           : trimmed;
-      commitNav(bounded, bounded.length - 1, 0);
+      commitNav(bounded, bounded.length - 1, scrollOverride ?? 0);
     },
     [commitNav],
   );
@@ -612,31 +671,44 @@ function Shell() {
 
   const handleSelectSidebarNav = useCallback(
     (id: SidebarNavId | 'settings') => {
-      switch (id) {
-        case 'home':
-          pushView({ tab: 'desk' });
-          break;
-        case 'search':
-          pushView({ tab: 'dig' });
-          break;
-        case 'library':
-          pushView({ tab: 'shelf', sub: 'collection' });
-          break;
-        case 'wanted':
-          pushView({ tab: 'shelf', sub: 'wanted' });
-          break;
-        case 'mastering':
-          pushView({ tab: 'shelf', sub: 'lab' });
-          break;
-        case 'downloads':
-          pushView({ tab: 'downloads' });
-          break;
-        case 'settings':
-          openSettingsPage();
-          break;
+      const { stack, idx } = navRef.current;
+      const current = stack[idx];
+      const currentNav = current ? activeSidebarNavForView(current.view) : 'home';
+
+      // Remember current tab's active view and scroll before leaving it
+      if (current && currentNav !== 'settings') {
+        tabMemoryRef.current[currentNav] = {
+          view: current.view,
+          scrollTop: mainRef.current?.scrollTop ?? 0,
+        };
+      }
+
+      if (id === 'settings') {
+        openSettingsPage();
+        return;
+      }
+
+      // Clicking the already-active tab icon resets that tab cleanly back to its root view
+      if (id === currentNav) {
+        delete tabMemoryRef.current[id];
+        const root = rootViewForSidebarNav(id);
+        if (current && viewsEqual(current.view, root)) {
+          restoreScroll(0);
+        } else {
+          pushView(root, 0);
+        }
+        return;
+      }
+
+      // Restore the target tab's last active view/sub-route if remembered, otherwise its root
+      const remembered = tabMemoryRef.current[id];
+      if (remembered) {
+        pushView(remembered.view, remembered.scrollTop);
+      } else {
+        pushView(rootViewForSidebarNav(id), 0);
       }
     },
-    [pushView, openSettingsPage],
+    [pushView, openSettingsPage, restoreScroll],
   );
 
   // Wire owned Back/Forward (Mouse 3/4, Alt+Arrows) + global hotkeys (including Shift+I Studio Telemetry)
@@ -1014,9 +1086,9 @@ function Shell() {
                   onOpenExplore={() => pushView({ tab: 'explore' })}
                   onOpenShelfTab={(sub) => pushView({ tab: 'shelf', sub })}
                   onOpenDownloads={() => pushView({ tab: 'downloads' })}
-                  onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
                 />
               )}
@@ -1028,13 +1100,13 @@ function Shell() {
                     setDigFocusNonce((n) => n + 1);
                   }}
                   onOpenDownloads={() => pushView({ tab: 'downloads' })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
-                  onOpenCatalogArtist={(provider, id) =>
-                    pushView({ tab: 'artist_catalog', provider, id })
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
-                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 />
               )}
               {view.tab === 'dig' && (
@@ -1051,14 +1123,14 @@ function Shell() {
                       cur.tab === 'dig' ? { ...cur, mode, query } : cur,
                     )
                   }
-                  onOpenCatalogArtist={(provider, id) =>
-                    pushView({ tab: 'artist_catalog', provider, id })
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
-                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
-                  onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
                 />
               )}
               {view.tab === 'shelf' && (
@@ -1089,11 +1161,11 @@ function Shell() {
                       cur.tab === 'shelf' ? { ...cur, ...patch } : cur,
                     )
                   }
-                  onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
-                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 />
               )}
               {view.tab === 'downloads' && <DownloadsPage />}
@@ -1153,15 +1225,16 @@ function Shell() {
                 <ArtistDetailPage
                   mode="local"
                   localArtistId={view.id}
+                  seed={view.seed}
                   discographyTab={view.discographyTab ?? 'overview'}
                   onChangeDiscographyTab={(discographyTab) =>
                     patchCurrentView((cur) =>
                       cur.tab === 'artist_local' ? { ...cur, discographyTab } : cur,
                     )
                   }
-                  onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
                 />
               )}
@@ -1170,15 +1243,16 @@ function Shell() {
                   mode="catalog"
                   catalogProvider={view.provider}
                   catalogId={view.id}
+                  seed={view.seed}
                   discographyTab={view.discographyTab ?? 'overview'}
                   onChangeDiscographyTab={(discographyTab) =>
                     patchCurrentView((cur) =>
                       cur.tab === 'artist_catalog' ? { ...cur, discographyTab } : cur,
                     )
                   }
-                  onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                  onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                    pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                    pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
                 />
               )}
@@ -1186,9 +1260,10 @@ function Shell() {
                 <AlbumDetailPage
                   mode="local"
                   localAlbumId={view.id}
-                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                  onOpenCatalogArtist={(provider, id) =>
-                    pushView({ tab: 'artist_catalog', provider, id })
+                  seed={view.seed}
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
                 />
               )}
@@ -1198,9 +1273,10 @@ function Shell() {
                   localAlbumId={view.localAlbumId ?? undefined}
                   catalogProvider={view.provider}
                   catalogId={view.id}
-                  onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                  onOpenCatalogArtist={(provider, id) =>
-                    pushView({ tab: 'artist_catalog', provider, id })
+                  seed={view.seed}
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
                 />
               )}

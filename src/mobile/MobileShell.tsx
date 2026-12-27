@@ -24,6 +24,7 @@ import { ToastHost } from '../components/ToastHost';
 import { UpdateToastBanner } from '../components/UpdateToastBanner';
 import { LAST_SEEN_VERSION_KEY, WhatsNewModal } from '../components/WhatsNewModal';
 import { isNativeMobile, useConnectionStore } from '../state/connection';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
@@ -91,6 +92,8 @@ class MobileViewErrorBoundary extends Component<
   }
 }
 
+type MobileRootTab = 'desk' | 'dig' | 'shelf' | 'deck';
+
 type MobileView =
   | { tab: 'desk' }
   | { tab: 'explore' }
@@ -98,21 +101,34 @@ type MobileView =
   | { tab: 'shelf'; sub: MobileShelfSub }
   | { tab: 'deck' }
   | { tab: 'settings'; section?: MobileSettingsSection }
-  | { tab: 'album_local'; id: number }
-  | { tab: 'album_catalog'; provider: string; id: string; localAlbumId?: number | null }
-  | { tab: 'album_offline'; provider: string; id: string }
-  | { tab: 'artist_local'; id: number }
-  | { tab: 'artist_catalog'; provider: string; id: string };
+  | { tab: 'album_local'; id: number; seed?: AlbumDetailSeed }
+  | {
+      tab: 'album_catalog';
+      provider: string;
+      id: string;
+      localAlbumId?: number | null;
+      seed?: AlbumDetailSeed;
+    }
+  | { tab: 'album_offline'; provider: string; id: string; seed?: AlbumDetailSeed }
+  | { tab: 'artist_local'; id: number; seed?: ArtistDetailSeed }
+  | { tab: 'artist_catalog'; provider: string; id: string; seed?: ArtistDetailSeed };
 
-function viewScrollKey(view: MobileView, depth: number): string {
-  if (view.tab === 'shelf') return `root:shelf:${view.sub}`;
+function rootViewForMobileTab(
+  tab: MobileRootTab,
+  shelfSub: MobileShelfSub = 'albums',
+): MobileView {
+  return tab === 'shelf' ? { tab: 'shelf', sub: shelfSub } : { tab };
+}
+
+function viewScrollKey(tab: MobileRootTab, view: MobileView, depth: number): string {
+  if (view.tab === 'shelf') return `${tab}:root:shelf:${view.sub}`;
   if (view.tab === 'desk' || view.tab === 'dig' || view.tab === 'deck') {
-    return `root:${view.tab}`;
+    return `${tab}:root:${view.tab}`;
   }
   if (view.tab === 'settings') {
-    return `stack:${depth}:settings:${view.section ?? 'index'}`;
+    return `${tab}:stack:${depth}:settings:${view.section ?? 'index'}`;
   }
-  return `stack:${depth}:${view.tab}:${'id' in view ? view.id : ''}`;
+  return `${tab}:stack:${depth}:${view.tab}:${'id' in view ? view.id : ''}`;
 }
 
 function viewHeaderTitle(view: MobileView): string {
@@ -166,7 +182,14 @@ export function MobileShell() {
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const hasMiniPlayer = useHasActivePlayer();
 
-  const [stack, setStack] = useState<MobileView[]>([{ tab: 'desk' }]);
+  const [activeTab, setActiveTab] = useState<MobileRootTab>('desk');
+  const [tabStacks, setTabStacks] = useState<Record<MobileRootTab, MobileView[]>>({
+    desk: [{ tab: 'desk' }],
+    dig: [{ tab: 'dig' }],
+    shelf: [{ tab: 'shelf', sub: 'albums' }],
+    deck: [{ tab: 'deck' }],
+  });
+  const stack = tabStacks[activeTab];
   const [scrolled, setScrolled] = useState(false);
   const [pickerJob, setPickerJob] = useState<DownloadJob | null>(null);
   const storePickerJob = useCandidatePickerStore((s) => s.job);
@@ -183,6 +206,10 @@ export function MobileShell() {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
   const pendingScrollTargetRef = useRef<number | null>(null);
+  const activeTabRef = useRef<MobileRootTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const tabStacksRef = useRef(tabStacks);
+  tabStacksRef.current = tabStacks;
   const stackRef = useRef(stack);
   stackRef.current = stack;
 
@@ -308,17 +335,21 @@ export function MobileShell() {
   }, [jobs]);
 
   const saveCurrentScroll = useCallback(() => {
-    const curStack = stackRef.current;
+    const curTab = activeTabRef.current;
+    const curStack = tabStacksRef.current[curTab];
     const top = curStack[curStack.length - 1];
     if (!top) return;
-    const key = viewScrollKey(top, curStack.length);
+    const key = viewScrollKey(curTab, top, curStack.length);
     scrollPositionsRef.current.set(key, mainScrollRef.current?.scrollTop ?? 0);
   }, []);
 
-  const scheduleScrollRestore = useCallback((view: MobileView, depth: number, forceZero = false) => {
-    const key = viewScrollKey(view, depth);
-    pendingScrollTargetRef.current = forceZero ? 0 : (scrollPositionsRef.current.get(key) ?? 0);
-  }, []);
+  const scheduleScrollRestore = useCallback(
+    (tab: MobileRootTab, view: MobileView, depth: number, forceZero = false) => {
+      const key = viewScrollKey(tab, view, depth);
+      pendingScrollTargetRef.current = forceZero ? 0 : (scrollPositionsRef.current.get(key) ?? 0);
+    },
+    [],
+  );
 
   // Restore scroll synchronously after React commits view change, plus a post-paint pass for cached lists
   useLayoutEffect(() => {
@@ -358,22 +389,51 @@ export function MobileShell() {
   const pushView = useCallback(
     (next: MobileView) => {
       saveCurrentScroll();
-      setStack((s) => {
-        const nextStack = [...s.slice(-16), next];
-        scheduleScrollRestore(next, nextStack.length, true);
-        return nextStack;
+      const curTab = activeTabRef.current;
+      setTabStacks((prev) => {
+        const curStack = prev[curTab];
+        const nextStack = [...curStack.slice(-16), next];
+        scheduleScrollRestore(curTab, next, nextStack.length, true);
+        return { ...prev, [curTab]: nextStack };
       });
     },
     [saveCurrentScroll, scheduleScrollRestore],
   );
 
   const switchRootTab = useCallback(
-    (tab: 'desk' | 'dig' | 'shelf' | 'deck', shelfSub: MobileShelfSub = 'albums') => {
+    (tab: MobileRootTab, shelfSub?: MobileShelfSub) => {
       saveCurrentScroll();
-      const nextView: MobileView =
-        tab === 'shelf' ? { tab: 'shelf', sub: shelfSub } : { tab };
-      setStack([nextView]);
-      scheduleScrollRestore(nextView, 1);
+      const curTab = activeTabRef.current;
+
+      // Tapping the already-active tab resets it cleanly back to its root view
+      if (tab === curTab && !shelfSub) {
+        const root = rootViewForMobileTab(tab);
+        const curStack = tabStacksRef.current[tab];
+        const top = curStack[curStack.length - 1];
+        const isNonDefaultShelfSub =
+          tab === 'shelf' && top?.tab === 'shelf' && top.sub !== 'albums';
+        if (curStack.length > 1 || isNonDefaultShelfSub) {
+          scheduleScrollRestore(tab, root, 1, true);
+          setTabStacks((prev) => ({ ...prev, [tab]: [root] }));
+        } else {
+          mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      if (tab === 'shelf' && shelfSub) {
+        const nextView: MobileView = { tab: 'shelf', sub: shelfSub };
+        scheduleScrollRestore('shelf', nextView, 1);
+        setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
+        setActiveTab('shelf');
+        return;
+      }
+
+      // Restore the target tab's remembered stack and scroll position
+      const targetStack = tabStacksRef.current[tab];
+      const topView = targetStack[targetStack.length - 1] ?? rootViewForMobileTab(tab);
+      scheduleScrollRestore(tab, topView, targetStack.length);
+      setActiveTab(tab);
     },
     [saveCurrentScroll, scheduleScrollRestore],
   );
@@ -393,17 +453,19 @@ export function MobileShell() {
 
   const exitSettings = useCallback(() => {
     saveCurrentScroll();
-    setStack((s) => {
+    const curTab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const s = prev[curTab];
       const firstSettingsIdx = s.findIndex((v) => v.tab === 'settings');
       if (firstSettingsIdx <= 0) {
-        const nextView: MobileView = { tab: 'desk' };
-        scheduleScrollRestore(nextView, 1);
-        return [nextView];
+        const nextView = rootViewForMobileTab(curTab);
+        scheduleScrollRestore(curTab, nextView, 1);
+        return { ...prev, [curTab]: [nextView] };
       }
       const nextStack = s.slice(0, firstSettingsIdx);
       const prevView = nextStack[nextStack.length - 1];
-      if (prevView) scheduleScrollRestore(prevView, nextStack.length);
-      return nextStack;
+      if (prevView) scheduleScrollRestore(curTab, prevView, nextStack.length);
+      return { ...prev, [curTab]: nextStack };
     });
   }, [saveCurrentScroll, scheduleScrollRestore]);
 
@@ -416,12 +478,14 @@ export function MobileShell() {
 
   const goBack = useCallback(() => {
     saveCurrentScroll();
-    setStack((s) => {
-      if (s.length <= 1) return s;
+    const curTab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const s = prev[curTab];
+      if (s.length <= 1) return prev;
       const nextStack = s.slice(0, -1);
       const prevView = nextStack[nextStack.length - 1];
-      if (prevView) scheduleScrollRestore(prevView, nextStack.length);
-      return nextStack;
+      if (prevView) scheduleScrollRestore(curTab, prevView, nextStack.length);
+      return { ...prev, [curTab]: nextStack };
     });
   }, [saveCurrentScroll, scheduleScrollRestore]);
 
@@ -492,7 +556,7 @@ export function MobileShell() {
         goBack();
         return;
       }
-      if (curStack[0]?.tab !== 'desk') {
+      if (activeTabRef.current !== 'desk') {
         switchRootTab('desk');
         return;
       }
@@ -529,21 +593,7 @@ export function MobileShell() {
     currentView.tab === 'album_offline' ||
     currentView.tab === 'artist_local' ||
     currentView.tab === 'artist_catalog';
-  const activeRoot =
-    isSettings
-      ? (stack[0]?.tab === 'desk' ||
-        stack[0]?.tab === 'dig' ||
-        stack[0]?.tab === 'shelf' ||
-        stack[0]?.tab === 'deck'
-          ? stack[0].tab
-          : 'desk')
-      : currentView.tab === 'album_local' || currentView.tab === 'artist_local'
-        ? 'shelf'
-        : currentView.tab === 'album_catalog' ||
-            currentView.tab === 'album_offline' ||
-            currentView.tab === 'artist_catalog'
-          ? 'dig'
-          : currentView.tab;
+  const activeRoot = activeTab;
 
   const downloadsBadge = activeCount + offlineItems.length;
   const downloadsBadgeWarn = offlineItems.length > 0 || (activeCount === 0 && needsActionCount > 0);
@@ -730,9 +780,9 @@ export function MobileShell() {
                 scrollRef={mainScrollRef}
                 onSwitchTab={switchRootTab}
                 onOpenExplore={() => pushView({ tab: 'explore' })}
-                onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
                 onOpenCert={setCertTarget}
                 onOpenSettings={openSettings}
@@ -741,28 +791,28 @@ export function MobileShell() {
             {currentView.tab === 'explore' && (
               <MobileExploreView
                 scrollRef={mainScrollRef}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
-                onOpenCatalogArtist={(provider, id) =>
-                  pushView({ tab: 'artist_catalog', provider, id })
+                onOpenCatalogArtist={(provider, id, seed) =>
+                  pushView({ tab: 'artist_catalog', provider, id, seed })
                 }
-                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 onOpenSearch={() => switchRootTab('dig')}
                 onOpenDownloads={() => switchRootTab('deck')}
               />
             )}
             {currentView.tab === 'dig' && (
               <MobileDigTab
-                onOpenCatalogArtist={(provider, id) =>
-                  pushView({ tab: 'artist_catalog', provider, id })
+                onOpenCatalogArtist={(provider, id, seed) =>
+                  pushView({ tab: 'artist_catalog', provider, id, seed })
                 }
-                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
-                onOpenOfflineAlbum={(provider, id) =>
-                  pushView({ tab: 'album_offline', provider, id })
+                onOpenOfflineAlbum={(provider, id, seed) =>
+                  pushView({ tab: 'album_offline', provider, id, seed })
                 }
                 onOpenPicker={setPickerJob}
               />
@@ -774,14 +824,14 @@ export function MobileShell() {
                 onChangeSub={(sub) => {
                   saveCurrentScroll();
                   const nextView: MobileView = { tab: 'shelf', sub };
-                  setStack([nextView]);
-                  scheduleScrollRestore(nextView, 1);
+                  scheduleScrollRestore('shelf', nextView, 1);
+                  setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
                 }}
-                onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
-                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 onOpenCert={setCertTarget}
               />
             )}
@@ -803,9 +853,11 @@ export function MobileShell() {
               <MobileAlbumView
                 mode="local"
                 localAlbumId={currentView.id}
-                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                onOpenCatalogArtist={(provider, id) =>
-                  pushView({ tab: 'artist_catalog', provider, id })
+                seed={currentView.seed}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                onOpenCatalogArtist={(provider, id, seed) =>
+                  pushView({ tab: 'artist_catalog', provider, id, seed })
                 }
                 onOpenPicker={setPickerJob}
                 onOpenCert={setCertTarget}
@@ -818,9 +870,11 @@ export function MobileShell() {
                 catalogProvider={currentView.provider}
                 catalogId={currentView.id}
                 localAlbumId={currentView.localAlbumId ?? undefined}
-                onOpenLocalArtist={(id) => pushView({ tab: 'artist_local', id })}
-                onOpenCatalogArtist={(provider, id) =>
-                  pushView({ tab: 'artist_catalog', provider, id })
+                seed={currentView.seed}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                onOpenCatalogArtist={(provider, id, seed) =>
+                  pushView({ tab: 'artist_catalog', provider, id, seed })
                 }
                 onOpenPicker={setPickerJob}
                 onOpenCert={setCertTarget}
@@ -832,6 +886,7 @@ export function MobileShell() {
                 mode="offline"
                 catalogProvider={currentView.provider}
                 catalogId={currentView.id}
+                seed={currentView.seed}
                 onOpenPicker={setPickerJob}
                 onOpenCert={setCertTarget}
                 onRegisterHeaderAction={setHeaderAction}
@@ -841,9 +896,10 @@ export function MobileShell() {
               <MobileArtistView
                 mode="local"
                 localArtistId={currentView.id}
-                onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                seed={currentView.seed}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
                 onOpenCert={setCertTarget}
                 onRegisterHeaderAction={setHeaderAction}
@@ -854,9 +910,10 @@ export function MobileShell() {
                 mode="catalog"
                 catalogProvider={currentView.provider}
                 catalogId={currentView.id}
-                onOpenLocalAlbum={(id) => pushView({ tab: 'album_local', id })}
-                onOpenCatalogAlbum={(provider, id, localAlbumId) =>
-                  pushView({ tab: 'album_catalog', provider, id, localAlbumId })
+                seed={currentView.seed}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
                 onOpenCert={setCertTarget}
                 onRegisterHeaderAction={setHeaderAction}

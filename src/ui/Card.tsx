@@ -55,7 +55,7 @@ export interface HighlightCardProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * PD1 Home Highlights Hero Card (`--r-xl: 20px`, uniform `16px` padding, `.pd-highlight-card`)
+ * PD1 Home Highlights Hero Card (`--r-lg: 16px`, borderless cover-tinted tonal card, `.pd-highlight-card`)
  */
 export function HighlightCard({
   eyebrow,
@@ -72,12 +72,12 @@ export function HighlightCard({
   return (
     <div
       style={{
-        borderRadius: 'var(--r-xl)',
+        borderRadius: 'var(--r-lg)',
         padding: '16px',
         background: gradient,
         ...style,
       }}
-      className={`pd-highlight-card relative flex min-h-[212px] flex-col justify-between overflow-hidden text-white ${className}`}
+      className={`pd-highlight-card relative flex min-h-[176px] flex-col justify-between overflow-hidden text-white ${className}`}
       {...rest}
     >
       {artwork && (
@@ -91,10 +91,10 @@ export function HighlightCard({
             style={{ backgroundColor: accentDot }}
           />
         )}
-        <span className="pd-micro text-white/85">{eyebrow}</span>
+        <span className="pd-micro text-white/75">{eyebrow}</span>
       </div>
 
-      <div className="relative z-10 mt-auto pt-8">
+      <div className="relative z-10 mt-auto pt-6">
         <h3 className="pd-display-md text-white truncate">{title}</h3>
         {subtitle && <p className="pd-caption mt-1 text-white/80 truncate">{subtitle}</p>}
         {action && <div className="mt-3">{action}</div>}
