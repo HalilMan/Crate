@@ -446,7 +446,7 @@ export function MobileShelfTab({
       lossyTracks: rawLossyTracks,
       dismissedIds: dismissedMasteringIds,
       filter: effectiveLabFilter,
-      query: filter,
+      query: '',
     });
     const sortedFlat = [...built.flatItems].sort((a, b) => {
       if (labSort === 'title') {
@@ -558,8 +558,9 @@ export function MobileShelfTab({
   };
 
   return (
-    <div {...ptr.handlers} className="space-y-5">
+    <div {...ptr.handlers}>
       <PullToRefreshIndicator state={ptr} />
+      <div className="space-y-4">
 
       {/* Uniform 44px controls — all 4 tabs fit inside 360px with zero scroll or truncation */}
       <div className="space-y-2.5">
@@ -577,71 +578,73 @@ export function MobileShelfTab({
           ]}
         />
 
-        <div className="flex w-full min-w-0 items-center gap-2">
-          <SearchInput
-            size="lg"
-            value={filter}
-            onValueChange={setFilter}
-            placeholder={filterPlaceholder}
-            wrapperClassName="min-w-0 flex-1"
-          />
-          <div
-            style={{
-              height: 'var(--pd-h-lg)',
-              borderRadius: 'var(--r-pill)',
-              backgroundColor: 'var(--pd-surface-2)',
-              boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-            }}
-            className="inline-flex shrink-0 items-center overflow-hidden"
-          >
-            <button
-              type="button"
-              aria-label="Sort and filter"
-              aria-pressed={hasActiveFilter}
-              onClick={() => setFilterSheetOpen(true)}
+        {sub !== 'lab' && (
+          <div className="flex w-full min-w-0 items-center gap-2">
+            <SearchInput
+              size="lg"
+              value={filter}
+              onValueChange={setFilter}
+              placeholder={filterPlaceholder}
+              wrapperClassName="min-w-0 flex-1"
+            />
+            <div
               style={{
-                backgroundColor: hasActiveFilter ? 'var(--pd-accent-soft)' : 'transparent',
-                color: hasActiveFilter ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                height: 'var(--pd-h-lg)',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'var(--pd-surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
               }}
-              className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
+              className="inline-flex shrink-0 items-center overflow-hidden"
             >
-              <Icon name="tune" size={20} filled={hasActiveFilter} />
-            </button>
-            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
-            {supportsLayoutToggle ? (
               <button
                 type="button"
-                aria-label={libraryLayout === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
-                aria-pressed={libraryLayout === 'list'}
-                onClick={() => setLibraryLayout(libraryLayout === 'grid' ? 'list' : 'grid')}
-                className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
+                aria-label="Sort and filter"
+                aria-pressed={hasActiveFilter}
+                onClick={() => setFilterSheetOpen(true)}
+                style={{
+                  backgroundColor: hasActiveFilter ? 'var(--pd-accent-soft)' : 'transparent',
+                  color: hasActiveFilter ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
               >
-                <Icon
-                  name={libraryLayout === 'grid' ? 'view_list' : 'grid_view'}
-                  size={20}
-                />
+                <Icon name="tune" size={20} filled={hasActiveFilter} />
               </button>
-            ) : (
-              <button
-                type="button"
-                aria-label={sub === 'wanted' ? 'Scan wanted tracks' : 'Refresh library'}
-                disabled={sub === 'wanted' && scanMissingMut.isPending}
-                onClick={() => void handleRefresh()}
-                className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] disabled:opacity-50"
-              >
-                <Icon
-                  name="refresh"
-                  size={20}
-                  className={
-                    albumsFetching || artistsFetching || scanMissingMut.isPending
-                      ? 'animate-spin'
-                      : ''
-                  }
-                />
-              </button>
-            )}
+              <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
+              {supportsLayoutToggle ? (
+                <button
+                  type="button"
+                  aria-label={libraryLayout === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+                  aria-pressed={libraryLayout === 'list'}
+                  onClick={() => setLibraryLayout(libraryLayout === 'grid' ? 'list' : 'grid')}
+                  className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
+                >
+                  <Icon
+                    name={libraryLayout === 'grid' ? 'view_list' : 'grid_view'}
+                    size={20}
+                  />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={sub === 'wanted' ? 'Scan wanted tracks' : 'Refresh library'}
+                  disabled={sub === 'wanted' && scanMissingMut.isPending}
+                  onClick={() => void handleRefresh()}
+                  className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] disabled:opacity-50"
+                >
+                  <Icon
+                    name="refresh"
+                    size={20}
+                    className={
+                      albumsFetching || artistsFetching || scanMissingMut.isPending
+                        ? 'animate-spin'
+                        : ''
+                    }
+                  />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {!isOnline && (
@@ -1070,10 +1073,11 @@ export function MobileShelfTab({
       )}
 
       {isOnline && sub === 'lab' && (
-        <div className="space-y-4">
-          {/* 1. Compact Proportional Library Health Strip */}
+        <div className="space-y-3">
+          {/* 1. Compact Collapsible Library Health Strip (starts collapsed, tap to expand) */}
           <MasteringHealthStrip
             compact
+            collapsible
             hiresCount={audit?.verified_hires_count ?? 0}
             cdCount={audit?.verified_cd_count ?? 0}
             lossyCount={masteringData.activeLossyCount}
@@ -1082,138 +1086,99 @@ export function MobileShelfTab({
             onSelectFilter={setLabFilter}
           />
 
-          {/* 2. Compact Filter Pills + By Album / Flat Tracks 2-Icon Toggle (>= 44px touch targets, zero truncation at 360px) */}
-          <div className="flex w-full min-w-0 items-center gap-2">
-            <Segmented<MasteringFilter>
+          {/* 2. Standard Filter Segmented */}
+          <Segmented<MasteringFilter>
+            size="lg"
+            fullWidth
+            value={effectiveLabFilter}
+            onChange={setLabFilter}
+            className="[&>button]:px-2 [&>button]:text-[13px]"
+            options={[
+              { value: 'suspect', label: 'Suspect' },
+              { value: 'lossy', label: 'Lossy' },
+              { value: 'all', label: 'All' },
+            ]}
+          />
+
+          {/* 3. Standard 2-Icon View Segmented + Compact Audit / Upgrade Actions (>= 44px, zero truncation at 360px) */}
+          <div className="flex w-full min-w-0 flex-nowrap items-center gap-2">
+            <Segmented<MasteringViewMode>
               size="lg"
-              fullWidth
-              value={effectiveLabFilter}
-              onChange={setLabFilter}
-              className="min-w-0 flex-1 [&>button]:px-2 [&>button]:text-[12.5px]"
+              aria-label="Mastering view mode"
+              value={labViewMode}
+              onChange={setLabViewMode}
+              className="shrink-0 [&>button]:min-w-[44px]"
               options={[
-                { value: 'suspect', label: 'Suspect' },
-                { value: 'lossy', label: 'Lossy' },
-                { value: 'all', label: 'All' },
+                { value: 'album', icon: 'album', ariaLabel: 'By Album' },
+                { value: 'tracks', icon: 'format_list_bulleted', ariaLabel: 'Flat Tracks' },
               ]}
             />
 
-            <div
-              role="group"
-              aria-label="Mastering view mode"
-              style={{
-                height: 'var(--pd-h-lg)',
-                borderRadius: 'var(--r-pill)',
-                backgroundColor: 'var(--pd-surface-2)',
-                boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-              }}
-              className="inline-flex shrink-0 items-center overflow-hidden"
-            >
-              {(
-                [
-                  { value: 'album' as MasteringViewMode, icon: 'album', label: 'By Album' },
-                  {
-                    value: 'tracks' as MasteringViewMode,
-                    icon: 'format_list_bulleted',
-                    label: 'Flat Tracks',
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = labViewMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-label={opt.label}
-                    aria-pressed={active}
-                    onClick={() => setLabViewMode(opt.value)}
-                    style={{
-                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'transparent',
-                      color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                    }}
-                    className="pd-press inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center transition-colors"
-                  >
-                    <Icon name={opt.icon} size={20} filled={active} />
-                  </button>
-                );
-              })}
-            </div>
+            {unverifiedFlacCount > 0 && (
+              <Button
+                size="lg"
+                variant="primary"
+                icon="graphic_eq"
+                aria-label={`Audit ${unverifiedFlacCount} unverified tracks`}
+                loading={batchAuditMut.isPending}
+                onClick={() => batchAuditMut.mutate()}
+                style={{ paddingLeft: '10px', paddingRight: '10px', fontSize: '13px' }}
+                className="min-w-0 flex-1 whitespace-nowrap"
+              >
+                {masteringData.activeLossyCount > 0 ? 'Audit' : `Audit (${unverifiedFlacCount})`}
+              </Button>
+            )}
+            {masteringData.activeLossyCount > 0 && (
+              <Button
+                size="lg"
+                variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
+                icon="upgrade"
+                aria-label={`Upgrade ${masteringData.activeLossyCount} lossy tracks`}
+                loading={enqueueMut.isPending}
+                onClick={() => {
+                  hapticMedium();
+                  const allLossy = rawLossyTracks.filter((tr) => !dismissedMasteringIds[tr.id]);
+                  if (allLossy.length === 0) return;
+                  enqueueMut.mutate({
+                    items: allLossy.map((tr) => ({
+                      target_artist: tr.artist_name,
+                      target_album: tr.album_title,
+                      target_track: tr.title,
+                      target_track_number: tr.track_number,
+                      target_disc_number: tr.disc_number,
+                      target_duration_ms: tr.duration_ms,
+                      target_isrc: tr.isrc,
+                      replace_local_track_id: tr.id,
+                    })),
+                    toastTitle: `Queued ${allLossy.length} lossless upgrades`,
+                    toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
+                  });
+                }}
+                style={{ paddingLeft: '10px', paddingRight: '10px', fontSize: '13px' }}
+                className="min-w-0 flex-1 whitespace-nowrap"
+              >
+                {unverifiedFlacCount > 0 ? 'Upgrade' : `Upgrade (${masteringData.activeLossyCount})`}
+              </Button>
+            )}
           </div>
-
-          {/* 3. Single-row Mastering Actions (at most ONE primary --pd-accent CTA) */}
-          {(unverifiedFlacCount > 0 || masteringData.activeLossyCount > 0) && (
-            <div className="flex flex-nowrap items-center gap-2">
-              {unverifiedFlacCount > 0 && (
-                <Button
-                  size="lg"
-                  variant="primary"
-                  icon="graphic_eq"
-                  loading={batchAuditMut.isPending}
-                  onClick={() => batchAuditMut.mutate()}
-                  style={{ paddingLeft: '14px', paddingRight: '14px', fontSize: '13px' }}
-                  className="min-w-0 flex-1 whitespace-nowrap"
-                >
-                  Audit unverified ({unverifiedFlacCount})
-                </Button>
-              )}
-              {masteringData.activeLossyCount > 0 && (
-                <Button
-                  size="lg"
-                  variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
-                  icon="upgrade"
-                  loading={enqueueMut.isPending}
-                  onClick={() => {
-                    hapticMedium();
-                    const allLossy = rawLossyTracks.filter((tr) => !dismissedMasteringIds[tr.id]);
-                    if (allLossy.length === 0) return;
-                    enqueueMut.mutate({
-                      items: allLossy.map((tr) => ({
-                        target_artist: tr.artist_name,
-                        target_album: tr.album_title,
-                        target_track: tr.title,
-                        target_track_number: tr.track_number,
-                        target_disc_number: tr.disc_number,
-                        target_duration_ms: tr.duration_ms,
-                        target_isrc: tr.isrc,
-                        replace_local_track_id: tr.id,
-                      })),
-                      toastTitle: `Queued ${allLossy.length} lossless upgrades`,
-                      toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
-                    });
-                  }}
-                  style={{ paddingLeft: '14px', paddingRight: '14px', fontSize: '13px' }}
-                  className={
-                    unverifiedFlacCount > 0
-                      ? 'shrink-0 whitespace-nowrap'
-                      : 'min-w-0 flex-1 whitespace-nowrap'
-                  }
-                >
-                  Upgrade ({masteringData.activeLossyCount})
-                </Button>
-              )}
-            </div>
-          )}
 
           {/* 4. Issue List: Grouped By Album (default) or Flat Tracks */}
           {masteringData.flatItems.length === 0 ? (
             <EmptyState
               icon="verified"
               title={
-                q
-                  ? 'No matching tracks'
-                  : effectiveLabFilter === 'suspect'
-                    ? 'No suspect files flagged'
-                    : effectiveLabFilter === 'lossy'
-                      ? 'All tracks lossless'
-                      : 'Your library looks clean'
+                effectiveLabFilter === 'suspect'
+                  ? 'No suspect files flagged'
+                  : effectiveLabFilter === 'lossy'
+                    ? 'All tracks lossless'
+                    : 'Your library looks clean'
               }
               description={
-                q
-                  ? 'Try clearing your search filter.'
-                  : effectiveLabFilter === 'suspect'
-                    ? 'Every audited lossless track passed spectral verification.'
-                    : effectiveLabFilter === 'lossy'
-                      ? 'No lossy tracks left to upgrade.'
-                      : 'No suspect rips or lossy tracks waiting for attention.'
+                effectiveLabFilter === 'suspect'
+                  ? 'Every audited lossless track passed spectral verification.'
+                  : effectiveLabFilter === 'lossy'
+                    ? 'No lossy tracks left to upgrade.'
+                    : 'No suspect rips or lossy tracks waiting for attention.'
               }
             />
           ) : labViewMode === 'album' ? (
@@ -1721,6 +1686,7 @@ export function MobileShelfTab({
             : []
         }
       />
+      </div>
     </div>
   );
 }

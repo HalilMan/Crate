@@ -698,8 +698,9 @@ export function MobileDeskTab({
   const showSoulseekWarning = isOnline && Boolean(slskd?.paused_by_user);
 
   return (
-    <div {...ptr.handlers} className="space-y-6">
+    <div {...ptr.handlers}>
       <PullToRefreshIndicator state={ptr} />
+      <div className="space-y-6">
 
       {/* Warning-only Soulseek paused banner (never shown when healthy) */}
       {showSoulseekWarning && (
@@ -1528,6 +1529,7 @@ export function MobileDeskTab({
             })}
         </>
       )}
+      </div>
     </div>
   );
 }

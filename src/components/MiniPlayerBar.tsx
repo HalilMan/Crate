@@ -741,6 +741,7 @@ export function MiniPlayerBar({
   const swipeTouchRef = useRef<{
     startX: number;
     startY: number;
+    startTime: number;
     axis: 'none' | 'x' | 'y';
     moved: boolean;
   } | null>(null);
@@ -1433,7 +1434,13 @@ export function MiniPlayerBar({
       const t = e.touches[0];
       if (!t) return;
       suppressTapRef.current = false;
-      swipeTouchRef.current = { startX: t.clientX, startY: t.clientY, axis: 'none', moved: false };
+      swipeTouchRef.current = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startTime: Date.now(),
+        axis: 'none',
+        moved: false,
+      };
       setSwiping(true);
     };
 
@@ -1455,8 +1462,11 @@ export function MiniPlayerBar({
         const next = { x: Math.max(-96, Math.min(96, rawDx)), y: 0 };
         swipeOffsetRef.current = next;
         setSwipeOffset(next);
-      } else if (cur.axis === 'y' && rawDy > 0) {
-        const next = { x: 0, y: Math.min(84, rawDy) };
+      } else if (cur.axis === 'y') {
+        const next = {
+          x: 0,
+          y: rawDy > 0 ? Math.min(84, rawDy) : Math.max(-56, rawDy * 0.72),
+        };
         swipeOffsetRef.current = next;
         setSwipeOffset(next);
       }
@@ -1477,8 +1487,14 @@ export function MiniPlayerBar({
         } else if (latestOffset.x > 48) {
           handlePrev();
         }
-      } else if (cur?.axis === 'y' && latestOffset.y > 44) {
-        stop();
+      } else if (cur?.axis === 'y') {
+        const elapsed = Math.max(1, Date.now() - cur.startTime);
+        const upVelocity = -latestOffset.y / elapsed;
+        if (latestOffset.y > 44) {
+          stop();
+        } else if (latestOffset.y < -28 || (latestOffset.y < -14 && upVelocity > 0.35)) {
+          onExpand?.();
+        }
       }
       setSwipeOffset({ x: 0, y: 0 });
     };
@@ -1524,7 +1540,7 @@ export function MiniPlayerBar({
           }}
           className={`pd-glass ${
             closing ? 'pd-mini-out pointer-events-none' : 'pd-pop-in pointer-events-auto'
-          } relative flex w-full max-w-lg items-center gap-2.5 overflow-hidden`}
+          } relative flex w-full max-w-lg touch-none items-center gap-2.5 overflow-hidden`}
         >
           <button
             type="button"

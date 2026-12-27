@@ -733,7 +733,7 @@ export function MobileShell() {
         style={{
           paddingLeft: 'var(--p1a-gutter)',
           paddingRight: 'var(--p1a-gutter)',
-          paddingTop: isDetailView ? '0px' : '12px',
+          paddingTop: isDetailView ? '0px' : '6px',
           paddingBottom:
             'calc(var(--p1a-nav-h) + var(--p1a-safe-bottom) + var(--p1a-mini-offset, 0px) + 20px)',
         }}

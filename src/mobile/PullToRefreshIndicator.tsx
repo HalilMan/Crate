@@ -21,13 +21,15 @@ export function PullToRefreshIndicator({ state }: { state: PullToRefreshState })
       aria-hidden={!visible}
       style={{
         height: `${heightPx}px`,
+        margin: 0,
+        marginBottom: visible ? '8px' : '0px',
         opacity,
         transition:
           state.pullDist > 0 && !state.refreshing
             ? 'none'
             : reduceMotion
-              ? 'opacity 100ms ease-out, height 100ms ease-out'
-              : 'height 220ms var(--pd-ease-decel), opacity 180ms var(--pd-ease-decel)',
+              ? 'opacity 100ms ease-out, height 100ms ease-out, margin-bottom 100ms ease-out'
+              : 'height 220ms var(--pd-ease-decel), margin-bottom 220ms var(--pd-ease-decel), opacity 180ms var(--pd-ease-decel)',
       }}
       className="pointer-events-none flex items-center justify-center overflow-hidden"
     >

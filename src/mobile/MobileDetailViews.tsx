@@ -134,12 +134,13 @@ function MobileLongPressTrackRow({
           ? 'var(--pd-surface-2)'
           : active
             ? 'color-mix(in srgb, var(--pd-accent-soft) 45%, transparent)'
-            : undefined,
+            : 'transparent',
+        transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 px-2 transition-colors ${
-        pressing || active ? 'rounded-[12px]' : ''
-      } ${muted ? 'opacity-70' : ''}`}
+      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 rounded-[12px] px-2 ${
+        muted ? 'opacity-70' : ''
+      }`}
     >
       <button
         type="button"
@@ -148,10 +149,8 @@ function MobileLongPressTrackRow({
           if (consumeLongPress()) return;
           if (canPlay && onTap) onTap();
         }}
-        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 py-2.5 text-left transition-colors ${
-          canPlay
-            ? 'cursor-pointer active:rounded-[12px] active:bg-[var(--pd-surface-2)]/70'
-            : 'cursor-default'
+        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 rounded-[12px] py-2.5 text-left focus:outline-none ${
+          canPlay ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
         <div className="pd-caption pd-tabular flex w-7 shrink-0 items-center justify-center text-[var(--pd-ink-3)]">
@@ -256,6 +255,8 @@ export function MobileAlbumView({
     queryKey: ['library', 'album', localAlbumId],
     queryFn: () => api.getAlbumDetail(localAlbumId!),
     enabled: !!localAlbumId && isOnline,
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
   });
 
   const resolvedProvider =
@@ -308,22 +309,32 @@ export function MobileAlbumView({
     },
   });
 
+  const isOfflineAlbum = mode === 'offline' || pcStatus === 'offline';
   const catalogQuery = useQuery({
-    queryKey: [
-      'catalog',
-      'album',
-      mode === 'offline' || !isOnline ? 'offline' : 'pc',
-      resolvedProvider?.trim().toLowerCase(),
-      resolvedId?.trim().toLowerCase(),
-      localAlbumId ?? null,
-    ],
+    queryKey: isOfflineAlbum
+      ? [
+          'catalog',
+          'album',
+          'offline',
+          resolvedProvider?.trim().toLowerCase(),
+          resolvedId?.trim().toLowerCase(),
+          localAlbumId ?? null,
+        ]
+      : [
+          'catalog',
+          'album',
+          resolvedProvider?.trim().toLowerCase(),
+          resolvedId?.trim().toLowerCase(),
+          localAlbumId ?? null,
+        ],
     queryFn: () =>
-      mode === 'offline' || !isOnline
+      isOfflineAlbum
         ? getPublicAlbumOffline(resolvedProvider!, resolvedId!)
         : api.getCatalogAlbum(resolvedProvider!, resolvedId!, localAlbumId),
-    enabled: !!resolvedProvider && !!resolvedId,
+    enabled: Boolean(resolvedProvider && resolvedId && (isOnline || isOfflineAlbum)),
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
+    retry: 1,
   });
 
   const fixCoverMut = useMutation({
@@ -365,6 +376,8 @@ export function MobileAlbumView({
     queryKey: ['library', 'album-pairs', effectiveLocalId],
     queryFn: () => api.getAlbumPairs(effectiveLocalId!),
     enabled: Boolean(effectiveLocalId && isOnline),
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
   });
 
   const addPairMut = useMutation({
@@ -436,12 +449,13 @@ export function MobileAlbumView({
   const coverFallback = effectiveLocalId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
   const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const albumDetailSettled = !localQuery.isLoading && !catalogQuery.isLoading;
   const albumLiveCover = useLiveMedia({
     kind: 'album',
     localAlbumId: effectiveLocalId,
     artist: artistName || null,
     album: title && title !== 'Album' ? title : null,
-    enabled: Boolean(isOnline && artistName && title && title !== 'Album'),
+    enabled: Boolean(isOnline && albumDetailSettled && artistName && title && title !== 'Album'),
   });
   const [liveCoverFailed, setLiveCoverFailed] = useState(false);
   useEffect(() => {
@@ -1732,10 +1746,14 @@ export function MobileArtistView({
   } | null>(null);
   const filterPillsRail = useElasticRail({ fadePx: 18 });
 
+  const pcOnline = useConnectionStore((s) => s.pcStatus === 'online');
+
   const localDirectQuery = useQuery({
     queryKey: ['library', 'artist', localArtistId],
     queryFn: () => api.getArtistDetail(localArtistId!),
-    enabled: !!localArtistId,
+    enabled: Boolean(localArtistId && pcOnline),
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
   });
 
   const directProvider =
@@ -1793,7 +1811,9 @@ export function MobileArtistView({
   const localFromCatalogQuery = useQuery({
     queryKey: ['library', 'artist', effectiveLocalId],
     queryFn: () => api.getArtistDetail(effectiveLocalId!),
-    enabled: !localArtistId && !!effectiveLocalId,
+    enabled: !localArtistId && Boolean(effectiveLocalId && pcOnline),
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
   });
 
   const localData = localDirectQuery.data ?? localFromCatalogQuery.data;
@@ -1820,7 +1840,9 @@ export function MobileArtistView({
           return (a.track_number ?? 999) - (b.track_number ?? 999);
         });
     },
-    enabled: Boolean(effectiveLocalId && artistName && artistName !== 'Artist'),
+    enabled: Boolean(effectiveLocalId && pcOnline && artistName && artistName !== 'Artist'),
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
   });
 
   const localSongs = songsQuery.data ?? [];
@@ -1889,11 +1911,13 @@ export function MobileArtistView({
     : null;
   const headerArt = headerArtPrimary ?? headerArtFallback;
   const ambientRgb = useAmbientArtworkColor(headerArt);
+  const artistDetailSettled =
+    !localDirectQuery.isLoading && !catalogQuery.isLoading && !localFromCatalogQuery.isLoading;
   const artistBanner = useLiveMedia({
     kind: 'artist',
     localArtistId: effectiveLocalId,
     artist: artistName,
-    enabled: Boolean(artistName && artistName !== 'Artist'),
+    enabled: Boolean(pcOnline && artistDetailSettled && artistName && artistName !== 'Artist'),
   });
   const [bannerFailed, setBannerFailed] = useState(false);
 

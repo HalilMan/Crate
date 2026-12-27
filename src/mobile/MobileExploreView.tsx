@@ -256,8 +256,9 @@ export function MobileExploreView({
   );
 
   return (
-    <div {...ptr.handlers} className="space-y-7 pb-4">
+    <div {...ptr.handlers}>
       <PullToRefreshIndicator state={ptr} />
+      <div className="space-y-7 pb-4">
 
       {/* Subtitle + Refresh strip */}
       <div className="flex items-center justify-between gap-2">
@@ -384,6 +385,7 @@ export function MobileExploreView({
           )}
         </>
       )}
+      </div>
     </div>
   );
 }

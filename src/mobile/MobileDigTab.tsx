@@ -18,6 +18,7 @@ import {
   useLiveDownloadJobs,
 } from '../state/downloadsUi';
 import { searchPublicCatalogOffline, useOfflineQueueStore } from '../state/offlineQueue';
+import { useMobileSearchStore } from '../state/mobileSearch';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import {
   Badge,
@@ -37,12 +38,6 @@ import { MobileSheet } from './MobileSheet';
 import { MobileActionSheet, type MobileActionSheetItem } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
 import { useLongPress } from './useLongPress';
-
-type CatalogSectionFilter = 'all' | 'artists' | 'albums' | 'tracks';
-type CatalogReleaseFilter = 'all' | 'album' | 'single_ep';
-type CatalogSort = 'relevance' | 'newest' | 'title';
-type PeerCodecFilter = 'all' | 'flac' | 'hires' | 'lossy';
-type PeerSort = 'best' | 'speed' | 'size';
 
 function ArtistAvatar({
   src,
@@ -191,10 +186,11 @@ function DigLongPressRow({
         onTap?.();
       }}
       style={{
-        backgroundColor: pressing ? 'var(--pd-surface-2)' : undefined,
+        backgroundColor: pressing ? 'var(--pd-surface-2)' : 'transparent',
+        transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className={`${className} select-none transition-colors`}
+      className={`${className} rounded-[12px] select-none`}
     >
       {children}
     </div>
@@ -391,21 +387,35 @@ export function MobileDigTab({
   const enqueueOffline = useOfflineQueueStore((s) => s.enqueueOffline);
   const { data: jobs = [] } = useLiveDownloadJobs();
 
-  const [mode, setMode] = useState<'catalog' | 'peers'>('catalog');
-  const [input, setInput] = useState('');
-  const [submitted, setSubmitted] = useState('');
+  const mode = useMobileSearchStore((s) => s.mode);
+  const setMode = useMobileSearchStore((s) => s.setMode);
+  const input = useMobileSearchStore((s) => s.input);
+  const setInput = useMobileSearchStore((s) => s.setInput);
+  const submitted = useMobileSearchStore((s) => s.submitted);
+  const setSubmitted = useMobileSearchStore((s) => s.setSubmitted);
   const [recentSearches, setRecentSearches] = useState<string[]>(loadRecentSearches);
   const [playlistOpen, setPlaylistOpen] = useState(false);
-  const [digLayout, setDigLayout] = useState<'grid' | 'list'>('grid');
+  const digLayout = useMobileSearchStore((s) => s.digLayout);
+  const setDigLayout = useMobileSearchStore((s) => s.setDigLayout);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [catalogSection, setCatalogSection] = useState<CatalogSectionFilter>('all');
-  const [catalogReleaseType, setCatalogReleaseType] = useState<CatalogReleaseFilter>('all');
-  const [catalogSort, setCatalogSort] = useState<CatalogSort>('relevance');
-  const [peerCodec, setPeerCodec] = useState<PeerCodecFilter>('all');
-  const [peerOpenOnly, setPeerOpenOnly] = useState(false);
-  const [peerMinSpeedKbps, setPeerMinSpeedKbps] = useState<0 | 500 | 1000 | 5000>(0);
-  const [peerFolderMatch, setPeerFolderMatch] = useState('');
-  const [peerSort, setPeerSort] = useState<PeerSort>('best');
+  const catalogSection = useMobileSearchStore((s) => s.catalogSection);
+  const setCatalogSection = useMobileSearchStore((s) => s.setCatalogSection);
+  const catalogReleaseType = useMobileSearchStore((s) => s.catalogReleaseType);
+  const setCatalogReleaseType = useMobileSearchStore((s) => s.setCatalogReleaseType);
+  const catalogSort = useMobileSearchStore((s) => s.catalogSort);
+  const setCatalogSort = useMobileSearchStore((s) => s.setCatalogSort);
+  const peerCodec = useMobileSearchStore((s) => s.peerCodec);
+  const setPeerCodec = useMobileSearchStore((s) => s.setPeerCodec);
+  const peerOpenOnly = useMobileSearchStore((s) => s.peerOpenOnly);
+  const setPeerOpenOnly = useMobileSearchStore((s) => s.setPeerOpenOnly);
+  const peerMinSpeedKbps = useMobileSearchStore((s) => s.peerMinSpeedKbps);
+  const setPeerMinSpeedKbps = useMobileSearchStore((s) => s.setPeerMinSpeedKbps);
+  const peerFolderMatch = useMobileSearchStore((s) => s.peerFolderMatch);
+  const setPeerFolderMatch = useMobileSearchStore((s) => s.setPeerFolderMatch);
+  const peerSort = useMobileSearchStore((s) => s.peerSort);
+  const setPeerSort = useMobileSearchStore((s) => s.setPeerSort);
+  const peerResponse = useMobileSearchStore((s) => s.peerResponse);
+  const setPeerResponse = useMobileSearchStore((s) => s.setPeerResponse);
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
     subtitle?: string;
@@ -459,18 +469,29 @@ export function MobileDigTab({
   );
   const radarReleases = radar?.releases ?? [];
 
+  const isOffline = pcStatus === 'offline';
+  const normalizedSubmitted = submitted.trim().toLowerCase();
   const catalogQuery = useQuery({
-    queryKey: ['catalog', 'search', isOnline ? 'pc' : 'offline', submitted.trim().toLowerCase()],
+    queryKey: isOffline
+      ? ['catalog', 'search', 'offline', normalizedSubmitted]
+      : ['catalog', 'search', normalizedSubmitted],
     queryFn: () =>
-      isOnline ? api.searchCatalog(submitted) : searchPublicCatalogOffline(submitted),
-    enabled: effectiveMode === 'catalog' && submitted.trim().length > 0,
+      isOffline ? searchPublicCatalogOffline(submitted) : api.searchCatalog(submitted),
+    enabled:
+      effectiveMode === 'catalog' &&
+      normalizedSubmitted.length > 0 &&
+      (isOnline || isOffline),
     staleTime: 10 * 60 * 1000,
     gcTime: 30 * 60 * 1000,
   });
 
   const peerSearchMut = useMutation({
     mutationFn: (q: string) => api.searchSoulseekDirect(q),
+    onSuccess: (res) => {
+      setPeerResponse(res);
+    },
   });
+  const activePeerData = peerSearchMut.data ?? peerResponse;
 
   const runSearchTerm = (term: string, targetMode: 'catalog' | 'peers' = effectiveMode) => {
     const trimmed = term.trim();
@@ -558,7 +579,7 @@ export function MobileDigTab({
   ) => {
     if (!isOnline) return;
     if (artistId) {
-      onOpenCatalogArtist(provider, artistId);
+      onOpenCatalogArtist(provider, artistId, artistName ? { name: artistName } : undefined);
       return;
     }
     const clean = (artistName ?? '').trim();
@@ -567,9 +588,12 @@ export function MobileDigTab({
       .resolveCatalogArtistByName(clean)
       .then((match) => {
         if (match?.local_artist_id && onOpenLocalArtist) {
-          onOpenLocalArtist(match.local_artist_id);
+          onOpenLocalArtist(match.local_artist_id, { name: match.name || clean });
         } else if (match) {
-          onOpenCatalogArtist(match.provider, match.id);
+          onOpenCatalogArtist(match.provider, match.id, {
+            name: match.name || clean,
+            imageUrl: match.image_url,
+          });
         } else {
           pushToast({ title: 'Artist not found', subtitle: clean, tone: 'error' });
         }
@@ -638,7 +662,7 @@ export function MobileDigTab({
   }, [data?.tracks, catalogSort]);
 
   const filteredCandidates = useMemo(() => {
-    const raw = peerSearchMut.data?.candidates ?? [];
+    const raw = activePeerData?.candidates ?? [];
     const folderQ = peerFolderMatch.trim().toLowerCase();
     const minSpeedBps = peerMinSpeedKbps * 1024;
     const kept = raw.filter((c) => {
@@ -666,7 +690,7 @@ export function MobileDigTab({
     });
     return sorted;
   }, [
-    peerSearchMut.data?.candidates,
+    activePeerData?.candidates,
     peerCodec,
     peerOpenOnly,
     peerMinSpeedKbps,
@@ -807,7 +831,7 @@ export function MobileDigTab({
         {(hasActiveFilter ||
           (effectiveMode === 'catalog' && Boolean(submitted.trim())) ||
           (effectiveMode === 'peers' &&
-            Boolean(peerSearchMut.data || peerSearchMut.isPending || submitted.trim()))) && (
+            Boolean(activePeerData || peerSearchMut.isPending || submitted.trim()))) && (
           <div
             ref={filterPillsRail.railRef}
             {...filterPillsRail.railHandlers}
@@ -1008,7 +1032,14 @@ export function MobileDigTab({
                     <button
                       key={`${rel.provider}-${rel.id}`}
                       type="button"
-                      onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                      onClick={() =>
+                        onOpenCatalogAlbum(rel.provider, rel.id, null, {
+                          title: rel.title,
+                          artistName: rel.artist_name,
+                          coverUrl: rel.cover_url,
+                          year: rel.release_date ? rel.release_date.slice(0, 4) : null,
+                        })
+                      }
                       className="pd-press flex min-h-[58px] w-full items-center gap-3 py-2 text-left"
                     >
                       <CoverImage
@@ -1030,7 +1061,14 @@ export function MobileDigTab({
                     <button
                       key={`${rel.provider}-${rel.id}`}
                       type="button"
-                      onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
+                      onClick={() =>
+                        onOpenCatalogAlbum(rel.provider, rel.id, null, {
+                          title: rel.title,
+                          artistName: rel.artist_name,
+                          coverUrl: rel.cover_url,
+                          year: rel.release_date ? rel.release_date.slice(0, 4) : null,
+                        })
+                      }
                       className="pd-press min-w-0 text-left"
                     >
                       <div className="relative aspect-square w-full">
@@ -1504,10 +1542,18 @@ export function MobileDigTab({
                         actions.push({
                           label: 'Open Album',
                           icon: 'album',
-                          onSelect: () =>
-                            isOnline
-                              ? onOpenCatalogAlbum(tr.provider, tr.album_id)
-                              : onOpenOfflineAlbum(tr.provider, tr.album_id),
+                          onSelect: () => {
+                            const seed: AlbumDetailSeed = {
+                              title: tr.album_title,
+                              artistName: tr.artist_name,
+                              coverUrl: tr.cover_url,
+                            };
+                            if (isOnline) {
+                              onOpenCatalogAlbum(tr.provider, tr.album_id, null, seed);
+                            } else {
+                              onOpenOfflineAlbum(tr.provider, tr.album_id, seed);
+                            }
+                          },
                         });
                       }
                       if (isOnline && tr.artist_name) {
@@ -1532,7 +1578,7 @@ export function MobileDigTab({
                         onTap={canPlay ? () => playCatalogTrack(tr) : undefined}
                         onLongPress={openRowMenu}
                         className={`flex min-h-[58px] items-center gap-2.5 py-2 ${
-                          canPlay ? 'cursor-pointer active:bg-[var(--pd-surface-2)]/70' : ''
+                          canPlay ? 'cursor-pointer' : ''
                         }`}
                       >
                         <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
@@ -1637,10 +1683,10 @@ export function MobileDigTab({
               <span className="pd-body-sm">Querying Soulseek peers…</span>
             </div>
           )}
-          {peerSearchMut.data && (
+          {activePeerData && (
             <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
               {filteredCandidates.length} ranked results
-              {studioTelemetry ? ` · ${peerSearchMut.data.swarm_ceiling_label}` : ''}
+              {studioTelemetry ? ` · ${activePeerData.swarm_ceiling_label}` : ''}
             </p>
           )}
           <div className="divide-y divide-[var(--pd-hairline)]">

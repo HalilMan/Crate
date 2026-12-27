@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { MasteringFilter } from '../state/masteringUi';
-import { Card } from '../ui';
+import { Card, Icon } from '../ui';
 
 interface SegmentDef {
   key: 'hires' | 'cd' | 'lossy' | 'suspect';
@@ -19,6 +20,7 @@ export function MasteringHealthStrip({
   activeFilter,
   onSelectFilter,
   compact = false,
+  collapsible = false,
 }: {
   hiresCount: number;
   cdCount: number;
@@ -27,7 +29,9 @@ export function MasteringHealthStrip({
   activeFilter: MasteringFilter;
   onSelectFilter: (next: MasteringFilter) => void;
   compact?: boolean;
+  collapsible?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const total = hiresCount + cdCount + lossyCount + suspectCount;
   const verifiedTotal = hiresCount + cdCount;
   const issueTotal = lossyCount + suspectCount;
@@ -74,95 +78,150 @@ export function MasteringHealthStrip({
 
   const activeSegments = segments.filter((s) => s.count > 0);
 
+  const showBreakdown = !collapsible || expanded;
+  const summaryText =
+    total === 0
+      ? 'No audited tracks yet'
+      : issueTotal === 0
+        ? '100% verified lossless'
+        : `${healthyPct}% verified · ${issueTotal.toLocaleString()} ${issueTotal === 1 ? 'issue' : 'issues'}`;
+
   return (
     <Card
       radius="xl"
       padding="none"
       surface={compact ? 'surface-1' : 'surface-2'}
-      className={compact ? 'px-3.5 py-3' : 'px-4 py-3.5'}
+      className={collapsible ? 'px-3.5 py-1.5' : compact ? 'px-3.5 py-3' : 'px-4 py-3.5'}
     >
-      <div className="flex items-center justify-between gap-3">
-        <span className="pd-caption font-semibold text-[var(--pd-ink-1)]">Library Health</span>
-        <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
-          {total === 0
-            ? 'No audited tracks yet'
-            : issueTotal === 0
-              ? '100% verified lossless'
-              : `${healthyPct}% verified · ${issueTotal.toLocaleString()} ${issueTotal === 1 ? 'issue' : 'issues'}`}
-        </span>
-      </div>
-
-      {/* Proportional multi-segment horizontal bar */}
-      <div
-        role="img"
-        aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
-        style={{ backgroundColor: 'var(--pd-surface-3)' }}
-        className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full gap-0.5"
-      >
-        {total > 0 &&
-          activeSegments.map((seg) => {
-            const pct = (seg.count / total) * 100;
-            return (
-              <div
-                key={seg.key}
-                data-pd-tooltip={
-                  compact ? undefined : `${seg.label}: ${seg.count.toLocaleString()}`
-                }
-                style={{
-                  width: `${pct}%`,
-                  minWidth: '4px',
-                  backgroundColor: seg.color,
-                }}
-                className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-h-[44px] w-full flex-col justify-center gap-1.5 py-1 text-left cursor-pointer"
+        >
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="pd-caption font-semibold text-[var(--pd-ink-1)]">Library Health</span>
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                {summaryText}
+              </span>
+              <Icon
+                name="expand_more"
+                size={18}
+                className={`shrink-0 text-[var(--pd-ink-3)] transition-transform duration-200 ${
+                  expanded ? 'rotate-180' : ''
+                }`}
               />
-            );
-          })}
-      </div>
+            </div>
+          </div>
+
+          {/* Slim proportional multi-segment bar preview */}
+          <div
+            role="img"
+            aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
+            style={{ backgroundColor: 'var(--pd-surface-3)' }}
+            className="flex h-1.5 w-full overflow-hidden rounded-full gap-0.5"
+          >
+            {total > 0 &&
+              activeSegments.map((seg) => {
+                const pct = (seg.count / total) * 100;
+                return (
+                  <div
+                    key={seg.key}
+                    style={{
+                      width: `${pct}%`,
+                      minWidth: '4px',
+                      backgroundColor: seg.color,
+                    }}
+                    className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+                  />
+                );
+              })}
+          </div>
+        </button>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <span className="pd-caption font-semibold text-[var(--pd-ink-1)]">Library Health</span>
+            <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">{summaryText}</span>
+          </div>
+
+          {/* Proportional multi-segment horizontal bar */}
+          <div
+            role="img"
+            aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
+            style={{ backgroundColor: 'var(--pd-surface-3)' }}
+            className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full gap-0.5"
+          >
+            {total > 0 &&
+              activeSegments.map((seg) => {
+                const pct = (seg.count / total) * 100;
+                return (
+                  <div
+                    key={seg.key}
+                    data-pd-tooltip={
+                      compact ? undefined : `${seg.label}: ${seg.count.toLocaleString()}`
+                    }
+                    style={{
+                      width: `${pct}%`,
+                      minWidth: '4px',
+                      backgroundColor: seg.color,
+                    }}
+                    className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+                  />
+                );
+              })}
+          </div>
+        </>
+      )}
 
       {/* Crisp tabular-nums legend */}
-      <div
-        className={
-          compact
-            ? 'mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5'
-            : 'mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5'
-        }
-      >
-        {segments.map((seg) => {
-          const isHighlighted =
-            (seg.key === 'suspect' && activeFilter === 'suspect') ||
-            (seg.key === 'lossy' && activeFilter === 'lossy');
-          return (
-            <button
-              key={seg.key}
-              type="button"
-              onClick={() => onSelectFilter(seg.target)}
-              data-pd-tooltip={compact ? undefined : seg.tooltip}
-              className={`pd-press inline-flex cursor-pointer items-center gap-1.5 text-left transition-opacity ${
-                compact ? 'min-h-[28px]' : ''
-              } ${isHighlighted ? 'opacity-100' : 'opacity-90 hover:opacity-100'}`}
-            >
-              <span
-                aria-hidden="true"
-                style={{ backgroundColor: seg.color }}
-                className="h-2 w-2 shrink-0 rounded-full"
-              />
-              <span
-                className={`pd-caption truncate ${
-                  isHighlighted ? 'font-semibold text-[var(--pd-ink-1)]' : 'text-[var(--pd-ink-2)]'
-                }`}
+      {showBreakdown && (
+        <div
+          className={
+            compact
+              ? 'mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 pb-1.5'
+              : 'mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5'
+          }
+        >
+          {segments.map((seg) => {
+            const isHighlighted =
+              (seg.key === 'suspect' && activeFilter === 'suspect') ||
+              (seg.key === 'lossy' && activeFilter === 'lossy');
+            return (
+              <button
+                key={seg.key}
+                type="button"
+                onClick={() => onSelectFilter(seg.target)}
+                data-pd-tooltip={compact ? undefined : seg.tooltip}
+                className={`pd-press inline-flex cursor-pointer items-center gap-1.5 text-left transition-opacity ${
+                  compact ? 'min-h-[44px]' : ''
+                } ${isHighlighted ? 'opacity-100' : 'opacity-90 hover:opacity-100'}`}
               >
-                {compact ? seg.shortLabel : seg.label}
-              </span>
-              <span
-                style={{ color: seg.count > 0 ? seg.color : 'var(--pd-ink-3)' }}
-                className="pd-caption pd-tabular font-semibold"
-              >
-                {seg.count.toLocaleString()}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: seg.color }}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                />
+                <span
+                  className={`pd-caption truncate ${
+                    isHighlighted ? 'font-semibold text-[var(--pd-ink-1)]' : 'text-[var(--pd-ink-2)]'
+                  }`}
+                >
+                  {compact ? seg.shortLabel : seg.label}
+                </span>
+                <span
+                  style={{ color: seg.count > 0 ? seg.color : 'var(--pd-ink-3)' }}
+                  className="pd-caption pd-tabular font-semibold"
+                >
+                  {seg.count.toLocaleString()}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </Card>
   );
 }
