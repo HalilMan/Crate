@@ -13,6 +13,46 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.2.0',
+    date: 'December 2026',
+    headline: 'Animated Covers, Full-Pane Now Playing, Live Watcher & Transfer Resilience',
+    summary:
+      'Brings animated Apple Music album covers and artist video banners, a true full-pane Desktop Now Playing experience, live filesystem watching, per-peer serialized Soulseek transfers, reliable 30s catalog previews, two-way Phone <-> PC Connect, and a redesigned Mastering workflow.',
+    sections: [
+      {
+        category: 'New',
+        items: [
+          'Animated Apple Music album covers and full-bleed artist video banners (with opt-in Home/Library live covers and Lightbox play/pause)',
+          'Live filesystem watcher for instant library updates without manual scans',
+          'Affinity listening brain, rotating Recommendations, fixed New Drops, faster parallel catalog loading, and Deezer >25-track pagination',
+          'Two-way Phone <-> PC Connect, per-tab route memory, instant seeded detail heroes, and Mobile Search persistence',
+          'Windows NSIS branded installer and pnpm ui-check static linter',
+        ],
+      },
+      {
+        category: 'Design',
+        items: [
+          'True full-pane Desktop Now Playing (ambient cover mesh, dead-center controls, collapsible queue, unified device switcher) and cleaned-up Mini Player',
+          'Mastering page redesign (compact Library Health strip, By Album default, single row action, strict Studio Telemetry gating)',
+          'Redesigned Desktop Home cards (larger Highlights, concentric radii, 2-icon density toggle), Downloads grouped ambient strip, and Mobile polish (compact album link sheet, swipe-up Mini Player, tighter pull-to-refresh)',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Soulseek PeerCoordinator per-peer serialized transfer lanes, 429 handling, pack failover, and auto-resume',
+          'Reliable 30s catalog preview resolver (fresh Deezer URLs with iTunes fallback)',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Security and file integrity hardening across desktop, backend, and mobile',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.1.1',
     date: 'December 2026',
     headline: 'Android Splash, Top-Bar & Adaptive Icon Safe-Zone Fix',

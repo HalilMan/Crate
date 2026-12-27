@@ -82,7 +82,7 @@
 
 ---
 
-## Milestone `v2.2.0` - Full Soulseek Client Replacement & Library Mastery
+## Milestone `v2.2.0` - Full Soulseek Client Replacement & Library Mastery ✅ READY
 - [ ] **Persistent Auto-Hunt Wishlist:** Background watches for rare/unreleased tracks that automatically grab as soon as a verified lossless peer comes online.
 - [ ] **Optional Soulseek Chat Rooms & Direct Messages:** Opt-in sidebar module (hidden by default so casual users never see chat clutter).
 - [ ] **Full-Library Integrity Scanner (Batch FLAC CRC/MD5 + Corruption Sweep):** 1-click scan across the entire local library to flag corrupted/truncated/fake-lossless files and auto-queue clean replacements (moving bad files safely to `.trash/`).
