@@ -1,0 +1,66 @@
+<Project>
+  <!--
+    Reproducible Release packaging for Noctis.Plugins.Crate:
+    Writes bin/Release/Noctis.Plugins.Crate-<Version>.zip containing ONLY
+    plugin.json, Noctis.Plugins.Crate.dll, and icon.png (excluding Avalonia,
+    SkiaSharp, HarfBuzzSharp, and Noctis.Plugins.Abstractions).
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Deterministic>true</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PathMap>$(MSBuildProjectDirectory)=/_/$(MSBuildProjectName)</PathMap>
+  </PropertyGroup>
+
+  <UsingTask TaskName="CrateReproducibleZip" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceDirectory ParameterType="System.String" Required="true" />
+      <DestinationFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var root = Path.GetFullPath(SourceDirectory).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
+        var names = new string[files.Length];
+        for (var i = 0; i < files.Length; i++) names[i] = files[i].Substring(root.Length).Replace('\\', '/');
+        Array.Sort(names, StringComparer.Ordinal);
+        if (File.Exists(DestinationFile)) File.Delete(DestinationFile);
+        using (var output = File.Create(DestinationFile))
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
+        {
+            foreach (var name in names)
+            {
+                var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+                entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                using (var source = File.OpenRead(Path.Combine(root, name)))
+                using (var target = entry.Open())
+                    source.CopyTo(target);
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PackNoctisPlugin" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And Exists('$(MSBuildProjectDirectory)\plugin.json')">
+    <PropertyGroup>
+      <_PluginStage>$(BaseIntermediateOutputPath)plugin-package\$(AssemblyName)\</_PluginStage>
+      <_PluginZip>$(MSBuildProjectDirectory)\bin\$(Configuration)\$(AssemblyName)-$(Version).zip</_PluginZip>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PluginFiles Include="$(OutDir)*.dll"
+                    Exclude="$(OutDir)Noctis.Plugins.Abstractions.dll;$(OutDir)Avalonia*.dll;$(OutDir)SkiaSharp*.dll;$(OutDir)HarfBuzzSharp*.dll" />
+      <_PluginFiles Include="$(MSBuildProjectDirectory)\plugin.json" />
+      <_PluginFiles Include="$(MSBuildProjectDirectory)\icon.png" Condition="Exists('$(MSBuildProjectDirectory)\icon.png')" />
+    </ItemGroup>
+    <RemoveDir Directories="$(_PluginStage)" />
+    <Copy SourceFiles="@(_PluginFiles)" DestinationFolder="$(_PluginStage)" />
+    <Delete Files="$(_PluginZip)" />
+    <CrateReproducibleZip SourceDirectory="$(_PluginStage)" DestinationFile="$(_PluginZip)" />
+    <Message Importance="high" Text="Noctis plugin package: $(_PluginZip)" />
+  </Target>
+</Project>

@@ -24,3 +24,5 @@ android/build/
 android/app/build/
 src-tauri/target/
 src-tauri/.cargo/config.toml
+noctis-plugin/**/bin/
+noctis-plugin/**/obj/

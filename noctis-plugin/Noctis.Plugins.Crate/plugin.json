@@ -1,0 +1,53 @@
+{
+  "id": "dev.halilman.noctis.crate",
+  "name": "Crate",
+  "version": "1.0.0",
+  "author": "HalilMan",
+  "description": "Connects Noctis to Crate for lossless checks and sync.",
+  "type": "dotnet",
+  "entry": "Noctis.Plugins.Crate.dll",
+  "apiVersion": "1.10",
+  "minAppVersion": "1.7.4",
+  "platforms": ["windows", "macos", "linux"],
+  "icon": "icon.png",
+  "homepage": "https://github.com/HalilMan/crate",
+  "permissions": ["library.read", "library.import", "menu.commands", "notifications", "network"],
+  "settings": [
+    {
+      "key": "crateUrl",
+      "label": "Crate server URL",
+      "type": "string",
+      "default": "http://127.0.0.1:48120",
+      "placeholder": "http://127.0.0.1:48120",
+      "description": "Local Crate server address."
+    },
+    {
+      "key": "syncScrobbles",
+      "label": "Sync scrobbles",
+      "type": "bool",
+      "default": true,
+      "description": "Send Noctis listens to Crate's listening brain."
+    },
+    {
+      "key": "autoImport",
+      "label": "Auto-import downloads",
+      "type": "bool",
+      "default": true,
+      "description": "Import verified Crate downloads automatically."
+    },
+    {
+      "key": "syncFavorites",
+      "label": "Sync favorite artists",
+      "type": "bool",
+      "default": false,
+      "description": "Auto-follow favorite Noctis artists in Crate."
+    },
+    {
+      "key": "showImportNotices",
+      "label": "Show import notices",
+      "type": "bool",
+      "default": true,
+      "description": "Show a notice when Crate imports a track."
+    }
+  ]
+}
