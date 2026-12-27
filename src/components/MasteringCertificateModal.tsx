@@ -12,6 +12,8 @@ export interface CertificateTarget {
   album?: string;
   peerSource?: string | null;
   approveJobId?: string | null;
+  onPickSource?: () => void;
+  onDismiss?: () => void;
   report: ForensicsReport;
 }
 
@@ -27,6 +29,8 @@ interface CertModalState {
     album?: string;
     existingAuditJson?: string | null;
     peerSource?: string | null;
+    onPickSource?: () => void;
+    onDismiss?: () => void;
   }) => Promise<void>;
   close: () => void;
 }
@@ -43,12 +47,14 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
     album,
     existingAuditJson,
     peerSource,
+    onPickSource,
+    onDismiss,
   }) => {
     if (existingAuditJson) {
       try {
         const parsed = JSON.parse(existingAuditJson) as ForensicsReport;
         set({
-          target: { title, artist, album, peerSource, report: parsed },
+          target: { title, artist, album, peerSource, onPickSource, onDismiss, report: parsed },
           loading: false,
           error: null,
         });
@@ -63,6 +69,8 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
         artist,
         album,
         peerSource,
+        onPickSource,
+        onDismiss,
         report: {
           verdict: 'Pass',
           reason: null,
@@ -84,7 +92,7 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
     try {
       const res = await api.auditLocalTrack(localTrackId);
       set({
-        target: { title, artist, album, peerSource, report: res.report },
+        target: { title, artist, album, peerSource, onPickSource, onDismiss, report: res.report },
         loading: false,
         error: null,
       });
@@ -237,7 +245,34 @@ export function MasteringCertificateModal() {
           <Badge tone={verdictTone} icon="verified">
             {verdictLabel}
           </Badge>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {target.onDismiss && !loading && (
+              <Button
+                size="md"
+                variant="ghost"
+                icon="check_circle"
+                onClick={() => {
+                  target.onDismiss?.();
+                  close();
+                }}
+              >
+                Mark Verified
+              </Button>
+            )}
+            {target.onPickSource && !loading && (
+              <Button
+                size="md"
+                variant="secondary"
+                icon="tune"
+                onClick={() => {
+                  const pick = target.onPickSource;
+                  close();
+                  pick?.();
+                }}
+              >
+                Pick Source
+              </Button>
+            )}
             {target.approveJobId && !loading && (
               <Button
                 size="md"

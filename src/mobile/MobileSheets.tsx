@@ -45,6 +45,8 @@ export interface MobileCertPayload {
   artist?: string;
   album?: string;
   peerSource?: string | null;
+  onPickSource?: () => void;
+  onDismiss?: () => void;
   report: ForensicsReport;
 }
 
@@ -372,6 +374,43 @@ export function MobileCertSheet({
           <p className="pd-caption text-[var(--pd-ink-3)]">
             Peer Source: <span className="selectable text-[var(--pd-ink-2)]">{cert.peerSource}</span>
           </p>
+        )}
+
+        {(cert.onPickSource || cert.onDismiss) && (
+          <div
+            style={{ borderTop: '1px solid var(--pd-hairline)' }}
+            className="flex flex-wrap items-center gap-2 pt-3"
+          >
+            {cert.onPickSource && (
+              <Button
+                size="lg"
+                variant="secondary"
+                icon="tune"
+                className="min-w-0 flex-1"
+                onClick={() => {
+                  const pick = cert.onPickSource;
+                  onClose();
+                  pick?.();
+                }}
+              >
+                Pick Source
+              </Button>
+            )}
+            {cert.onDismiss && (
+              <Button
+                size="lg"
+                variant="ghost"
+                icon="check_circle"
+                className="min-w-0 flex-1"
+                onClick={() => {
+                  cert.onDismiss?.();
+                  onClose();
+                }}
+              >
+                Mark Verified
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </MobileSheet>

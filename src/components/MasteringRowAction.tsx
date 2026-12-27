@@ -1,0 +1,207 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api/client';
+import type { DownloadJob } from '../api/types';
+import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
+import { useUiPrefsStore } from '../state/uiPrefs';
+import { Badge, Button, Icon, IconButton } from '../ui';
+import { useCandidatePickerStore } from './CandidatePickerModal';
+
+/**
+ * Single decluttered action control for Desktop Mastering track rows.
+ * Renders at most ONE primary action (`Replace` or `Upgrade`) when idle,
+ * transitioning cleanly to inline download progress + cancel when active.
+ */
+export function MasteringRowAction({
+  kind,
+  job,
+  optimisticQueued = false,
+  onAction,
+  onInspectCert,
+}: {
+  kind: 'suspect' | 'lossy';
+  job?: DownloadJob;
+  optimisticQueued?: boolean;
+  onAction: () => void;
+  onInspectCert: () => void;
+}) {
+  const qc = useQueryClient();
+  const openPicker = useCandidatePickerStore((s) => s.openPicker);
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
+
+  const cancelMut = useMutation({
+    mutationFn: (id: string) => api.cancelJob(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err) =>
+      pushToast({ title: 'Cancel failed', subtitle: (err as Error).message, tone: 'error' }),
+  });
+
+  const retryMut = useMutation({
+    mutationFn: (id: string) => api.retryJob(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+  });
+
+  if (job?.status === 'completed') {
+    return (
+      <Badge tone="ok" icon="check">
+        Verified
+      </Badge>
+    );
+  }
+
+  if (!job && optimisticQueued) {
+    return (
+      <span
+        style={{
+          height: 'var(--pd-h-sm)',
+          borderRadius: 'var(--r-sm)',
+          backgroundColor: 'var(--pd-surface-3)',
+          color: 'var(--pd-ink-2)',
+        }}
+        className="pd-caption pd-tabular inline-flex shrink-0 items-center gap-1.5 px-3"
+      >
+        <Icon name="progress_activity" size={16} className="animate-spin text-[var(--pd-accent)]" />
+        Queued
+      </span>
+    );
+  }
+
+  if (job && (job.status === 'queued' || job.status === 'searching')) {
+    return (
+      <div className="flex shrink-0 items-center gap-1.5">
+        <span
+          style={{
+            height: 'var(--pd-h-sm)',
+            borderRadius: 'var(--r-sm)',
+            backgroundColor: 'var(--pd-surface-3)',
+            color: 'var(--pd-ink-1)',
+          }}
+          className="pd-caption inline-flex items-center gap-1.5 px-3"
+        >
+          <Icon
+            name="progress_activity"
+            size={16}
+            className="animate-spin text-[var(--pd-accent)]"
+          />
+          {job.status === 'searching' ? 'Searching' : 'Queued'}
+        </span>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          icon="close"
+          label="Cancel download"
+          disabled={cancelMut.isPending}
+          onClick={() => cancelMut.mutate(job.id)}
+        />
+      </div>
+    );
+  }
+
+  if (job?.status === 'downloading') {
+    const pct = Math.min(100, Math.max(0, Math.round(job.progress || 0)));
+    const rightLabel =
+      studioTelemetry && job.speed_bps > 0 ? formatSpeed(job.speed_bps) : 'Downloading';
+    return (
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => openPicker(job)}
+          aria-label={`Downloading ${pct}%, click to pick source`}
+          data-pd-tooltip="Click to change Soulseek source"
+          style={{
+            height: 'var(--pd-h-sm)',
+            borderRadius: 'var(--r-sm)',
+            backgroundColor: 'var(--pd-surface-3)',
+          }}
+          className="pd-press flex min-w-[132px] cursor-pointer flex-col justify-center px-2.5 text-left transition-colors hover:brightness-110"
+        >
+          <div className="pd-micro pd-tabular flex items-center justify-between gap-2">
+            <span className="text-[var(--pd-ink-1)]">{pct}%</span>
+            <span className="truncate text-[var(--pd-ink-2)]">{rightLabel}</span>
+          </div>
+          <div
+            style={{ backgroundColor: 'var(--pd-hairline-strong)' }}
+            className="mt-1 h-1 w-full overflow-hidden rounded-full"
+          >
+            <div
+              style={{
+                width: `${Math.max(4, pct)}%`,
+                backgroundColor: 'var(--pd-accent)',
+              }}
+              className="h-full rounded-full transition-[width] duration-200"
+            />
+          </div>
+        </button>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          icon="close"
+          label="Cancel download"
+          disabled={cancelMut.isPending}
+          onClick={() => cancelMut.mutate(job.id)}
+        />
+      </div>
+    );
+  }
+
+  if (job?.status === 'verifying' || job?.status === 'importing') {
+    const isImporting = job.status === 'importing';
+    return (
+      <span
+        style={{
+          height: 'var(--pd-h-sm)',
+          borderRadius: 'var(--r-sm)',
+          backgroundColor: isImporting
+            ? 'color-mix(in srgb, var(--pd-ok) 12%, transparent)'
+            : 'color-mix(in srgb, var(--pd-hires) 12%, transparent)',
+          color: isImporting ? 'var(--pd-ok)' : 'var(--pd-hires)',
+        }}
+        className="pd-caption inline-flex shrink-0 items-center gap-1.5 px-3"
+      >
+        <Icon name="progress_activity" size={16} className="animate-spin" />
+        {isImporting ? 'Importing' : 'Verifying'}
+      </span>
+    );
+  }
+
+  if (job?.status === 'awaiting_selection') {
+    return (
+      <Button size="sm" variant="secondary" icon="tune" onClick={() => openPicker(job)}>
+        Pick Source
+      </Button>
+    );
+  }
+
+  if (job?.status === 'needs_review') {
+    return (
+      <Button size="sm" variant="secondary" icon="warning" onClick={onInspectCert}>
+        Review
+      </Button>
+    );
+  }
+
+  if (job?.status === 'failed') {
+    return (
+      <Button
+        size="sm"
+        variant="secondary"
+        icon="refresh"
+        loading={retryMut.isPending}
+        onClick={() => retryMut.mutate(job.id)}
+      >
+        Retry
+      </Button>
+    );
+  }
+
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      icon={kind === 'suspect' ? 'swap_horiz' : 'upgrade'}
+      onClick={onAction}
+    >
+      {kind === 'suspect' ? 'Replace' : 'Upgrade'}
+    </Button>
+  );
+}

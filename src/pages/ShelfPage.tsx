@@ -6,7 +6,16 @@ import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LocalTrack, MissingTrackItem } from '../api/types';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
+import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
+import { MasteringRowAction } from '../components/MasteringRowAction';
 import { useRealtimeStore } from '../api/ws';
+import {
+  buildMasteringIssues,
+  useMasteringUiStore,
+  type MasteringFilter,
+  type MasteringIssueItem,
+  type MasteringViewMode,
+} from '../state/masteringUi';
 import {
   albumOptimisticKey,
   findJobForTrack,
@@ -73,7 +82,6 @@ function toUpgradeInput(t: LocalTrack, requireSelection = false) {
 
 type AlbumSortMode = 'recent' | 'alpha' | 'year' | 'incomplete';
 type CollectionFilter = 'all' | 'incomplete' | 'following' | 'upgradeable' | 'ignored';
-type MasteringFilter = 'suspect' | 'lossy' | 'all';
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
@@ -164,8 +172,14 @@ export function ShelfPage({
   const [selectedMissing, setSelectedMissing] = useState<Record<string, boolean>>({});
   const [collapsedWanted, setCollapsedWanted] = useState<Record<string, boolean>>({});
   const [labFilter, setLabFilter] = useState<MasteringFilter | null>(null);
+  const [labSearch, setLabSearch] = useState('');
+  const [labViewMode, setLabViewMode] = useState<MasteringViewMode>('album');
+  const [expandedLabAlbums, setExpandedLabAlbums] = useState<Record<string, boolean>>({});
   const [diagCopied, setDiagCopied] = useState(false);
   const [confirmApproveSuspectOpen, setConfirmApproveSuspectOpen] = useState(false);
+  const dismissedMasteringIds = useMasteringUiStore((s) => s.dismissedIds);
+  const dismissMasteringTrack = useMasteringUiStore((s) => s.dismissTrack);
+  const restoreAllMastering = useMasteringUiStore((s) => s.restoreAll);
 
   useEffect(() => {
     if (!controlledCollectionView) {
@@ -359,9 +373,48 @@ export function ShelfPage({
     }
   };
 
-  const suspectCount = auditData?.suspect_tracks.length ?? 0;
+  const rawSuspectTracks = auditData?.suspect_tracks ?? [];
+  const activeSuspectPreCount = useMemo(
+    () => rawSuspectTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
+    [rawSuspectTracks, dismissedMasteringIds],
+  );
   const effectiveLabFilter: MasteringFilter =
-    labFilter ?? (suspectCount > 0 ? 'suspect' : 'lossy');
+    labFilter ?? (activeSuspectPreCount > 0 ? 'suspect' : 'lossy');
+
+  const masteringData = useMemo(
+    () =>
+      buildMasteringIssues({
+        suspectTracks: rawSuspectTracks,
+        lossyTracks,
+        dismissedIds: dismissedMasteringIds,
+        filter: effectiveLabFilter,
+        query: labSearch,
+      }),
+    [rawSuspectTracks, lossyTracks, dismissedMasteringIds, effectiveLabFilter, labSearch],
+  );
+
+  const openMasteringCertForItem = (item: MasteringIssueItem) => {
+    const tr = item.track;
+    void openForLocalTrack({
+      localTrackId: tr.id,
+      title: tr.title,
+      artist: tr.artist_name,
+      album: tr.album_title,
+      existingAuditJson: tr.audit_json,
+      onPickSource: () =>
+        enqueueMut.mutate({
+          items: [toUpgradeInput(tr, true)],
+          openPickerIfManual: true,
+        }),
+      onDismiss: () => {
+        dismissMasteringTrack(tr.id);
+        pushToast({
+          title: 'Marked as verified',
+          subtitle: `${tr.artist_name} — ${tr.title}`,
+        });
+      },
+    });
+  };
 
   const toggleGroup = (tracks: MissingTrackItem[], on: boolean) => {
     setSelectedMissing((prev) => {
@@ -476,16 +529,54 @@ export function ShelfPage({
         )}
 
         {subTab === 'lab' && (
-          <Button
-            size="md"
-            variant="primary"
-            icon="graphic_eq"
-            disabled={unverifiedFlacCount === 0}
-            loading={batchAuditMut.isPending}
-            onClick={() => batchAuditMut.mutate()}
-          >
-            Audit unverified ({unverifiedFlacCount})
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {masteringData.dismissedCount > 0 && (
+              <Button
+                size="md"
+                variant="ghost"
+                icon="undo"
+                onClick={() => {
+                  restoreAllMastering();
+                  pushToast({
+                    title: 'Restored dismissed tracks',
+                    subtitle: `${masteringData.dismissedCount} track${masteringData.dismissedCount === 1 ? '' : 's'} returned to Mastering`,
+                  });
+                }}
+              >
+                Restore ({masteringData.dismissedCount})
+              </Button>
+            )}
+            {masteringData.activeLossyCount > 0 && (
+              <Button
+                size="md"
+                variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
+                icon="upgrade"
+                loading={enqueueMut.isPending}
+                onClick={() => {
+                  const targets = lossyTracks.filter((tr) => !dismissedMasteringIds[tr.id]);
+                  if (targets.length === 0) return;
+                  enqueueMut.mutate({
+                    items: targets.map((tr) => toUpgradeInput(tr)),
+                    toastTitle: `Queued ${targets.length} lossless upgrades`,
+                    toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
+                  });
+                }}
+              >
+                Upgrade Lossy ({masteringData.activeLossyCount})
+              </Button>
+            )}
+            {unverifiedFlacCount > 0 && (
+              <Button
+                size="md"
+                variant="primary"
+                icon="graphic_eq"
+                loading={batchAuditMut.isPending}
+                onClick={() => batchAuditMut.mutate()}
+              >
+                Audit unverified ({unverifiedFlacCount})
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -1399,297 +1490,606 @@ export function ShelfPage({
 
       {/* TAB 3: MASTERING */}
       {subTab === 'lab' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {auditLoading || !auditData ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Skeleton className="h-24 w-full" radius="xl" />
-              <Skeleton className="h-24 w-full" radius="xl" />
-              <Skeleton className="h-24 w-full" radius="xl" />
-              <Skeleton className="h-24 w-full" radius="xl" />
+            <div className="space-y-3">
+              <Skeleton className="h-[88px] w-full" radius="xl" />
+              <Skeleton className="h-10 w-full" radius="pill" />
+              <Skeleton className="h-16 w-full" radius="xl" />
+              <Skeleton className="h-16 w-full" radius="xl" />
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {(
-                  [
-                    {
-                      label: '24-Bit Hi-Res Masters',
-                      count: auditData.verified_hires_count,
-                      color: 'var(--pd-hires)',
-                      target: 'all' as MasteringFilter,
-                      active: effectiveLabFilter === 'all',
-                      tip: 'Show all audited items',
-                    },
-                    {
-                      label: 'Verified 16-Bit CD',
-                      count: auditData.verified_cd_count,
-                      color: 'var(--pd-ok)',
-                      target: 'all' as MasteringFilter,
-                      active: effectiveLabFilter === 'all',
-                      tip: 'Show all audited items',
-                    },
-                    {
-                      label: 'Upgradeable Lossy',
-                      count: lossyTracks.length,
-                      color: 'var(--pd-warn)',
-                      target: 'lossy' as MasteringFilter,
-                      active: effectiveLabFilter === 'lossy',
-                      tip: 'Filter to Lossy Upgrades',
-                    },
-                    {
-                      label: 'Suspect / Upsampled',
-                      count: auditData.suspect_tracks.length,
-                      color: 'var(--pd-err)',
-                      target: 'suspect' as MasteringFilter,
-                      active: effectiveLabFilter === 'suspect',
-                      tip: 'Filter to Suspect files',
-                    },
-                  ] as const
-                ).map((kpi) => (
-                  <button
-                    key={kpi.label}
-                    type="button"
-                    onClick={() => setLabFilter(kpi.target)}
-                    data-pd-tooltip={kpi.tip}
-                    style={{
-                      borderRadius: 'var(--r-xl)',
-                      backgroundColor: 'var(--pd-surface-2)',
-                      boxShadow: kpi.active
-                        ? `inset 0 0 0 1.5px ${kpi.color}`
-                        : 'inset 0 0 0 1px var(--pd-hairline)',
-                    }}
-                    className="pd-press flex min-h-[96px] cursor-pointer flex-col justify-between p-4 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
-                  >
-                    <p className="pd-caption leading-snug text-[var(--pd-ink-2)]">{kpi.label}</p>
-                    <p
-                      style={{ color: kpi.color }}
-                      className="pd-display-md pd-tabular mt-2"
-                    >
-                      {kpi.count.toLocaleString()}
-                    </p>
-                  </button>
-                ))}
-              </div>
+              {/* 1. Compact Proportional Library Health Strip */}
+              <MasteringHealthStrip
+                hiresCount={auditData.verified_hires_count}
+                cdCount={auditData.verified_cd_count}
+                lossyCount={masteringData.activeLossyCount}
+                suspectCount={masteringData.activeSuspectCount}
+                activeFilter={effectiveLabFilter}
+                onSelectFilter={setLabFilter}
+              />
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* 2. Integrated Compact Toolbar: Filter Pills + Search + By Album / Flat Tracks Toggle */}
+              <div className="flex flex-wrap items-center gap-2">
                 <Segmented<MasteringFilter>
                   size="md"
                   value={effectiveLabFilter}
                   onChange={setLabFilter}
                   aria-label="Filter mastering list"
                   options={[
-                    { value: 'suspect', label: 'Suspect', badge: auditData.suspect_tracks.length },
-                    { value: 'lossy', label: 'Lossy Upgrades', badge: lossyTracks.length },
+                    { value: 'suspect', label: 'Suspect', badge: masteringData.activeSuspectCount },
+                    {
+                      value: 'lossy',
+                      label: 'Lossy Upgrades',
+                      badge: masteringData.activeLossyCount,
+                    },
                     {
                       value: 'all',
-                      label: 'All',
-                      badge: auditData.suspect_tracks.length + lossyTracks.length,
+                      label: 'All Issues',
+                      badge: masteringData.activeSuspectCount + masteringData.activeLossyCount,
                     },
                   ]}
                 />
 
-                {lossyTracks.length > 0 && effectiveLabFilter !== 'suspect' && (
-                  <Button
-                    size="md"
-                    variant="secondary"
-                    icon="upgrade"
-                    loading={enqueueMut.isPending}
-                    onClick={() =>
-                      enqueueMut.mutate({
-                        items: lossyTracks.map((tr) => toUpgradeInput(tr)),
-                        toastTitle: `Queued ${lossyTracks.length} lossless upgrades`,
-                        toastSubtitle: 'Hunting verified lossless replacements via Soulseek',
-                      })
-                    }
-                  >
-                    Hunt Lossless Upgrades ({lossyTracks.length})
-                  </Button>
-                )}
+                <SearchInput
+                  size="md"
+                  value={labSearch}
+                  onValueChange={setLabSearch}
+                  placeholder="Filter tracks or albums…"
+                  wrapperClassName="min-w-[180px] flex-1"
+                />
+
+                <div
+                  role="group"
+                  aria-label="Mastering view mode"
+                  style={{
+                    height: 'var(--pd-h-md)',
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: 'var(--pd-surface-2)',
+                    boxShadow: 'inset 0 0 0 1px var(--pd-hairline)',
+                  }}
+                  className="inline-flex shrink-0 items-center p-0.5"
+                >
+                  {(
+                    [
+                      {
+                        value: 'album' as MasteringViewMode,
+                        icon: 'album',
+                        label: 'By Album',
+                        tip: 'Group by album',
+                      },
+                      {
+                        value: 'tracks' as MasteringViewMode,
+                        icon: 'format_list_bulleted',
+                        label: 'Flat Tracks',
+                        tip: 'Flat tracks',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = labViewMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-label={opt.label}
+                        aria-pressed={active}
+                        data-pd-tooltip={opt.tip}
+                        onClick={() => setLabViewMode(opt.value)}
+                        style={{
+                          borderRadius: 'var(--r-pill)',
+                          backgroundColor: active ? 'var(--pd-surface-3)' : 'transparent',
+                          color: active ? 'var(--pd-ink-1)' : 'var(--pd-ink-2)',
+                        }}
+                        className="pd-press inline-flex h-full w-9 cursor-pointer items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
+                      >
+                        <Icon name={opt.icon} size={18} filled={active} />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div key={effectiveLabFilter} className="pd-view-enter space-y-6">
-              {(effectiveLabFilter === 'suspect' || effectiveLabFilter === 'all') && (
-                <section className="space-y-3">
-                  {effectiveLabFilter === 'all' && (
-                    <h2 className="pd-heading-sm pd-tabular text-[var(--pd-ink-1)]">
-                      Suspect / Transcoded Files ({auditData.suspect_tracks.length})
-                    </h2>
-                  )}
-                  {auditData.suspect_tracks.length === 0 ? (
-                    <Card radius="xl" padding="lg">
-                      <EmptyState
-                        icon="verified"
-                        title="No suspect files flagged"
-                        description="Every audited lossless track passed spectral verification."
-                      />
-                    </Card>
-                  ) : (
-                    <Card radius="xl" padding="none" className="overflow-hidden">
-                      <div className="divide-y divide-[var(--pd-hairline)]">
-                        {auditData.suspect_tracks.map((tr) => {
-                          const rawJob = findJobForTrack(jobs, {
-                            replaceLocalTrackId: tr.id,
-                            artist: tr.artist_name,
-                            track: tr.title,
+              {/* 3. Issue List: Grouped By Album (default) or Flat Tracks */}
+              <div key={`${effectiveLabFilter}:${labViewMode}`} className="pd-view-enter space-y-3">
+                {masteringData.flatItems.length === 0 ? (
+                  <Card radius="xl" padding="lg">
+                    <EmptyState
+                      icon="verified"
+                      title={
+                        labSearch.trim()
+                          ? 'No matching tracks'
+                          : effectiveLabFilter === 'suspect'
+                            ? 'No suspect files flagged'
+                            : effectiveLabFilter === 'lossy'
+                              ? 'All checked tracks are lossless'
+                              : 'Your library looks clean'
+                      }
+                      description={
+                        labSearch.trim()
+                          ? 'Try clearing your search filter.'
+                          : effectiveLabFilter === 'suspect'
+                            ? 'Every audited lossless track passed spectral verification.'
+                            : effectiveLabFilter === 'lossy'
+                              ? 'No MP3, AAC, or OGG files waiting for a lossless upgrade.'
+                              : 'No suspect rips or lossy tracks waiting for attention.'
+                      }
+                    />
+                  </Card>
+                ) : labViewMode === 'album' ? (
+                  <div className="space-y-2.5">
+                    {masteringData.albumGroups.map((group) => {
+                      const isExpanded = Boolean(expandedLabAlbums[group.key]);
+                      const toggleExpand = () =>
+                        setExpandedLabAlbums((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+
+                      const groupActiveJobs = group.items
+                        .map((it) => {
+                          const rj = findJobForTrack(jobs, {
+                            replaceLocalTrackId: it.track.id,
+                            artist: it.track.artist_name,
+                            track: it.track.title,
                           });
-                          // Ignore historical non-replacement completed jobs so an older import
-                          // never masks a suspect track or renders a contradictory verified badge.
-                          const job =
-                            rawJob &&
-                            (rawJob.status !== 'completed' || rawJob.replace_local_track_id === tr.id)
-                              ? rawJob
-                              : undefined;
-                          const isReplacementCompleted = job?.status === 'completed';
-                          const tKey = trackOptimisticKey({
-                            replaceLocalTrackId: tr.id,
-                            artist: tr.artist_name,
-                            track: tr.title,
-                          });
-                          const specSuffix =
-                            studioTelemetry && tr.bit_depth && tr.sample_rate
-                              ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
+                          return rj &&
+                            (rj.status !== 'completed' || rj.replace_local_track_id === it.track.id)
+                            ? rj
+                            : undefined;
+                        })
+                        .filter(
+                          (j): j is NonNullable<typeof j> =>
+                            Boolean(j) &&
+                            j!.status !== 'completed' &&
+                            j!.status !== 'failed' &&
+                            j!.status !== 'awaiting_selection' &&
+                            j!.status !== 'needs_review',
+                        );
+
+                      const albumActionLabel =
+                        group.suspectCount > 0 ? 'Fix Album' : 'Upgrade All';
+                      const albumActionIcon =
+                        group.suspectCount > 0 ? 'swap_horiz' : 'upgrade';
+
+                      return (
+                        <Card
+                          key={group.key}
+                          radius="xl"
+                          padding="none"
+                          className="overflow-hidden"
+                        >
+                          {/* Album Summary Header Row */}
+                          <div
+                            onClick={toggleExpand}
+                            onContextMenu={(e) => {
+                              pdOpenCrateContextMenu(
+                                e,
+                                [
+                                  {
+                                    label: isExpanded ? 'Collapse Tracks' : 'Expand Tracks',
+                                    icon: isExpanded ? 'expand_less' : 'expand_more',
+                                    onSelect: toggleExpand,
+                                  },
+                                  {
+                                    label: albumActionLabel,
+                                    icon: albumActionIcon,
+                                    onSelect: () =>
+                                      enqueueMut.mutate({
+                                        items: group.items.map((it) => toUpgradeInput(it.track)),
+                                        toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
+                                        toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
+                                      }),
+                                  },
+                                  {
+                                    label: 'Open Album',
+                                    icon: 'album',
+                                    onSelect: () => onOpenLocalAlbum(group.albumId),
+                                  },
+                                ],
+                                group.albumTitle,
+                              );
+                            }}
+                            className="flex min-h-[64px] cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[var(--pd-surface-3)]/40"
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenLocalAlbum(group.albumId);
+                              }}
+                              data-pd-tooltip={`Open ${group.albumTitle}`}
+                              className="pd-press h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
+                            >
+                              <PdCoverImage
+                                src={mediaUrl(`/api/v1/artwork/album/${group.albumId}?size=160`)}
+                                alt={group.albumTitle}
+                                radius="sm"
+                                className="h-11 w-11 object-cover"
+                              />
+                            </button>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="pd-body-md truncate font-semibold text-[var(--pd-ink-1)]">
+                                {group.albumTitle}
+                              </p>
+                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                {group.artistName}
+                              </p>
+                            </div>
+
+                            {/* Dedicated right-aligned summary badges + album action + chevron */}
+                            <div
+                              className="flex shrink-0 items-center gap-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {group.suspectCount > 0 && (
+                                <Badge tone="err" icon="warning">
+                                  {group.suspectCount} Suspect
+                                </Badge>
+                              )}
+                              {group.lossyCount > 0 && (
+                                <Badge tone="warn" icon="upgrade">
+                                  {group.lossyCount} Lossy
+                                </Badge>
+                              )}
+
+                              {groupActiveJobs.length > 0 ? (
+                                <span
+                                  style={{
+                                    height: 'var(--pd-h-sm)',
+                                    borderRadius: 'var(--r-sm)',
+                                    backgroundColor: 'var(--pd-surface-3)',
+                                    color: 'var(--pd-ink-1)',
+                                  }}
+                                  className="pd-caption pd-tabular inline-flex items-center gap-1.5 px-3"
+                                >
+                                  <Icon
+                                    name="progress_activity"
+                                    size={16}
+                                    className="animate-spin text-[var(--pd-accent)]"
+                                  />
+                                  {groupActiveJobs.length} active
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  icon={albumActionIcon}
+                                  loading={enqueueMut.isPending}
+                                  onClick={() =>
+                                    enqueueMut.mutate({
+                                      items: group.items.map((it) => toUpgradeInput(it.track)),
+                                      toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
+                                      toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
+                                    })
+                                  }
+                                >
+                                  {albumActionLabel}
+                                </Button>
+                              )}
+
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                aria-label={isExpanded ? 'Collapse album tracks' : 'Expand album tracks'}
+                                data-pd-tooltip={isExpanded ? 'Collapse tracks' : 'Expand tracks'}
+                                onClick={toggleExpand}
+                                style={{
+                                  width: 'var(--pd-h-sm)',
+                                  height: 'var(--pd-h-sm)',
+                                  borderRadius: 'var(--r-pill)',
+                                }}
+                                className="pd-press inline-flex shrink-0 cursor-pointer items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)]"
+                              >
+                                <Icon
+                                  name="expand_more"
+                                  size={18}
+                                  className={`transition-transform duration-200 ${
+                                    isExpanded ? 'rotate-0' : '-rotate-90'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Smooth Grid-Row Accordion (honors Reduce Motion via --pd-dur-decel) */}
+                          <div
+                            style={{
+                              transition:
+                                'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
+                            }}
+                            className={`grid ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+                          >
+                            <div className="overflow-hidden">
+                              <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                              <div className="px-2 py-1.5">
+                                {group.items.map((item, idx) => {
+                                  const tr = item.track;
+                                  const rawJob = findJobForTrack(jobs, {
+                                    replaceLocalTrackId: tr.id,
+                                    artist: tr.artist_name,
+                                    track: tr.title,
+                                  });
+                                  const job =
+                                    rawJob &&
+                                    (rawJob.status !== 'completed' ||
+                                      rawJob.replace_local_track_id === tr.id)
+                                      ? rawJob
+                                      : undefined;
+                                  const isReplacementCompleted = job?.status === 'completed';
+                                  const tKey = trackOptimisticKey({
+                                    replaceLocalTrackId: tr.id,
+                                    artist: tr.artist_name,
+                                    track: tr.title,
+                                  });
+                                  const specSuffix =
+                                    studioTelemetry && item.kind === 'suspect' && tr.bit_depth && tr.sample_rate
+                                      ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
+                                      : studioTelemetry && item.kind === 'lossy' && tr.codec
+                                        ? ` · ${tr.codec.toUpperCase()}${tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''}`
+                                        : '';
+
+                                  return (
+                                    <div key={tr.id}>
+                                      {idx > 0 && (
+                                        <div
+                                          aria-hidden="true"
+                                          className="mx-3 h-px bg-[var(--pd-hairline)]"
+                                        />
+                                      )}
+                                      <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => openMasteringCertForItem(item)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            openMasteringCertForItem(item);
+                                          }
+                                        }}
+                                        onContextMenu={(e) => {
+                                          pdOpenCrateContextMenu(
+                                            e,
+                                            [
+                                              {
+                                                label: 'Mastering Certificate',
+                                                icon: 'graphic_eq',
+                                                onSelect: () => openMasteringCertForItem(item),
+                                              },
+                                              {
+                                                label:
+                                                  item.kind === 'suspect'
+                                                    ? 'Replace Track'
+                                                    : 'Upgrade to Lossless',
+                                                icon:
+                                                  item.kind === 'suspect'
+                                                    ? 'swap_horiz'
+                                                    : 'upgrade',
+                                                onSelect: () =>
+                                                  enqueueMut.mutate({
+                                                    items: [
+                                                      toUpgradeInput(
+                                                        tr,
+                                                        settings?.manual_source_selection ?? false,
+                                                      ),
+                                                    ],
+                                                    openPickerIfManual: true,
+                                                  }),
+                                              },
+                                              {
+                                                label: 'Manual Peer Pick…',
+                                                icon: 'tune',
+                                                onSelect: () =>
+                                                  enqueueMut.mutate({
+                                                    items: [toUpgradeInput(tr, true)],
+                                                    openPickerIfManual: true,
+                                                  }),
+                                              },
+                                              {
+                                                label: 'Open Album',
+                                                icon: 'album',
+                                                onSelect: () => onOpenLocalAlbum(tr.album_id),
+                                              },
+                                              { type: 'separator' },
+                                              {
+                                                label: 'Mark as Verified / Dismiss',
+                                                icon: 'check_circle',
+                                                onSelect: () => {
+                                                  dismissMasteringTrack(tr.id);
+                                                  pushToast({
+                                                    title: 'Marked as verified',
+                                                    subtitle: `${tr.artist_name} — ${tr.title}`,
+                                                  });
+                                                },
+                                              },
+                                            ],
+                                            tr.title,
+                                          );
+                                        }}
+                                        style={{ borderRadius: 'var(--r-md)' }}
+                                        className="flex min-h-[54px] cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/55"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenLocalAlbum(tr.album_id);
+                                          }}
+                                          data-pd-tooltip={`Open ${tr.album_title}`}
+                                          className="pd-press h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
+                                        >
+                                          <PdCoverImage
+                                            src={mediaUrl(
+                                              `/api/v1/artwork/album/${tr.album_id}?size=160`,
+                                            )}
+                                            alt={tr.album_title}
+                                            radius="sm"
+                                            className="h-9 w-9 object-cover"
+                                          />
+                                        </button>
+
+                                        <div className="min-w-0 flex-1">
+                                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                            {tr.title}
+                                          </p>
+                                          <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                            {tr.artist_name} · {tr.album_title}
+                                          </p>
+                                        </div>
+
+                                        <div
+                                          className="flex shrink-0 items-center justify-end gap-2.5"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          {!isReplacementCompleted && (
+                                            <Badge
+                                              tone={item.kind === 'suspect' ? 'err' : 'warn'}
+                                              icon={item.kind === 'suspect' ? 'warning' : 'upgrade'}
+                                            >
+                                              {item.kind === 'suspect' ? 'Suspect' : 'Lossy'}
+                                              {specSuffix}
+                                            </Badge>
+                                          )}
+                                          <MasteringRowAction
+                                            kind={item.kind}
+                                            job={job}
+                                            optimisticQueued={!!optimisticKeys[tKey]}
+                                            onInspectCert={() => openMasteringCertForItem(item)}
+                                            onAction={() =>
+                                              enqueueMut.mutate({
+                                                items: [
+                                                  toUpgradeInput(
+                                                    tr,
+                                                    settings?.manual_source_selection ?? false,
+                                                  ),
+                                                ],
+                                                openPickerIfManual: true,
+                                              })
+                                            }
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* Flat Tracks Mode */
+                  <Card radius="xl" padding="none" className="overflow-hidden">
+                    <div className="px-2 py-1.5">
+                      {masteringData.flatItems.map((item, idx) => {
+                        const tr = item.track;
+                        const rawJob = findJobForTrack(jobs, {
+                          replaceLocalTrackId: tr.id,
+                          artist: tr.artist_name,
+                          track: tr.title,
+                        });
+                        const job =
+                          rawJob &&
+                          (rawJob.status !== 'completed' ||
+                            rawJob.replace_local_track_id === tr.id)
+                            ? rawJob
+                            : undefined;
+                        const isReplacementCompleted = job?.status === 'completed';
+                        const tKey = trackOptimisticKey({
+                          replaceLocalTrackId: tr.id,
+                          artist: tr.artist_name,
+                          track: tr.title,
+                        });
+                        const specSuffix =
+                          studioTelemetry && item.kind === 'suspect' && tr.bit_depth && tr.sample_rate
+                            ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
+                            : studioTelemetry && item.kind === 'lossy' && tr.codec
+                              ? ` · ${tr.codec.toUpperCase()}${tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''}`
                               : '';
 
-                          return (
+                        return (
+                          <div key={tr.id}>
+                            {idx > 0 && (
+                              <div
+                                aria-hidden="true"
+                                className="mx-3 h-px bg-[var(--pd-hairline)]"
+                              />
+                            )}
                             <div
-                              key={tr.id}
-                              className="flex min-h-[60px] flex-wrap items-center gap-3 px-5 py-2.5 transition-colors hover:bg-[var(--pd-surface-3)]/50"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onOpenLocalAlbum(tr.album_id)}
-                                data-pd-tooltip={`Open ${tr.album_title}`}
-                                className="pd-press h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
-                              >
-                                <PdCoverImage
-                                  src={mediaUrl(`/api/v1/artwork/album/${tr.album_id}?size=160`)}
-                                  alt={tr.album_title}
-                                  radius="sm"
-                                  className="h-9 w-9 object-cover"
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openForLocalTrack({
-                                    localTrackId: tr.id,
-                                    title: tr.title,
-                                    artist: tr.artist_name,
-                                    album: tr.album_title,
-                                    existingAuditJson: tr.audit_json,
-                                  })
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => openMasteringCertForItem(item)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  openMasteringCertForItem(item);
                                 }
-                                data-pd-tooltip="Open Mastering Certificate"
-                                className="min-w-[180px] flex-1 cursor-pointer text-left"
-                              >
-                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)] hover:underline">
-                                  {tr.title}
-                                </p>
-                                <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">
-                                  {tr.artist_name} · {tr.album_title}
-                                </p>
-                              </button>
-                              <div className="flex shrink-0 items-center justify-end gap-2">
-                                {!isReplacementCompleted && (
-                                  <Badge tone="warn" icon="warning">
-                                    Suspect{specSuffix}
-                                  </Badge>
-                                )}
-                                <IconButton
-                                  size="sm"
-                                  variant="secondary"
-                                  icon="graphic_eq"
-                                  label="Mastering Certificate"
-                                  onClick={() =>
-                                    openForLocalTrack({
-                                      localTrackId: tr.id,
-                                      title: tr.title,
-                                      artist: tr.artist_name,
-                                      album: tr.album_title,
-                                      existingAuditJson: tr.audit_json,
-                                    })
-                                  }
-                                />
-                                <InlineTrackAction
-                                  job={job}
-                                  optimisticQueued={!!optimisticKeys[tKey]}
-                                  idleLabel="Replace"
-                                  onDownload={() =>
-                                    enqueueMut.mutate({
-                                      items: [
-                                        toUpgradeInput(tr, settings?.manual_source_selection ?? false),
-                                      ],
-                                      openPickerIfManual: true,
-                                    })
-                                  }
-                                  onChooseSource={() =>
-                                    enqueueMut.mutate({
-                                      items: [toUpgradeInput(tr, true)],
-                                      openPickerIfManual: true,
-                                    })
-                                  }
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </Card>
-                  )}
-                </section>
-              )}
-
-              {(effectiveLabFilter === 'lossy' || effectiveLabFilter === 'all') && (
-                <section className="space-y-3">
-                  {effectiveLabFilter === 'all' && (
-                    <h2 className="pd-heading-sm pd-tabular text-[var(--pd-ink-1)]">
-                      Lossy Upgrade Hunt ({lossyTracks.length})
-                    </h2>
-                  )}
-
-                  {lossyTracks.length === 0 ? (
-                    <Card radius="xl" padding="lg">
-                      <EmptyState
-                        icon="verified"
-                        title="All checked tracks are lossless"
-                        description="No MP3, AAC, or OGG files waiting for a lossless upgrade."
-                      />
-                    </Card>
-                  ) : (
-                    <Card radius="xl" padding="none" className="overflow-hidden">
-                      <div className="divide-y divide-[var(--pd-hairline)]">
-                        {lossyTracks.map((tr) => {
-                          const rawJob = findJobForTrack(jobs, {
-                            replaceLocalTrackId: tr.id,
-                            artist: tr.artist_name,
-                            track: tr.title,
-                          });
-                          const job =
-                            rawJob &&
-                            (rawJob.status !== 'completed' || rawJob.replace_local_track_id === tr.id)
-                              ? rawJob
-                              : undefined;
-                          const isReplacementCompleted = job?.status === 'completed';
-                          const tKey = trackOptimisticKey({
-                            replaceLocalTrackId: tr.id,
-                            artist: tr.artist_name,
-                            track: tr.title,
-                          });
-                          const codecLabel =
-                            !isReplacementCompleted && studioTelemetry
-                              ? `${tr.codec?.toUpperCase() || 'Lossy'}${
-                                  tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''
-                                }`
-                              : null;
-
-                          return (
-                            <div
-                              key={tr.id}
-                              className="flex min-h-[60px] flex-wrap items-center gap-3 px-5 py-2.5 transition-colors hover:bg-[var(--pd-surface-3)]/50"
+                              }}
+                              onContextMenu={(e) => {
+                                pdOpenCrateContextMenu(
+                                  e,
+                                  [
+                                    {
+                                      label: 'Mastering Certificate',
+                                      icon: 'graphic_eq',
+                                      onSelect: () => openMasteringCertForItem(item),
+                                    },
+                                    {
+                                      label:
+                                        item.kind === 'suspect'
+                                          ? 'Replace Track'
+                                          : 'Upgrade to Lossless',
+                                      icon: item.kind === 'suspect' ? 'swap_horiz' : 'upgrade',
+                                      onSelect: () =>
+                                        enqueueMut.mutate({
+                                          items: [
+                                            toUpgradeInput(
+                                              tr,
+                                              settings?.manual_source_selection ?? false,
+                                            ),
+                                          ],
+                                          openPickerIfManual: true,
+                                        }),
+                                    },
+                                    {
+                                      label: 'Manual Peer Pick…',
+                                      icon: 'tune',
+                                      onSelect: () =>
+                                        enqueueMut.mutate({
+                                          items: [toUpgradeInput(tr, true)],
+                                          openPickerIfManual: true,
+                                        }),
+                                    },
+                                    {
+                                      label: 'Open Album',
+                                      icon: 'album',
+                                      onSelect: () => onOpenLocalAlbum(tr.album_id),
+                                    },
+                                    { type: 'separator' },
+                                    {
+                                      label: 'Mark as Verified / Dismiss',
+                                      icon: 'check_circle',
+                                      onSelect: () => {
+                                        dismissMasteringTrack(tr.id);
+                                        pushToast({
+                                          title: 'Marked as verified',
+                                          subtitle: `${tr.artist_name} — ${tr.title}`,
+                                        });
+                                      },
+                                    },
+                                  ],
+                                  tr.title,
+                                );
+                              }}
+                              style={{ borderRadius: 'var(--r-md)' }}
+                              className="flex min-h-[56px] cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/55"
                             >
                               <button
                                 type="button"
-                                onClick={() => onOpenLocalAlbum(tr.album_id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenLocalAlbum(tr.album_id);
+                                }}
                                 data-pd-tooltip={`Open ${tr.album_title}`}
                                 className="pd-press h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
                               >
@@ -1700,68 +2100,54 @@ export function ShelfPage({
                                   className="h-9 w-9 object-cover"
                                 />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => onOpenLocalAlbum(tr.album_id)}
-                                data-pd-tooltip={`Open ${tr.album_title}`}
-                                className="min-w-[180px] flex-1 cursor-pointer text-left"
-                              >
-                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)] hover:underline">
+
+                              <div className="min-w-0 flex-1">
+                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
                                   {tr.title}
                                 </p>
-                                <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">
+                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                                   {tr.artist_name} · {tr.album_title}
                                 </p>
-                              </button>
-                              <div className="flex shrink-0 items-center justify-end gap-2">
-                                {codecLabel && (
-                                  <Badge tone="warn" icon="upgrade">
-                                    {codecLabel}
+                              </div>
+
+                              <div
+                                className="flex shrink-0 items-center justify-end gap-2.5"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {!isReplacementCompleted && (
+                                  <Badge
+                                    tone={item.kind === 'suspect' ? 'err' : 'warn'}
+                                    icon={item.kind === 'suspect' ? 'warning' : 'upgrade'}
+                                  >
+                                    {item.kind === 'suspect' ? 'Suspect' : 'Lossy'}
+                                    {specSuffix}
                                   </Badge>
                                 )}
-                                <IconButton
-                                  size="sm"
-                                  variant="secondary"
-                                  icon="graphic_eq"
-                                  label="Mastering Certificate"
-                                  onClick={() =>
-                                    openForLocalTrack({
-                                      localTrackId: tr.id,
-                                      title: tr.title,
-                                      artist: tr.artist_name,
-                                      album: tr.album_title,
-                                      existingAuditJson: tr.audit_json,
-                                    })
-                                  }
-                                />
-                                <InlineTrackAction
+                                <MasteringRowAction
+                                  kind={item.kind}
                                   job={job}
                                   optimisticQueued={!!optimisticKeys[tKey]}
-                                  idleLabel="Upgrade"
-                                  onDownload={() =>
+                                  onInspectCert={() => openMasteringCertForItem(item)}
+                                  onAction={() =>
                                     enqueueMut.mutate({
                                       items: [
-                                        toUpgradeInput(tr, settings?.manual_source_selection ?? false),
+                                        toUpgradeInput(
+                                          tr,
+                                          settings?.manual_source_selection ?? false,
+                                        ),
                                       ],
-                                      openPickerIfManual: true,
-                                    })
-                                  }
-                                  onChooseSource={() =>
-                                    enqueueMut.mutate({
-                                      items: [toUpgradeInput(tr, true)],
                                       openPickerIfManual: true,
                                     })
                                   }
                                 />
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    </Card>
-                  )}
-                </section>
-              )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </Card>
+                )}
               </div>
             </>
           )}

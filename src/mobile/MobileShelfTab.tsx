@@ -6,11 +6,19 @@ import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
 import {
+  buildMasteringIssues,
+  useMasteringUiStore,
+  type MasteringFilter,
+  type MasteringIssueItem,
+  type MasteringViewMode,
+} from '../state/masteringUi';
+import {
   loadOfflineShelfSnapshot,
   saveOfflineShelfSnapshot,
   type OfflineShelfSnapshot,
 } from '../state/offlineShelfCache';
 import { useUiPrefsStore } from '../state/uiPrefs';
+import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
 import {
   Badge,
   Button,
@@ -25,8 +33,9 @@ import {
 } from '../ui';
 import { hapticMedium } from './mobileNative';
 import { MobileSheet } from './MobileSheet';
-import type { MobileCertPayload } from './MobileSheets';
+import { MobileActionSheet, type MobileActionSheetItem, type MobileCertPayload } from './MobileSheets';
 import { PullToRefreshIndicator } from './PullToRefreshIndicator';
+import { useLongPress } from './useLongPress';
 import { usePullToRefresh } from './usePullToRefresh';
 
 export type MobileShelfSub = 'albums' | 'artists' | 'wanted' | 'lab';
@@ -37,7 +46,103 @@ type ArtistSort = 'name' | 'albums' | 'tracks';
 type ArtistFilter = 'all' | 'following' | 'unfollowed';
 type WantedSort = 'fewest' | 'most' | 'title';
 type LabSort = 'artist' | 'title' | 'bitrate';
-type LabFilter = 'all' | 'suspect' | 'lossy';
+
+function MobileMasteringTrackRow({
+  item,
+  studioTelemetry,
+  onOpenCert,
+  onOpenAlbum,
+  onPrimaryAction,
+  onLongPress,
+}: {
+  item: MasteringIssueItem;
+  studioTelemetry: boolean;
+  onOpenCert: () => void;
+  onOpenAlbum: () => void;
+  onPrimaryAction: () => void;
+  onLongPress: () => void;
+}) {
+  const t = item.track;
+  const isSuspect = item.kind === 'suspect';
+  const { pressing, handlers, consumeLongPress } = useLongPress({
+    delayMs: 450,
+    onLongPress,
+  });
+
+  const specSuffix =
+    studioTelemetry && isSuspect && t.bit_depth && t.sample_rate
+      ? ` · ${t.bit_depth}/${(t.sample_rate / 1000).toFixed(1)}`
+      : studioTelemetry && !isSuspect && t.codec
+        ? ` · ${t.codec.toUpperCase()}${t.bitrate_kbps ? ` ${t.bitrate_kbps}k` : ''}`
+        : '';
+
+  return (
+    <div
+      {...handlers}
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        if (consumeLongPress()) return;
+        onOpenCert();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpenCert();
+        }
+      }}
+      style={{
+        borderRadius: 'var(--r-md)',
+        backgroundColor: pressing ? 'var(--pd-surface-2)' : 'transparent',
+      }}
+      className="flex min-h-[60px] items-center justify-between gap-2.5 px-1 py-2 transition-colors"
+    >
+      <button
+        type="button"
+        data-longpress-ignore="true"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenAlbum();
+        }}
+        className="pd-press h-11 w-11 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-2)]"
+        aria-label={`Open ${t.album_title}`}
+      >
+        <CoverImage
+          src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
+          alt={t.album_title}
+          radius="sm"
+          className="aspect-square h-11 w-11 shrink-0"
+        />
+      </button>
+
+      <div className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center text-left">
+        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">{t.title}</p>
+        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
+          {t.artist_name} · {t.album_title}
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2" data-longpress-ignore="true">
+        <Badge tone={isSuspect ? 'err' : 'warn'} icon={isSuspect ? 'warning' : 'upgrade'}>
+          {isSuspect ? 'Suspect' : 'Lossy'}
+          {specSuffix}
+        </Badge>
+        <IconButton
+          icon={isSuspect ? 'swap_horiz' : 'upgrade'}
+          size="lg"
+          variant="secondary"
+          pill
+          label={isSuspect ? `Replace ${t.title}` : `Upgrade ${t.title} to lossless`}
+          className="shrink-0"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPrimaryAction();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
 
 const EMPTY_ALBUMS: LocalAlbumSummary[] = [];
 const EMPTY_ARTISTS: LocalArtist[] = [];
@@ -145,11 +250,17 @@ export function MobileShelfTab({
   const [artistFilter, setArtistFilter] = useState<ArtistFilter>('all');
   const [wantedSort, setWantedSort] = useState<WantedSort>('fewest');
   const [labSort, setLabSort] = useState<LabSort>('artist');
-  const [labFilter, setLabFilter] = useState<LabFilter | null>(null);
+  const [labFilter, setLabFilter] = useState<MasteringFilter | null>(null);
+  const [labViewMode, setLabViewMode] = useState<MasteringViewMode>('album');
+  const [expandedLabAlbums, setExpandedLabAlbums] = useState<Record<string, boolean>>({});
+  const [labActionTarget, setLabActionTarget] = useState<MasteringIssueItem | null>(null);
   const [albumLimit, setAlbumLimit] = useState(60);
   const [artistLimit, setArtistLimit] = useState(60);
   const [labLimit, setLabLimit] = useState(40);
   const [offlineSnap, setOfflineSnap] = useState<OfflineShelfSnapshot | null>(null);
+  const dismissedMasteringIds = useMasteringUiStore((s) => s.dismissedIds);
+  const dismissMasteringTrack = useMasteringUiStore((s) => s.dismissTrack);
+  const restoreAllMastering = useMasteringUiStore((s) => s.restoreAll);
 
   useEffect(() => {
     void loadOfflineShelfSnapshot().then((snap) => {
@@ -319,46 +430,43 @@ export function MobileShelfTab({
     return sorted;
   }, [missing, q, wantedSort]);
 
-  const sortLabTracks = (list: LocalTrack[]) => {
-    const filtered = list.filter(
-      (t) =>
-        !q ||
-        (t.title ?? '').toLowerCase().includes(q) ||
-        (t.artist_name ?? '').toLowerCase().includes(q) ||
-        (t.album_title ?? '').toLowerCase().includes(q),
-    );
-    const sorted = [...filtered];
-    sorted.sort((a, b) => {
+  const rawSuspectTracks = audit?.suspect_tracks ?? [];
+  const rawLossyTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
+  const activeSuspectPreCount = useMemo(
+    () => rawSuspectTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
+    [rawSuspectTracks, dismissedMasteringIds],
+  );
+  const unverifiedFlacCount = audit?.unverified_flac_count ?? 0;
+  const effectiveLabFilter: MasteringFilter =
+    labFilter ?? (activeSuspectPreCount > 0 ? 'suspect' : 'lossy');
+
+  const masteringData = useMemo(() => {
+    const built = buildMasteringIssues({
+      suspectTracks: rawSuspectTracks,
+      lossyTracks: rawLossyTracks,
+      dismissedIds: dismissedMasteringIds,
+      filter: effectiveLabFilter,
+      query: filter,
+    });
+    const sortedFlat = [...built.flatItems].sort((a, b) => {
       if (labSort === 'title') {
-        return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
+        return (a.track.title ?? '').localeCompare(b.track.title ?? '', undefined, {
+          sensitivity: 'base',
+        });
       }
       if (labSort === 'bitrate') {
-        return (a.bitrate_kbps ?? 9999) - (b.bitrate_kbps ?? 9999);
+        return (a.track.bitrate_kbps ?? 9999) - (b.track.bitrate_kbps ?? 9999);
       }
-      const cmp = (a.artist_name ?? '').localeCompare(b.artist_name ?? '', undefined, {
+      const cmp = (a.track.artist_name ?? '').localeCompare(b.track.artist_name ?? '', undefined, {
         sensitivity: 'base',
       });
       if (cmp !== 0) return cmp;
-      return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
+      return (a.track.title ?? '').localeCompare(b.track.title ?? '', undefined, {
+        sensitivity: 'base',
+      });
     });
-    return sorted;
-  };
-
-  const filteredMp3 = useMemo(
-    () => sortLabTracks(audit?.lossy_tracks ?? audit?.mp3_tracks ?? []),
-    [audit, q, labSort],
-  );
-
-  const filteredSuspect = useMemo(
-    () => sortLabTracks(audit?.suspect_tracks ?? []),
-    [audit, q, labSort],
-  );
-
-  const suspectCount = audit?.suspect_tracks.length ?? 0;
-  const totalLossyCount = (audit?.lossy_tracks ?? audit?.mp3_tracks ?? []).length;
-  const unverifiedFlacCount = audit?.unverified_flac_count ?? 0;
-  const effectiveLabFilter: LabFilter =
-    labFilter ?? (suspectCount > 0 ? 'suspect' : 'lossy');
+    return { ...built, flatItems: sortedFlat };
+  }, [rawSuspectTracks, rawLossyTracks, dismissedMasteringIds, effectiveLabFilter, filter, labSort]);
 
   useEffect(() => {
     setAlbumLimit(60);
@@ -412,6 +520,32 @@ export function MobileShelfTab({
         title: t.title,
         artist: t.artist_name,
         album: t.album_title,
+        onPickSource: () => {
+          hapticMedium();
+          enqueueMut.mutate({
+            items: [
+              {
+                target_artist: t.artist_name,
+                target_album: t.album_title,
+                target_track: t.title,
+                target_track_number: t.track_number,
+                target_disc_number: t.disc_number,
+                target_duration_ms: t.duration_ms,
+                target_isrc: t.isrc,
+                replace_local_track_id: t.id,
+                require_selection: true,
+              },
+            ],
+            openPickerIfManual: true,
+          });
+        },
+        onDismiss: () => {
+          dismissMasteringTrack(t.id);
+          pushToast({
+            title: 'Marked as verified',
+            subtitle: `${t.artist_name} — ${t.title}`,
+          });
+        },
         report: res.report,
       });
     } catch (err) {
@@ -937,8 +1071,76 @@ export function MobileShelfTab({
 
       {isOnline && sub === 'lab' && (
         <div className="space-y-4">
-          {/* Single-row Mastering Actions: Audit unverified (N) + compact Hunt (N) */}
-          {(unverifiedFlacCount > 0 || totalLossyCount > 0) && (
+          {/* 1. Compact Proportional Library Health Strip */}
+          <MasteringHealthStrip
+            compact
+            hiresCount={audit?.verified_hires_count ?? 0}
+            cdCount={audit?.verified_cd_count ?? 0}
+            lossyCount={masteringData.activeLossyCount}
+            suspectCount={masteringData.activeSuspectCount}
+            activeFilter={effectiveLabFilter}
+            onSelectFilter={setLabFilter}
+          />
+
+          {/* 2. Compact Filter Pills + By Album / Flat Tracks 2-Icon Toggle (>= 44px touch targets, zero truncation at 360px) */}
+          <div className="flex w-full min-w-0 items-center gap-2">
+            <Segmented<MasteringFilter>
+              size="lg"
+              fullWidth
+              value={effectiveLabFilter}
+              onChange={setLabFilter}
+              className="min-w-0 flex-1 [&>button]:px-2 [&>button]:text-[12.5px]"
+              options={[
+                { value: 'suspect', label: 'Suspect' },
+                { value: 'lossy', label: 'Lossy' },
+                { value: 'all', label: 'All' },
+              ]}
+            />
+
+            <div
+              role="group"
+              aria-label="Mastering view mode"
+              style={{
+                height: 'var(--pd-h-lg)',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'var(--pd-surface-2)',
+                boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
+              }}
+              className="inline-flex shrink-0 items-center overflow-hidden"
+            >
+              {(
+                [
+                  { value: 'album' as MasteringViewMode, icon: 'album', label: 'By Album' },
+                  {
+                    value: 'tracks' as MasteringViewMode,
+                    icon: 'format_list_bulleted',
+                    label: 'Flat Tracks',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = labViewMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-label={opt.label}
+                    aria-pressed={active}
+                    onClick={() => setLabViewMode(opt.value)}
+                    style={{
+                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'transparent',
+                      color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                    }}
+                    className="pd-press inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center transition-colors"
+                  >
+                    <Icon name={opt.icon} size={20} filled={active} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Single-row Mastering Actions (at most ONE primary --pd-accent CTA) */}
+          {(unverifiedFlacCount > 0 || masteringData.activeLossyCount > 0) && (
             <div className="flex flex-nowrap items-center gap-2">
               {unverifiedFlacCount > 0 && (
                 <Button
@@ -953,7 +1155,7 @@ export function MobileShelfTab({
                   Audit unverified ({unverifiedFlacCount})
                 </Button>
               )}
-              {totalLossyCount > 0 && (
+              {masteringData.activeLossyCount > 0 && (
                 <Button
                   size="lg"
                   variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
@@ -961,7 +1163,8 @@ export function MobileShelfTab({
                   loading={enqueueMut.isPending}
                   onClick={() => {
                     hapticMedium();
-                    const allLossy = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
+                    const allLossy = rawLossyTracks.filter((tr) => !dismissedMasteringIds[tr.id]);
+                    if (allLossy.length === 0) return;
                     enqueueMut.mutate({
                       items: allLossy.map((tr) => ({
                         target_artist: tr.artist_name,
@@ -984,211 +1187,224 @@ export function MobileShelfTab({
                       : 'min-w-0 flex-1 whitespace-nowrap'
                   }
                 >
-                  Hunt ({totalLossyCount})
+                  Upgrade ({masteringData.activeLossyCount})
                 </Button>
               )}
             </div>
           )}
 
-          {/* Suspect Tracks */}
-          {(effectiveLabFilter === 'suspect' || effectiveLabFilter === 'all') && (
-            <section className="space-y-2">
-              {effectiveLabFilter === 'all' && (
-                <h2 className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
-                  Suspect / Upsampled ({filteredSuspect.length})
-                </h2>
-              )}
-              {filteredSuspect.length === 0 ? (
-                effectiveLabFilter === 'suspect' && (
-                  <EmptyState
-                    icon="verified"
-                    title="No suspect files flagged"
-                    description="Every audited lossless track passed spectral verification."
-                  />
-                )
-              ) : (
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {filteredSuspect.slice(0, labLimit).map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex min-h-[60px] items-center justify-between gap-2.5 py-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onOpenLocalAlbum(t.album_id)}
-                        className="pd-press h-11 w-11 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-2)]"
-                        aria-label={`Open ${t.album_title}`}
-                      >
-                        <CoverImage
-                          src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
-                          alt={t.album_title}
-                          radius="sm"
-                          className="aspect-square h-11 w-11 shrink-0"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openMasteringCert(t)}
-                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center text-left"
-                      >
-                        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
-                          {t.title}
-                        </p>
-                        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
-                          {t.artist_name} · {t.album_title}
-                        </p>
-                        {studioTelemetry && t.bit_depth && t.sample_rate && (
-                          <p className="pd-micro pd-tabular text-[var(--pd-warn)]">
-                            {t.bit_depth}/{(t.sample_rate / 1000).toFixed(1)} kHz
-                          </p>
-                        )}
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Badge tone="warn" icon="warning">
-                          Suspect
-                        </Badge>
-                        <IconButton
-                          icon="swap_horiz"
-                          size="lg"
-                          variant="ghost"
-                          pill
-                          label={`Replace suspect ${t.title}`}
-                          style={{
-                            backgroundColor: 'color-mix(in srgb, var(--pd-warn) 14%, transparent)',
-                            color: 'var(--pd-warn)',
-                          }}
-                          className="shrink-0 hover:brightness-110"
-                          onClick={() => {
-                            hapticMedium();
-                            enqueueMut.mutate({
-                              items: [
-                                {
-                                  target_artist: t.artist_name,
-                                  target_album: t.album_title,
-                                  target_track: t.title,
-                                  target_track_number: t.track_number,
-                                  target_disc_number: t.disc_number,
-                                  target_duration_ms: t.duration_ms,
-                                  target_isrc: t.isrc,
-                                  replace_local_track_id: t.id,
-                                },
-                              ],
-                            });
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {effectiveLabFilter === 'suspect' && (
-                <ProgressiveSentinel
-                  hasMore={filteredSuspect.length > labLimit}
-                  remaining={filteredSuspect.length - labLimit}
-                  onLoadMore={() => setLabLimit((n) => n + 40)}
-                />
-              )}
-            </section>
-          )}
+          {/* 4. Issue List: Grouped By Album (default) or Flat Tracks */}
+          {masteringData.flatItems.length === 0 ? (
+            <EmptyState
+              icon="verified"
+              title={
+                q
+                  ? 'No matching tracks'
+                  : effectiveLabFilter === 'suspect'
+                    ? 'No suspect files flagged'
+                    : effectiveLabFilter === 'lossy'
+                      ? 'All tracks lossless'
+                      : 'Your library looks clean'
+              }
+              description={
+                q
+                  ? 'Try clearing your search filter.'
+                  : effectiveLabFilter === 'suspect'
+                    ? 'Every audited lossless track passed spectral verification.'
+                    : effectiveLabFilter === 'lossy'
+                      ? 'No lossy tracks left to upgrade.'
+                      : 'No suspect rips or lossy tracks waiting for attention.'
+              }
+            />
+          ) : labViewMode === 'album' ? (
+            <div>
+              {masteringData.albumGroups.map((group, gIdx) => {
+                const isExpanded = Boolean(expandedLabAlbums[group.key]);
+                const toggleExpand = () =>
+                  setExpandedLabAlbums((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                const hasSuspect = group.suspectCount > 0;
+                const badgeText =
+                  group.suspectCount > 0 && group.lossyCount > 0
+                    ? `${group.items.length} Issues`
+                    : group.suspectCount > 0
+                      ? `${group.suspectCount} Suspect`
+                      : `${group.lossyCount} Lossy`;
 
-          {/* Lossy Upgrades */}
-          {(effectiveLabFilter === 'lossy' || effectiveLabFilter === 'all') && (
-            <section className="space-y-2">
-              {effectiveLabFilter === 'all' && (
-                <h2 className="pd-body-sm pd-tabular font-semibold text-[var(--pd-ink-1)]">
-                  Lossy Upgrades ({filteredMp3.length})
-                </h2>
-              )}
-              {filteredMp3.length === 0 ? (
-                effectiveLabFilter === 'lossy' && (
-                  <EmptyState
-                    icon="verified"
-                    title="All tracks lossless"
-                    description="No lossy MP3 tracks left to upgrade."
-                  />
-                )
-              ) : (
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {filteredMp3.slice(0, labLimit).map((t) => (
+                return (
+                  <div key={group.key}>
+                    {gIdx > 0 && (
+                      <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                    )}
                     <div
-                      key={t.id}
-                      className="flex min-h-[60px] items-center justify-between gap-2.5 py-2.5"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      onClick={toggleExpand}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleExpand();
+                        }
+                      }}
+                      className="flex min-h-[64px] items-center gap-2.5 py-2.5"
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenLocalAlbum(t.album_id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLocalAlbum(group.albumId);
+                        }}
+                        aria-label={`Open ${group.albumTitle}`}
                         className="pd-press h-11 w-11 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-2)]"
-                        aria-label={`Open ${t.album_title}`}
                       >
                         <CoverImage
-                          src={mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`)}
-                          alt={t.album_title}
+                          src={mediaUrl(`/api/v1/artwork/album/${group.albumId}?size=160`)}
+                          alt={group.albumTitle}
                           radius="sm"
                           className="aspect-square h-11 w-11 shrink-0"
                         />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void openMasteringCert(t)}
-                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center text-left"
+
+                      <div className="min-w-0 flex-1 text-left">
+                        <p className="pd-body-sm truncate font-semibold text-[var(--pd-ink-1)]">
+                          {group.albumTitle}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {group.artistName}
+                        </p>
+                      </div>
+
+                      <div
+                        className="flex shrink-0 items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
-                          {t.title}
-                        </p>
-                        <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
-                          {t.artist_name} · {t.album_title}
-                        </p>
-                        {studioTelemetry && t.codec && (
-                          <p className="pd-micro pd-tabular text-[var(--pd-warn)]">
-                            {t.codec.toUpperCase()}
-                            {t.bitrate_kbps ? ` · ${t.bitrate_kbps} kbps` : ''}
-                          </p>
-                        )}
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Badge tone="warn" icon="upgrade">
-                          Upgrade
-                        </Badge>
+                        <Badge tone={hasSuspect ? 'err' : 'warn'}>{badgeText}</Badge>
                         <IconButton
-                          icon="upgrade"
+                          icon={hasSuspect ? 'swap_horiz' : 'upgrade'}
                           size="lg"
-                          variant="ghost"
+                          variant="secondary"
                           pill
-                          label={`Upgrade ${t.title} to lossless`}
-                          style={{
-                            backgroundColor: 'var(--pd-accent-soft)',
-                            color: 'var(--pd-accent)',
-                          }}
-                          className="shrink-0 hover:brightness-110"
+                          label={
+                            hasSuspect
+                              ? `Fix ${group.albumTitle}`
+                              : `Upgrade ${group.albumTitle}`
+                          }
                           onClick={() => {
                             hapticMedium();
                             enqueueMut.mutate({
-                              items: [
-                                {
-                                  target_artist: t.artist_name,
-                                  target_album: t.album_title,
-                                  target_track: t.title,
-                                  target_track_number: t.track_number,
-                                  target_disc_number: t.disc_number,
-                                  target_duration_ms: t.duration_ms,
-                                  target_isrc: t.isrc,
-                                  replace_local_track_id: t.id,
-                                },
-                              ],
+                              items: group.items.map((it) => ({
+                                target_artist: it.track.artist_name,
+                                target_album: it.track.album_title,
+                                target_track: it.track.title,
+                                target_track_number: it.track.track_number,
+                                target_disc_number: it.track.disc_number,
+                                target_duration_ms: it.track.duration_ms,
+                                target_isrc: it.track.isrc,
+                                replace_local_track_id: it.track.id,
+                              })),
+                              toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
+                              toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
                             });
                           }}
                         />
+                        <Icon
+                          name="expand_more"
+                          size={20}
+                          className={`shrink-0 text-[var(--pd-ink-2)] transition-transform duration-200 ${
+                            isExpanded ? 'rotate-0' : '-rotate-90'
+                          }`}
+                        />
                       </div>
                     </div>
-                  ))}
+
+                    {/* Grid-row accordion honoring Reduce Motion */}
+                    <div
+                      style={{
+                        transition: 'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
+                      }}
+                      className={`grid ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="pb-2 pl-2">
+                          {group.items.map((item, tIdx) => (
+                            <div key={item.track.id}>
+                              {tIdx > 0 && (
+                                <div
+                                  aria-hidden="true"
+                                  className="mx-1 h-px bg-[var(--pd-hairline)]"
+                                />
+                              )}
+                              <MobileMasteringTrackRow
+                                item={item}
+                                studioTelemetry={studioTelemetry}
+                                onOpenCert={() => void openMasteringCert(item.track)}
+                                onOpenAlbum={() => onOpenLocalAlbum(item.track.album_id)}
+                                onPrimaryAction={() => {
+                                  hapticMedium();
+                                  enqueueMut.mutate({
+                                    items: [
+                                      {
+                                        target_artist: item.track.artist_name,
+                                        target_album: item.track.album_title,
+                                        target_track: item.track.title,
+                                        target_track_number: item.track.track_number,
+                                        target_disc_number: item.track.disc_number,
+                                        target_duration_ms: item.track.duration_ms,
+                                        target_isrc: item.track.isrc,
+                                        replace_local_track_id: item.track.id,
+                                      },
+                                    ],
+                                  });
+                                }}
+                                onLongPress={() => setLabActionTarget(item)}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            /* Flat Tracks Mode */
+            <div>
+              {masteringData.flatItems.slice(0, labLimit).map((item, idx) => (
+                <div key={item.track.id}>
+                  {idx > 0 && <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />}
+                  <MobileMasteringTrackRow
+                    item={item}
+                    studioTelemetry={studioTelemetry}
+                    onOpenCert={() => void openMasteringCert(item.track)}
+                    onOpenAlbum={() => onOpenLocalAlbum(item.track.album_id)}
+                    onPrimaryAction={() => {
+                      hapticMedium();
+                      enqueueMut.mutate({
+                        items: [
+                          {
+                            target_artist: item.track.artist_name,
+                            target_album: item.track.album_title,
+                            target_track: item.track.title,
+                            target_track_number: item.track.track_number,
+                            target_disc_number: item.track.disc_number,
+                            target_duration_ms: item.track.duration_ms,
+                            target_isrc: item.track.isrc,
+                            replace_local_track_id: item.track.id,
+                          },
+                        ],
+                      });
+                    }}
+                    onLongPress={() => setLabActionTarget(item)}
+                  />
                 </div>
-              )}
+              ))}
               <ProgressiveSentinel
-                hasMore={filteredMp3.length > labLimit}
-                remaining={filteredMp3.length - labLimit}
+                hasMore={masteringData.flatItems.length > labLimit}
+                remaining={masteringData.flatItems.length - labLimit}
                 onLoadMore={() => setLabLimit((n) => n + 40)}
               />
-            </section>
+            </div>
           )}
         </div>
       )}
@@ -1326,67 +1542,20 @@ export function MobileShelfTab({
             <>
               <div className="space-y-2">
                 <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Filter</p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      {
-                        key: 'hires',
-                        label: 'Hi-Res',
-                        count: audit?.verified_hires_count ?? 0,
-                        color: 'var(--pd-hires)',
-                        target: 'all' as LabFilter,
-                        active: effectiveLabFilter === 'all',
-                      },
-                      {
-                        key: 'verified',
-                        label: 'Verified',
-                        count: audit?.verified_cd_count ?? 0,
-                        color: 'var(--pd-ok)',
-                        target: 'all' as LabFilter,
-                        active: effectiveLabFilter === 'all',
-                      },
-                      {
-                        key: 'lossy',
-                        label: 'Lossy',
-                        count: totalLossyCount,
-                        color: 'var(--pd-warn)',
-                        target: 'lossy' as LabFilter,
-                        active: effectiveLabFilter === 'lossy',
-                      },
-                      {
-                        key: 'suspect',
-                        label: 'Suspect',
-                        count: suspectCount,
-                        color: 'var(--pd-err)',
-                        target: 'suspect' as LabFilter,
-                        active: effectiveLabFilter === 'suspect',
-                      },
+                      { value: 'suspect' as MasteringFilter, label: 'Suspect' },
+                      { value: 'lossy' as MasteringFilter, label: 'Lossy Upgrades' },
+                      { value: 'all' as MasteringFilter, label: 'All Issues' },
                     ] as const
-                  ).map((kpi) => (
-                    <button
-                      key={kpi.key}
-                      type="button"
-                      aria-pressed={kpi.active}
-                      onClick={() => setLabFilter(kpi.target)}
-                      style={{
-                        borderRadius: 'var(--r-lg)',
-                        backgroundColor: 'var(--pd-surface-1)',
-                        boxShadow: kpi.active
-                          ? `inset 0 0 0 1.5px ${kpi.color}`
-                          : 'inset 0 0 0 1px var(--pd-hairline)',
-                      }}
-                      className="pd-press flex min-h-[52px] items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors"
-                    >
-                      <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
-                        {kpi.label}
-                      </span>
-                      <span
-                        style={{ color: kpi.color }}
-                        className="pd-body-md pd-tabular font-bold"
-                      >
-                        {kpi.count.toLocaleString()}
-                      </span>
-                    </button>
+                  ).map((opt) => (
+                    <FilterChip
+                      key={opt.value}
+                      active={effectiveLabFilter === opt.value}
+                      label={opt.label}
+                      onClick={() => setLabFilter(opt.value)}
+                    />
                   ))}
                 </div>
               </div>
@@ -1410,6 +1579,26 @@ export function MobileShelfTab({
                   ))}
                 </div>
               </div>
+
+              {masteringData.dismissedCount > 0 && (
+                <div className="pt-1">
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    icon="undo"
+                    fullWidth
+                    onClick={() => {
+                      restoreAllMastering();
+                      pushToast({
+                        title: 'Restored dismissed tracks',
+                        subtitle: `${masteringData.dismissedCount} track${masteringData.dismissedCount === 1 ? '' : 's'} returned to Mastering`,
+                      });
+                    }}
+                  >
+                    Restore Dismissed ({masteringData.dismissedCount})
+                  </Button>
+                </div>
+              )}
             </>
           )}
 
@@ -1437,6 +1626,101 @@ export function MobileShelfTab({
           </div>
         </div>
       </MobileSheet>
+
+      {/* Long-Press Mastering Action Sheet (Zero ⋮ buttons) */}
+      <MobileActionSheet
+        open={labActionTarget !== null}
+        onClose={() => setLabActionTarget(null)}
+        title={labActionTarget?.track.title ?? ''}
+        subtitle={
+          labActionTarget
+            ? `${labActionTarget.track.artist_name} · ${labActionTarget.track.album_title}`
+            : undefined
+        }
+        coverUrl={
+          labActionTarget
+            ? mediaUrl(`/api/v1/artwork/album/${labActionTarget.track.album_id}?size=160`)
+            : undefined
+        }
+        actions={
+          labActionTarget
+            ? ([
+                {
+                  label: 'Inspect Mastering Certificate',
+                  icon: 'graphic_eq',
+                  onSelect: () => void openMasteringCert(labActionTarget.track),
+                },
+                {
+                  label: 'Manual Peer Pick',
+                  icon: 'tune',
+                  onSelect: () => {
+                    hapticMedium();
+                    const t = labActionTarget.track;
+                    enqueueMut.mutate({
+                      items: [
+                        {
+                          target_artist: t.artist_name,
+                          target_album: t.album_title,
+                          target_track: t.title,
+                          target_track_number: t.track_number,
+                          target_disc_number: t.disc_number,
+                          target_duration_ms: t.duration_ms,
+                          target_isrc: t.isrc,
+                          replace_local_track_id: t.id,
+                          require_selection: true,
+                        },
+                      ],
+                      openPickerIfManual: true,
+                    });
+                  },
+                },
+                {
+                  label:
+                    labActionTarget.kind === 'suspect'
+                      ? 'Replace Track'
+                      : 'Upgrade to Lossless',
+                  icon: labActionTarget.kind === 'suspect' ? 'swap_horiz' : 'upgrade',
+                  onSelect: () => {
+                    hapticMedium();
+                    const t = labActionTarget.track;
+                    enqueueMut.mutate({
+                      items: [
+                        {
+                          target_artist: t.artist_name,
+                          target_album: t.album_title,
+                          target_track: t.title,
+                          target_track_number: t.track_number,
+                          target_disc_number: t.disc_number,
+                          target_duration_ms: t.duration_ms,
+                          target_isrc: t.isrc,
+                          replace_local_track_id: t.id,
+                        },
+                      ],
+                    });
+                  },
+                },
+                {
+                  label: 'Open Album',
+                  icon: 'album',
+                  onSelect: () => onOpenLocalAlbum(labActionTarget.track.album_id),
+                },
+                {
+                  label: 'Mark as Verified / Dismiss',
+                  icon: 'check_circle',
+                  destructive: true,
+                  onSelect: () => {
+                    const t = labActionTarget.track;
+                    dismissMasteringTrack(t.id);
+                    pushToast({
+                      title: 'Marked as verified',
+                      subtitle: `${t.artist_name} — ${t.title}`,
+                    });
+                  },
+                },
+              ] satisfies MobileActionSheetItem[])
+            : []
+        }
+      />
     </div>
   );
 }
