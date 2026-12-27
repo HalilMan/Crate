@@ -190,3 +190,23 @@ CREATE TABLE IF NOT EXISTS album_affinity (
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_album_affinity_score ON album_affinity(play_count DESC, last_played_at DESC);
+
+CREATE TABLE IF NOT EXISTS artist_provider_map (
+    artist_key TEXT PRIMARY KEY,
+    itunes_artist_id TEXT,
+    deezer_artist_id TEXT,
+    apple_music_url TEXT,
+    mbid TEXT,
+    manual_override INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artist_provider_map_deezer ON artist_provider_map(deezer_artist_id);
+CREATE INDEX IF NOT EXISTS idx_artist_provider_map_itunes ON artist_provider_map(itunes_artist_id);
+
+CREATE TABLE IF NOT EXISTS album_match_overrides (
+    match_key TEXT PRIMARY KEY,
+    apple_music_url TEXT,
+    itunes_collection_id TEXT,
+    deezer_album_id TEXT,
+    updated_at INTEGER NOT NULL
+);

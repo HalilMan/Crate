@@ -283,10 +283,11 @@ fn main() {
 
     let cfg = load_or_create_config().expect("load config");
     let db = Database::open(&db_path()).expect("open sqlite database");
-    let catalog = CatalogService::new(db.clone());
+    let mut catalog = CatalogService::new(db.clone());
     let slskd = SlskdManager::new();
     let slskd_limiter = new_search_limiter(cfg.search_interval_ms);
     let (events_tx, _) = broadcast::channel(256);
+    catalog.set_events_tx(events_tx.clone());
     let (library_watcher_tx, _) = tokio::sync::watch::channel(std::path::PathBuf::from(&cfg.library_path));
 
     let cfg_arc = Arc::new(RwLock::new(cfg.clone()));

@@ -873,6 +873,9 @@ mod tests {
                 explicit: false,
                 local_album_id: None,
                 owned_tracks: 0,
+                itunes_collection_id: None,
+                apple_music_url: None,
+                deezer_id: Some(id.to_string()),
             },
             tracks: tracks
                 .iter()

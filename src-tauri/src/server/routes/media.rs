@@ -1,8 +1,9 @@
 use crate::config::media_cache_dir;
+use crate::db::provider_map::{get_album_match_override, get_artist_provider_mapping};
 use crate::media_cache::{
     classify_media_path, clear_cache, detect_local_album_media, detect_local_artist_media,
-    files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media, ClearCacheResult,
-    MediaCacheStats, MediaKind, MediaSource,
+    files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media_with_hint,
+    ClearCacheResult, DirectMediaHint, MediaCacheStats, MediaKind, MediaSource,
 };
 use crate::server::state::AppState;
 use axum::body::Body;
@@ -24,6 +25,8 @@ pub struct ResolveMediaQuery {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub title: Option<String>,
+    pub apple_music_url: Option<String>,
+    pub itunes_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -192,13 +195,57 @@ pub async fn resolve_live_media(
     }
 
     // 2. Remote sources (Apple Music Animated Artwork, optional yt-dlp), backed by persistent media-cache/
+    // Check album_match_overrides / artist_provider_map BEFORE fuzzy iTunes text searches.
     if artist_name.trim().is_empty() && album_or_title.trim().is_empty() {
         return Json(ResolvedLiveMedia::none());
     }
 
+    let mut hint = DirectMediaHint {
+        apple_music_url: q.apple_music_url.filter(|s| !s.trim().is_empty()),
+        itunes_id: q.itunes_id.filter(|s| !s.trim().is_empty()),
+    };
+    if hint.apple_music_url.is_none() || hint.itunes_id.is_none() {
+        let kind_db = kind.clone();
+        let art_db = artist_name.clone();
+        let alb_db = album_or_title.clone();
+        if let Ok(db_hint) = st
+            .db
+            .run(move |conn| {
+                if kind_db == "album" {
+                    let ov = get_album_match_override(conn, &art_db, &alb_db)?;
+                    Ok(ov.map(|o| (o.apple_music_url, o.itunes_collection_id)))
+                } else {
+                    let mp = get_artist_provider_mapping(conn, &art_db)?;
+                    Ok(mp.map(|m| (m.apple_music_url, m.itunes_artist_id)))
+                }
+            })
+            .await
+        {
+            if let Some((db_url, db_id)) = db_hint {
+                if hint.apple_music_url.is_none() {
+                    hint.apple_music_url = db_url;
+                }
+                if hint.itunes_id.is_none() {
+                    hint.itunes_id = db_id;
+                }
+            }
+        }
+    }
+
     let cache_root = media_cache_dir();
-    if let Some(entry) =
-        resolve_remote_media(&cache_root, &cfg, &kind, &artist_name, &album_or_title).await
+    if let Some(entry) = resolve_remote_media_with_hint(
+        &cache_root,
+        &cfg,
+        &kind,
+        &artist_name,
+        &album_or_title,
+        if hint.apple_music_url.is_some() || hint.itunes_id.is_some() {
+            Some(&hint)
+        } else {
+            None
+        },
+    )
+    .await
     {
         return Json(ResolvedLiveMedia {
             available: true,

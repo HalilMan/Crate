@@ -279,6 +279,7 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
             let catalog = catalog.clone();
             let dismissed = dismissed.clone();
             async move {
+                catalog.yield_if_interactive().await;
                 let mut errored = false;
                 if deezer_id.is_none() {
                     match catalog.deezer.search_artists(&name).await {
@@ -349,6 +350,9 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
                                 explicit: alb.explicit_lyrics.unwrap_or(false),
                                 local_album_id: None,
                                 owned_tracks: 0,
+                                itunes_collection_id: None,
+                                apple_music_url: None,
+                                deezer_id: Some(alb.id.to_string()),
                             }
                         })
                         .collect(),
@@ -446,6 +450,9 @@ mod tests {
             explicit: false,
             local_album_id,
             owned_tracks: owned,
+            itunes_collection_id: None,
+            apple_music_url: None,
+            deezer_id: Some(id.to_string()),
         }
     }
 

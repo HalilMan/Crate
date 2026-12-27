@@ -260,6 +260,48 @@ pub fn write_negative_cache(cache_root: &Path, cache_key: &str, source: MediaSou
     }
 }
 
+pub fn invalidate_negative_cache(cache_root: &Path, cache_key: &str, source: MediaSource) -> bool {
+    let path = miss_marker_path(cache_root, cache_key, source);
+    if path.is_file() {
+        fs::remove_file(&path).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Remove any `v4:` negative `.miss` markers and stale cached media files for an entity
+/// (used when a user saves or clears a manual Apple Music / catalog match override).
+pub fn invalidate_entity_media_cache(
+    cache_root: &Path,
+    kind: &str,
+    artist: &str,
+    album_or_title: &str,
+) -> usize {
+    let key = build_cache_key(kind, artist, album_or_title);
+    let mut removed = 0usize;
+    for source in [MediaSource::AppleMusic, MediaSource::YtDlp] {
+        if invalidate_negative_cache(cache_root, &key, source) {
+            removed += 1;
+        }
+    }
+    let dir = files_dir(cache_root);
+    for source in [MediaSource::AppleMusic, MediaSource::YtDlp] {
+        for ext in ["mp4", "webm", "gif"] {
+            let p = dir.join(format!("{}_{}.{}", key, source_tag(source), ext));
+            if p.is_file() && fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DirectMediaHint {
+    pub apple_music_url: Option<String>,
+    pub itunes_id: Option<String>,
+}
+
 pub fn is_valid_cache_filename(filename: &str) -> bool {
     if filename.is_empty() || filename.len() > 128 {
         return false;
@@ -1368,119 +1410,176 @@ async fn lookup_itunes_albums_via_artist(artist: &str, album: &str) -> Result<Ve
     Ok(rank_itunes_album_candidates(items, artist, album))
 }
 
+async fn lookup_apple_url_by_itunes_id(kind: &str, itunes_id: &str) -> Option<String> {
+    let id = itunes_id.trim();
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let lookup_url = format!("https://itunes.apple.com/lookup?id={}&country=us", id);
+    let res = tokio::time::timeout(META_TIMEOUT, apple_get(&lookup_url).send())
+        .await
+        .ok()?
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let json: serde_json::Value = tokio::time::timeout(META_TIMEOUT, res.json())
+        .await
+        .ok()?
+        .ok()?;
+    let results = json.get("results")?.as_array()?;
+    let first = results.first()?;
+    let url = if kind == "artist" {
+        first
+            .get("artistLinkUrl")
+            .and_then(|v| v.as_str())
+    } else {
+        first
+            .get("collectionViewUrl")
+            .and_then(|v| v.as_str())
+    }?;
+    if is_allowed_apple_media_url(url) {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
 async fn fetch_apple_music_animated(
     cache_root: &Path,
     cache_key: &str,
     kind: &str,
     artist: &str,
     album: &str,
+    hint: Option<&DirectMediaHint>,
 ) -> RemoteFetchOutcome {
-    let cleaned_album = if kind == "artist" {
-        String::new()
-    } else {
-        let stripped = crate::library::pairs::strip_edition_suffix(album);
-        if stripped.trim().is_empty() {
-            album.trim().to_string()
-        } else {
-            stripped
-        }
-    };
-    let query = if kind == "artist" {
-        artist.trim().to_string()
-    } else {
-        format!("{} {}", artist.trim(), cleaned_album.trim())
-            .trim()
-            .to_string()
-    };
-    if query.is_empty() {
-        return RemoteFetchOutcome::DefinitiveMiss;
-    }
-
-    let entity = if kind == "artist" { "musicArtist" } else { "album" };
-    let search_url = format!(
-        "https://itunes.apple.com/search?term={}&entity={}&limit=10&country=us",
-        urlencoding::encode(&query),
-        entity
-    );
-
-    let search_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&search_url).send()).await {
-        Ok(Ok(r)) => r,
-        _ => return RemoteFetchOutcome::TransientError,
-    };
-
-    if search_res.status().is_server_error() || search_res.status().as_u16() == 429 {
-        return RemoteFetchOutcome::TransientError;
-    }
-    if !search_res.status().is_success() {
-        return RemoteFetchOutcome::DefinitiveMiss;
-    }
-    let json: serde_json::Value =
-        match tokio::time::timeout(META_TIMEOUT, search_res.json()).await {
-            Ok(Ok(j)) => j,
-            _ => return RemoteFetchOutcome::TransientError,
-        };
-    let results = json
-        .get("results")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let norm_artist = normalize_key_part(artist);
     let mut had_transient = false;
-    let mut candidate_urls: Vec<String> = if kind == "artist" {
-        let mut out = Vec::new();
-        for item in &results {
-            let Some(url) = item.get("artistLinkUrl").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let item_artist = item
-                .get("artistName")
-                .and_then(|v| v.as_str())
-                .map(normalize_key_part)
-                .unwrap_or_default();
-            if !norm_artist.is_empty() && !names_compatible(&item_artist, &norm_artist) {
-                continue;
+    let mut candidate_urls: Vec<String> = Vec::new();
+
+    // Direct-ID / override fast path: avoid fuzzy iTunes text search whenever we already
+    // have a validated Apple Music URL or numeric iTunes artistId/collectionId.
+    if let Some(h) = hint {
+        if let Some(ref raw_url) = h.apple_music_url {
+            if is_allowed_apple_media_url(raw_url) {
+                candidate_urls.push(raw_url.trim().to_string());
             }
-            let s = url.to_string();
-            if !out.contains(&s) {
-                out.push(s);
-                if out.len() >= 3 {
-                    break;
+        }
+        if candidate_urls.is_empty() {
+            if let Some(ref iid) = h.itunes_id {
+                if let Some(u) = lookup_apple_url_by_itunes_id(kind, iid).await {
+                    candidate_urls.push(u);
                 }
             }
         }
-        if out.is_empty() {
-            if let Some(first_url) = results
-                .iter()
-                .find_map(|item| item.get("artistLinkUrl").and_then(|v| v.as_str()))
-            {
-                out.push(first_url.to_string());
+    }
+
+    if candidate_urls.is_empty() {
+        let cleaned_album = if kind == "artist" {
+            String::new()
+        } else {
+            let stripped = crate::library::pairs::strip_edition_suffix(album);
+            if stripped.trim().is_empty() {
+                album.trim().to_string()
+            } else {
+                stripped
             }
+        };
+        let query = if kind == "artist" {
+            artist.trim().to_string()
+        } else {
+            format!("{} {}", artist.trim(), cleaned_album.trim())
+                .trim()
+                .to_string()
+        };
+        if query.is_empty() {
+            return RemoteFetchOutcome::DefinitiveMiss;
         }
-        out
-    } else {
-        let mut out = rank_itunes_album_candidates(&results, artist, album);
-        // iTunes album search frequently misses underground/exact albums when artist+album tokens
-        // collide with unrelated singles; fall back to Artist -> Albums lookup to find real albums.
-        if out.len() < 2 && !norm_artist.is_empty() {
-            match lookup_itunes_albums_via_artist(artist, album).await {
-                Ok(via_artist) => {
-                    for u in via_artist {
-                        if !out.contains(&u) {
-                            out.push(u);
-                            if out.len() >= 4 {
-                                break;
+
+        let entity = if kind == "artist" { "musicArtist" } else { "album" };
+        let search_url = format!(
+            "https://itunes.apple.com/search?term={}&entity={}&limit=10&country=us",
+            urlencoding::encode(&query),
+            entity
+        );
+
+        let search_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&search_url).send()).await {
+            Ok(Ok(r)) => r,
+            _ => return RemoteFetchOutcome::TransientError,
+        };
+
+        if search_res.status().is_server_error() || search_res.status().as_u16() == 429 {
+            return RemoteFetchOutcome::TransientError;
+        }
+        if !search_res.status().is_success() {
+            return RemoteFetchOutcome::DefinitiveMiss;
+        }
+        let json: serde_json::Value =
+            match tokio::time::timeout(META_TIMEOUT, search_res.json()).await {
+                Ok(Ok(j)) => j,
+                _ => return RemoteFetchOutcome::TransientError,
+            };
+        let results = json
+            .get("results")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let norm_artist = normalize_key_part(artist);
+        candidate_urls = if kind == "artist" {
+            let mut out = Vec::new();
+            for item in &results {
+                let Some(url) = item.get("artistLinkUrl").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let item_artist = item
+                    .get("artistName")
+                    .and_then(|v| v.as_str())
+                    .map(normalize_key_part)
+                    .unwrap_or_default();
+                if !norm_artist.is_empty() && !names_compatible(&item_artist, &norm_artist) {
+                    continue;
+                }
+                let s = url.to_string();
+                if !out.contains(&s) {
+                    out.push(s);
+                    if out.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+            if out.is_empty() {
+                if let Some(first_url) = results
+                    .iter()
+                    .find_map(|item| item.get("artistLinkUrl").and_then(|v| v.as_str()))
+                {
+                    out.push(first_url.to_string());
+                }
+            }
+            out
+        } else {
+            let mut out = rank_itunes_album_candidates(&results, artist, album);
+            // iTunes album search frequently misses underground/exact albums when artist+album tokens
+            // collide with unrelated singles; fall back to Artist -> Albums lookup to find real albums.
+            if out.len() < 2 && !norm_artist.is_empty() {
+                match lookup_itunes_albums_via_artist(artist, album).await {
+                    Ok(via_artist) => {
+                        for u in via_artist {
+                            if !out.contains(&u) {
+                                out.push(u);
+                                if out.len() >= 4 {
+                                    break;
+                                }
                             }
                         }
                     }
-                }
-                Err(()) => {
-                    had_transient = true;
+                    Err(()) => {
+                        had_transient = true;
+                    }
                 }
             }
-        }
-        out
-    };
+            out
+        };
+    }
 
     if candidate_urls.is_empty() {
         return if had_transient {
@@ -1646,6 +1745,17 @@ pub async fn resolve_remote_media(
     artist: &str,
     album_or_title: &str,
 ) -> Option<CachedMediaEntry> {
+    resolve_remote_media_with_hint(cache_root, cfg, kind, artist, album_or_title, None).await
+}
+
+pub async fn resolve_remote_media_with_hint(
+    cache_root: &Path,
+    cfg: &AppConfig,
+    kind: &str,
+    artist: &str,
+    album_or_title: &str,
+    hint: Option<&DirectMediaHint>,
+) -> Option<CachedMediaEntry> {
     let allow_apple = cfg.live_media_apple_enabled;
     let allow_ytdlp = cfg.live_media_ytdlp_enabled && is_ytdlp_available();
     if !allow_apple && !allow_ytdlp {
@@ -1680,7 +1790,7 @@ pub async fn resolve_remote_media(
         true
     };
     if allow_apple && !apple_neg {
-        match fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title).await
+        match fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title, hint).await
         {
             RemoteFetchOutcome::Hit(entry) => return Some(entry),
             RemoteFetchOutcome::DefinitiveMiss => {
@@ -1788,6 +1898,16 @@ mod tests {
             MediaSource::AppleMusic,
             NEGATIVE_CACHE_TTL_SECS
         ));
+        // Invalidating v4: negative cache marker clears it immediately
+        assert!(invalidate_negative_cache(&cache_root, &key, MediaSource::AppleMusic));
+        assert!(!is_negative_cached(
+            &cache_root,
+            &key,
+            MediaSource::AppleMusic,
+            NEGATIVE_CACHE_TTL_SECS
+        ));
+        // Re-write for the clear_cache check below
+        write_negative_cache(&cache_root, &key, MediaSource::AppleMusic);
         // Independent per source (YtDlp not poisoned by AppleMusic miss)
         assert!(!is_negative_cached(
             &cache_root,

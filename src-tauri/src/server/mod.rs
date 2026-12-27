@@ -493,6 +493,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/catalog/preview",
             get(routes::catalog::resolve_catalog_preview),
         )
+        .route(
+            "/api/v1/catalog/override",
+            post(routes::catalog::save_catalog_override)
+                .delete(routes::catalog::delete_catalog_override),
+        )
         // Telemetry
         .route(
             "/api/v1/telemetry/play",
