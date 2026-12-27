@@ -4,6 +4,7 @@ import { Badge, Button, Icon, IconButton } from '../ui';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
 import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
+import { useUiPrefsStore } from '../state/uiPrefs';
 import { useCandidatePickerStore } from './CandidatePickerModal';
 import { useCertificateModalStore } from './MasteringCertificateModal';
 import { QualityBadge } from './QualityBadge';
@@ -38,6 +39,7 @@ export function InlineTrackAction({
   const openPicker = useCandidatePickerStore((s) => s.openPicker);
   const openFromReport = useCertificateModalStore((s) => s.openFromReport);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
 
   const nextPeerMut = useMutation({
     mutationFn: (id: string) => api.selectJobCandidate(id, { next_best: true }),
@@ -91,24 +93,46 @@ export function InlineTrackAction({
   if (job?.status === 'completed') {
     const report = parseJobReport(job);
     if (report) {
+      const openCert = () =>
+        openFromReport({
+          title: job.target_track,
+          artist: job.target_artist,
+          album: job.target_album,
+          peerSource: job.chosen_peer,
+          report,
+        });
+      const isSuspectReport = report.verdict === 'Suspect' || report.verdict === 'Fail';
+      if (!studioTelemetry) {
+        return wrap(
+          <button
+            type="button"
+            onClick={openCert}
+            aria-label={`Inspect mastering details for ${job.target_track}`}
+            data-pd-tooltip="Inspect Mastering Certificate"
+            className="pd-press inline-flex shrink-0 cursor-pointer items-center rounded-full hover:brightness-110"
+          >
+            {isSuspectReport ? (
+              <Badge tone="warn" icon="warning">
+                Suspect
+              </Badge>
+            ) : (
+              <Badge tone="ok" icon="check">
+                Verified
+              </Badge>
+            )}
+          </button>,
+        );
+      }
       const isHiRes =
         report.verdict === 'Pass' &&
         ((report.bit_depth ?? 16) >= 24 || (report.sample_rate ?? 44100) > 48000);
       return wrap(
         <QualityBadge
-          tier={isHiRes ? 'hires_verified' : 'cd_verified'}
+          tier={isSuspectReport ? 'suspect' : isHiRes ? 'hires_verified' : 'cd_verified'}
           codec={report.codec}
           bitDepth={report.bit_depth}
           sampleRate={report.sample_rate}
-          onClick={() =>
-            openFromReport({
-              title: job.target_track,
-              artist: job.target_artist,
-              album: job.target_album,
-              peerSource: job.chosen_peer,
-              report,
-            })
-          }
+          onClick={openCert}
         />,
       );
     }
@@ -182,7 +206,11 @@ export function InlineTrackAction({
 
   if (job?.status === 'downloading') {
     const pct = Math.min(100, Math.max(0, Math.round(job.progress || 0)));
-    const speedLabel = job.speed_bps > 0 ? formatSpeed(job.speed_bps) : 'Queued';
+    const speedLabel = studioTelemetry
+      ? job.speed_bps > 0
+        ? formatSpeed(job.speed_bps)
+        : 'Queued'
+      : 'Downloading';
     return wrap(
       <>
         <button

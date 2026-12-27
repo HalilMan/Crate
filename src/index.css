@@ -132,16 +132,10 @@
     -webkit-user-select: text;
   }
 
-  /* Standard UI numeric specs use proportional Rethink Sans with tabular-nums (no monospace) */
-  .font-mono-spec {
-    font-family: var(--pd-font-ui);
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* System monospace escape hatch strictly for raw copyable paths & diagnostic logs */
+  /* Zero monospace in UI: code & pre inherit Rethink Sans with tabular numerals */
   code,
   pre {
-    font-family: var(--pd-font-mono);
+    font-family: var(--pd-font-ui);
     font-variant-numeric: tabular-nums;
   }
 

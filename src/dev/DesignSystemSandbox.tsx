@@ -335,7 +335,7 @@ function PdIconButton({
     <button
       type="button"
       aria-label={label}
-      title={label}
+      data-pd-tooltip={label}
       onClick={onClick}
       style={{
         height: spec.height,
@@ -673,7 +673,7 @@ function getContextItems(kind: ContextMenuState['kind']): ContextMenuItem[] {
 }
 
 /* --------------------------------------------------------------------------
-   Platter 1 Adaptive (P1A) — Phone (390×844 S23 FE) Interactive Preview
+   Platter 1 Adaptive (P1A) — Phone (390×844 Android) Interactive Preview
    -------------------------------------------------------------------------- */
 
 interface PhoneSheetState {
@@ -754,7 +754,7 @@ function PhoneAdaptivePreview({
 
   return (
     <div className="max-w-[1120px] mx-auto px-6 py-8 pb-16 flex flex-col lg:flex-row items-center lg:items-start justify-center gap-8">
-      {/* Realistic 390×844 S23 FE Hardware Frame */}
+      {/* Realistic 390×844 Android Hardware Frame */}
       <div className="shrink-0 flex flex-col items-center gap-3">
         <div
           style={{
@@ -783,7 +783,7 @@ function PhoneAdaptivePreview({
               className="shrink-0 px-6 flex items-center justify-between text-[12px] font-semibold pd-tabular text-[var(--pd-ink-1)] relative z-20"
             >
               <span>06:47</span>
-              {/* S23 FE punch-hole camera */}
+              {/* Android punch-hole camera */}
               <span
                 aria-hidden="true"
                 className="w-3 h-3 rounded-full bg-black/90 ring-1 ring-white/10"
@@ -1397,7 +1397,7 @@ function PhoneAdaptivePreview({
           </div>
         </div>
         <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">
-          Galaxy S23 FE · 390×844 CSS px · Edge-to-Edge Android 16
+          Android Phone · 390×844 CSS px · Edge-to-Edge Android 16
         </span>
       </div>
 
@@ -1410,7 +1410,7 @@ function PhoneAdaptivePreview({
           <h2 className="pd-display-md text-[var(--pd-ink-1)]">Phone Sandbox</h2>
           <p className="pd-body-sm text-[var(--pd-ink-2)] mt-1">
             Interactive preview of P1A shell geometry, concentric{' '}
-            <code className="pd-mono-escape text-[var(--pd-ink-1)]">Card</code> padding, 44px touch
+            <code className="pd-tabular font-medium text-[var(--pd-ink-1)]">Card</code> padding, 44px touch
             targets, and opaque bottom sheets.
           </p>
         </div>
@@ -1721,7 +1721,7 @@ export default function DesignSystemSandbox() {
               padding: '0 8px',
             }}
             className="inline-flex items-center gap-1.5"
-            title="Pick sample album cover for Dynamic Color"
+            data-pd-tooltip="Pick sample album cover for Dynamic Color"
           >
             {SAMPLE_ALBUMS.map((alb) => {
               const active = alb.id === selectedAlbumId;
@@ -1733,7 +1733,8 @@ export default function DesignSystemSandbox() {
                     setSelectedAlbumId(alb.id);
                     if (dynamicMode === 'off') setDynamicMode('accent');
                   }}
-                  title={`${alb.title} (${alb.tag})`}
+                  data-pd-tooltip={`${alb.title} (${alb.tag})`}
+                  aria-label={`${alb.title} (${alb.tag})`}
                   style={{
                     width: '20px',
                     height: '20px',
@@ -1931,8 +1932,8 @@ export default function DesignSystemSandbox() {
                   }}
                   className="flex items-center justify-between gap-2 text-[11px] text-[var(--pd-ink-3)]"
                 >
-                  <span>Raw Monospace Escape Hatch (copyable paths only):</span>
-                  <code className="pd-mono-escape selectable text-[var(--pd-ink-2)] truncate">
+                  <span>Copyable Path (Rethink Sans tabular-nums, zero monospace):</span>
+                  <code className="pd-tabular selectable text-[var(--pd-ink-2)] truncate">
                     D:\Music\Floating Points\01.flac
                   </code>
                 </div>
@@ -2582,7 +2583,7 @@ export default function DesignSystemSandbox() {
           {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider) */}
           <div
             ref={volumeZoneRef}
-            title={`Volume ${muted ? 0 : volume}% — scroll mouse wheel to adjust`}
+            data-pd-tooltip={`Volume ${muted ? 0 : volume}% — scroll mouse wheel to adjust`}
             className="hidden sm:flex items-center gap-1.5 shrink-0 px-2 py-1.5 -my-1.5 rounded-full hover:bg-[var(--pd-glass-hover)] transition-colors"
           >
             <button

@@ -166,14 +166,6 @@ export function MobileExploreView({
               className="aspect-square w-full"
             />
           </button>
-          {item.release_date && (
-            <span
-              style={{ borderRadius: 'var(--r-pill)' }}
-              className="pd-micro pd-tabular pointer-events-none absolute left-1.5 top-1.5 bg-black/70 px-1.5 py-0.5 text-white"
-            >
-              {item.release_date.slice(0, 4)}
-            </span>
-          )}
           <button
             type="button"
             aria-label={isQueued ? `View ${item.title} in Downloads` : `Grab ${item.title}`}
@@ -213,7 +205,10 @@ export function MobileExploreView({
           <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
             {item.title}
           </p>
-          <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">{item.artist_name}</p>
+          <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
+            {item.artist_name}
+            {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
+          </p>
           <p className="pd-micro mt-0.5 w-full truncate text-[var(--pd-ink-3)]">{item.reason}</p>
         </button>
       </div>

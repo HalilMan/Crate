@@ -1357,7 +1357,7 @@ export function ShelfPage({
         </div>
       )}
 
-      {/* TAB 3: MASTERING LAB */}
+      {/* TAB 3: MASTERING */}
       {subTab === 'lab' && (
         <div className="space-y-6">
           {auditLoading || !auditData ? (
@@ -1487,11 +1487,19 @@ export function ShelfPage({
                     <Card radius="xl" padding="none" className="overflow-hidden">
                       <div className="divide-y divide-[var(--pd-hairline)]">
                         {auditData.suspect_tracks.map((tr) => {
-                          const job = findJobForTrack(jobs, {
+                          const rawJob = findJobForTrack(jobs, {
                             replaceLocalTrackId: tr.id,
                             artist: tr.artist_name,
                             track: tr.title,
                           });
+                          // Ignore historical non-replacement completed jobs so an older import
+                          // never masks a suspect track or renders a contradictory verified badge.
+                          const job =
+                            rawJob &&
+                            (rawJob.status !== 'completed' || rawJob.replace_local_track_id === tr.id)
+                              ? rawJob
+                              : undefined;
+                          const isReplacementCompleted = job?.status === 'completed';
                           const tKey = trackOptimisticKey({
                             replaceLocalTrackId: tr.id,
                             artist: tr.artist_name,
@@ -1542,9 +1550,11 @@ export function ShelfPage({
                                 </p>
                               </button>
                               <div className="flex shrink-0 items-center justify-end gap-2">
-                                <Badge tone="warn" icon="warning">
-                                  Suspect{specSuffix}
-                                </Badge>
+                                {!isReplacementCompleted && (
+                                  <Badge tone="warn" icon="warning">
+                                    Suspect{specSuffix}
+                                  </Badge>
+                                )}
                                 <IconButton
                                   size="sm"
                                   variant="secondary"
@@ -1609,21 +1619,28 @@ export function ShelfPage({
                     <Card radius="xl" padding="none" className="overflow-hidden">
                       <div className="divide-y divide-[var(--pd-hairline)]">
                         {lossyTracks.map((tr) => {
-                          const job = findJobForTrack(jobs, {
+                          const rawJob = findJobForTrack(jobs, {
                             replaceLocalTrackId: tr.id,
                             artist: tr.artist_name,
                             track: tr.title,
                           });
+                          const job =
+                            rawJob &&
+                            (rawJob.status !== 'completed' || rawJob.replace_local_track_id === tr.id)
+                              ? rawJob
+                              : undefined;
+                          const isReplacementCompleted = job?.status === 'completed';
                           const tKey = trackOptimisticKey({
                             replaceLocalTrackId: tr.id,
                             artist: tr.artist_name,
                             track: tr.title,
                           });
-                          const codecLabel = studioTelemetry
-                            ? `${tr.codec?.toUpperCase() || 'Lossy'}${
-                                tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''
-                              }`
-                            : null;
+                          const codecLabel =
+                            !isReplacementCompleted && studioTelemetry
+                              ? `${tr.codec?.toUpperCase() || 'Lossy'}${
+                                  tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''
+                                }`
+                              : null;
 
                           return (
                             <div

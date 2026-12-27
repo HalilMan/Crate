@@ -163,7 +163,7 @@ export function FirstRunWizardModal() {
                 value={libraryPath}
                 onChange={(e) => setLibraryPath(e.target.value)}
                 placeholder="C:\Users\you\Music"
-                className="min-w-0 flex-1 font-mono text-[13px]"
+                className="min-w-0 flex-1 text-[13px]"
               />
               <Button
                 size="md"

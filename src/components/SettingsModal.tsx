@@ -1043,7 +1043,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
           {/* 3. LIBRARY & FOLDERS */}
           {activeSection === 'library' && (
             <>
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card radius="xl" padding="lg">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Music Library Folder</h2>
@@ -1062,14 +1062,14 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                   </Button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center gap-2">
                   <div className="min-w-[240px] flex-1">
                     <Input
                       size="md"
                       value={libraryPath}
                       onChange={(e) => setLibraryPath(e.target.value)}
                       placeholder="C:\Users\you\Music"
-                      className="font-mono text-[13px]"
+                      className="text-[13px]"
                     />
                   </div>
                   <Button
@@ -1085,9 +1085,9 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
 
                 <div
                   style={{
-                    transition: 'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
+                    transition: 'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel), margin-top var(--pd-dur-decel) var(--pd-ease-decel)',
                   }}
-                  className={`grid ${libraryPathDirty ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+                  className={`grid ${libraryPathDirty ? 'mt-4 grid-rows-[1fr]' : 'mt-0 grid-rows-[0fr]'}`}
                 >
                   <div className="overflow-hidden">
                     <div
@@ -1844,7 +1844,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                           {copiedKey === 'caddy' ? 'Copied' : 'Copy'}
                         </Button>
                       </div>
-                      <pre className="selectable mt-1 overflow-x-auto rounded-xl bg-[var(--pd-surface-3)] p-3 font-mono text-[12px] text-[var(--pd-ink-1)]">
+                      <pre className="selectable pd-tabular mt-1 overflow-x-auto rounded-xl bg-[var(--pd-surface-3)] p-3 text-[12px] text-[var(--pd-ink-1)]">
                         {caddySnippet}
                       </pre>
                     </div>

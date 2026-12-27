@@ -559,7 +559,7 @@ export function DownloadsPage() {
                     backgroundColor: 'var(--pd-surface-3)',
                     borderRadius: 'var(--r-sm)',
                   }}
-                  className="selectable break-all px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--pd-ink-2)]"
+                  className="selectable pd-tabular break-all px-2.5 py-1.5 text-[11px] leading-snug text-[var(--pd-ink-2)]"
                 >
                   {errInfo.raw}
                 </p>

@@ -29,6 +29,7 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
   toggleAriaContext = 'on Home',
 }: HomeLayoutListProps<T>) {
   const [draggingId, setDraggingId] = useState<T | null>(null);
+  const [hoveredId, setHoveredId] = useState<T | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
   const rowRefs = useRef<Map<T, HTMLDivElement>>(new Map());
@@ -68,43 +69,66 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
   };
 
   return (
-    <div className="divide-y divide-[var(--pd-hairline)]">
+    <div className="flex flex-col">
       {items.map((item, idx) => {
         const toggleDisabled = disabledToggleIds.includes(item.id);
         const visible = toggleDisabled || !hiddenIds.includes(item.id);
         const isDragging = draggingId === item.id;
+        const isHovered = hoveredId === item.id && draggingId === null;
+        const prevId = idx > 0 ? items[idx - 1].id : null;
+        const hideTopSeparator =
+          isDragging ||
+          isHovered ||
+          (prevId !== null && (draggingId === prevId || (hoveredId === prevId && draggingId === null)));
 
         return (
-          <div
-            key={item.id}
-            ref={(node) => {
-              if (node) rowRefs.current.set(item.id, node);
-              else rowRefs.current.delete(item.id);
-            }}
-            style={
-              isDragging
-                ? {
-                    transform: `translateY(${dragOffsetY}px) scale(1.01)`,
-                    backgroundColor: 'var(--pd-surface-2)',
-                    borderRadius: 'var(--r-md)',
-                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
-                    position: 'relative',
-                    zIndex: 20,
-                  }
-                : undefined
-            }
-            className={`flex items-center justify-between transition-[background-color,box-shadow] ${
-              compact ? 'min-h-[52px] gap-2 py-1.5' : 'gap-4 py-3'
-            }`}
-          >
-            <div className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-2' : 'gap-3'}`}>
-              <button
-                type="button"
-                aria-label={`Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`}
-                style={{ touchAction: 'none' }}
-                className={`flex shrink-0 cursor-grab items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
-                  compact ? '-ml-2.5 h-11 w-11' : '-ml-1.5 h-9 w-9'
-                }`}
+          <div key={item.id}>
+            {idx > 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  backgroundColor: 'var(--pd-hairline)',
+                  opacity: hideTopSeparator ? 0 : 1,
+                }}
+                className={`h-px transition-opacity ${compact ? 'mx-2.5' : 'mx-3'}`}
+              />
+            )}
+            <div
+              ref={(node) => {
+                if (node) rowRefs.current.set(item.id, node);
+                else rowRefs.current.delete(item.id);
+              }}
+              onMouseEnter={() => setHoveredId(item.id)}
+              onMouseLeave={() => setHoveredId((cur) => (cur === item.id ? null : cur))}
+              style={
+                isDragging
+                  ? {
+                      transform: `translateY(${dragOffsetY}px) scale(1.01)`,
+                      backgroundColor: 'var(--pd-surface-2)',
+                      borderRadius: 'var(--r-md)',
+                      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
+                      position: 'relative',
+                      zIndex: 20,
+                    }
+                  : {
+                      borderRadius: 'var(--r-md)',
+                      backgroundColor: isHovered
+                        ? 'color-mix(in srgb, var(--pd-surface-3) 55%, transparent)'
+                        : undefined,
+                    }
+              }
+              className={`flex items-center justify-between transition-[background-color,box-shadow] ${
+                compact ? 'min-h-[52px] gap-2.5 px-2.5 py-2' : 'gap-4 px-3 py-2.5'
+              }`}
+            >
+              <div className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-2.5' : 'gap-3'}`}>
+                <button
+                  type="button"
+                  aria-label={`Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`}
+                  style={{ touchAction: 'none' }}
+                  className={`flex shrink-0 cursor-grab items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
+                    compact ? 'h-11 w-10' : 'h-9 w-9'
+                  }`}
                 onPointerDown={(e) => {
                   if (e.pointerType === 'mouse' && e.button !== 0) return;
                   e.preventDefault();
@@ -207,13 +231,14 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
               )}
             </div>
 
-            <div className="shrink-0">
-              <Toggle
-                checked={visible}
-                disabled={toggleDisabled}
-                onChange={(next) => onToggleVisible(item.id, next)}
-                aria-label={`Show ${item.label} ${toggleAriaContext}`}
-              />
+              <div className="flex shrink-0 items-center">
+                <Toggle
+                  checked={visible}
+                  disabled={toggleDisabled}
+                  onChange={(next) => onToggleVisible(item.id, next)}
+                  aria-label={`Show ${item.label} ${toggleAriaContext}`}
+                />
+              </div>
             </div>
           </div>
         );

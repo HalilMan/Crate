@@ -981,8 +981,9 @@ export function MobileDeskTab({
                       </div>
                       <Button
                         variant="ghost"
-                        size="sm"
-                        className="-mr-2 min-h-[44px] px-2.5 text-[var(--pd-ink-2)]"
+                        size="md"
+                        iconRight="arrow_forward"
+                        className="-mr-2 min-h-[44px]"
                         onClick={() => onOpenExplore?.()}
                       >
                         See more

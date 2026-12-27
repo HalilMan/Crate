@@ -29,8 +29,8 @@ Monospace fonts are **banned** from standard UI badges, track durations, album c
   - Used for: Page titles, Home Highlights hero headlines, Album/Artist detail titles, modal/empty-state hero headings.
   - Tracking: `-0.025em` on headings `>= 24px`, `-0.015em` on `18px-22px`.
 - **UI Workhorse Voice:** `Rethink Sans` (Google Fonts / Fontsource Variable)
-  - Used for: Navigation, buttons, inputs, dropdowns, track rows, subtitles, Settings, badges, and all numeric specs (`tabular-nums`).
-- **Raw Monospace (Escape Hatch Only):** System monospace strictly for raw copyable filesystem paths (`C:\Users\...`) and raw diagnostic logs inside expandable details.
+  - Used for: Navigation, buttons, inputs, dropdowns, track rows, subtitles, Settings, badges, file paths, diagnostic details, and all numeric specs (`tabular-nums`).
+- **Zero Monospace Anywhere in UI:** `font-mono` and monospace font families are strictly banned everywhere in `src/` and `src/mobile/` (including Settings path inputs like `Music Library Folder` and expandable diagnostic logs). Enforced automatically by `pnpm ui-check`.
 
 ### Type Scale
 - `display-lg`: `32px` / `1.12` / `Cabinet Grotesk` `700` (Album & Artist hero titles)
@@ -134,6 +134,10 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 - `--r-sm: 8px` — Compact row controls, small album thumbs (`<= 56px`), context menu items, nested hover items.
 
 **Concentric Nesting Rule:** Whenever a rounded element sits inside a padded container, enforce `outer_radius = inner_radius + padding` (e.g., `8px` menu item inside `8px` menu padding = `16px` outer menu radius). No pinched corners anywhere.
+
+**Standalone Row Separators (Zero `rounded-*` + `border-b` Collisions):** Never combine `border-b` (or parent `divide-y`) with rounded active, hovered, or dragged rows (track rows, drag-reorder lists, `Up Next` queue rows). Render standalone `1px` hairline separators *between* rows and hide them immediately above and below active, hovered, or dragged rows. Drag-reorder rows (`Sidebar Customization`, `Home Layout`) maintain balanced horizontal and vertical `items-center` padding so the 6-dot handle and `Toggle` sit centered with breathing room.
+
+**Zero Floating Cover Year Badges & Unified Section Arrows:** Never overlay floating year pills (e.g. `2025`) on album or release cover artwork anywhere in the app; place release years cleanly in metadata subtitles or omit them. Every `See all` and `See more` section header action uses the identical `arrow_forward` right-arrow icon and spacing.
 
 ### Spacing & Control Height Scale (`4px` base / `8px` rhythm)
 - **Locked Control Heights:**
@@ -265,6 +269,8 @@ All pages must build exclusively from these locked primitives (zero raw `<select
 - `Modal` & `Sheet` (frosted backdrop + spring entrance)
 - `CoverImage` (atomic fallback + retry + aspect lock)
 - `EmptyState` & `Skeleton`
+
+**Static Enforcement (`pnpm ui-check`):** `scripts/ui-audit.mjs` runs in `<1s` with zero external dependencies and fails on any `font-mono`/monospace usage, native `<select>`/`type="checkbox"`/`type="number"`/`title=`, legacy icon imports, same-element `rounded-*` + `border-b` collisions, or banned copy leaks.
 
 ---
 

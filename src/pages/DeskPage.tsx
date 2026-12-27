@@ -1112,6 +1112,7 @@ export function DeskPage({
               <Button
                 variant="ghost"
                 size="sm"
+                iconRight="arrow_forward"
                 onClick={onOpenExplore ?? onOpenDig}
               >
                 See more
@@ -1202,20 +1203,13 @@ export function DeskPage({
                           radius="md"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
-                        {item.release_date && (
-                          <span
-                            style={{ borderRadius: 'var(--r-pill)' }}
-                            className="pd-micro pd-tabular absolute left-2 top-2 bg-black/65 px-2 py-0.5 text-white"
-                          >
-                            {item.release_date.slice(0, 4)}
-                          </span>
-                        )}
                       </div>
                       <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                         {item.title}
                       </p>
                       <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                         {item.artist_name}
+                        {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
                       </p>
                       <p className="pd-micro mt-1 truncate text-[var(--pd-ink-3)]">{item.reason}</p>
                     </button>

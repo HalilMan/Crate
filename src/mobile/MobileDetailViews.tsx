@@ -1117,8 +1117,8 @@ export function MobileAlbumView({
               </Card>
             )}
           {catTracks.length > 0 ? (
-            <div className="divide-y divide-[var(--pd-hairline)]">
-              {catTracks.map((t) => {
+            <div className="flex flex-col">
+              {catTracks.map((t, idx) => {
                 const trackArtist = t.artist_name || artistName;
                 const matchedLocal = t.local_track_id ? localById.get(t.local_track_id) : undefined;
                 const job = isOnline
@@ -1145,6 +1145,14 @@ export function MobileAlbumView({
                     : (t.preview_url ?? '');
                 const canPlay = Boolean(trackSrcUrl);
                 const isPlayingRow = Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl);
+                const prevTrack = idx > 0 ? catTracks[idx - 1] : null;
+                const prevSrcUrl = prevTrack
+                  ? prevTrack.local_track_id && isOnline
+                    ? (mediaUrl(`/api/v1/stream/local/${prevTrack.local_track_id}`) ?? '')
+                    : (prevTrack.preview_url ?? '')
+                  : '';
+                const isPrevPlayingRow = Boolean(prevSrcUrl && currentTrackUrl === prevSrcUrl);
+                const hideTopSeparator = isPlayingRow || isPrevPlayingRow;
 
                 const isLossy =
                   t.local_quality_tier === 'lossy_upgradeable' ||
@@ -1278,47 +1286,65 @@ export function MobileAlbumView({
                 }
 
                 return (
-                  <MobileLongPressTrackRow
-                    key={t.id}
-                    trackNumber={t.track_number}
-                    title={t.title}
-                    subtitle={subtitleParts.join(' · ')}
-                    active={isPlayingRow}
-                    playing={isPlayingRow && isPlayerPlaying}
-                    muted={!t.local_track_id && !activeJob}
-                    canPlay={canPlay}
-                    onTap={handlePlay}
-                    onLongPress={() =>
-                      openTrackMenu({
-                        trackTitle: t.title,
-                        trackArtist,
-                        trackNumber: t.track_number,
-                        discNumber: t.disc_number,
-                        durationMs: t.duration_ms,
-                        isrc: t.isrc,
-                        catalogTrackId: t.id,
-                        localTrackId: t.local_track_id,
-                        localQualityTier: t.local_quality_tier,
-                        localCodec: t.local_codec,
-                        existingAuditJson: matchedLocal?.audit_json,
-                        canPlay,
-                        isPreview: !(t.local_track_id && isOnline),
-                        onPlay: handlePlay,
-                        job,
-                      })
-                    }
-                    trailing={trailing}
-                  />
+                  <div key={t.id}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          backgroundColor: 'var(--pd-hairline)',
+                          opacity: hideTopSeparator ? 0 : 1,
+                        }}
+                        className="h-px transition-opacity"
+                      />
+                    )}
+                    <MobileLongPressTrackRow
+                      trackNumber={t.track_number}
+                      title={t.title}
+                      subtitle={subtitleParts.join(' · ')}
+                      active={isPlayingRow}
+                      playing={isPlayingRow && isPlayerPlaying}
+                      muted={!t.local_track_id && !activeJob}
+                      canPlay={canPlay}
+                      onTap={handlePlay}
+                      onLongPress={() =>
+                        openTrackMenu({
+                          trackTitle: t.title,
+                          trackArtist,
+                          trackNumber: t.track_number,
+                          discNumber: t.disc_number,
+                          durationMs: t.duration_ms,
+                          isrc: t.isrc,
+                          catalogTrackId: t.id,
+                          localTrackId: t.local_track_id,
+                          localQualityTier: t.local_quality_tier,
+                          localCodec: t.local_codec,
+                          existingAuditJson: matchedLocal?.audit_json,
+                          canPlay,
+                          isPreview: !(t.local_track_id && isOnline),
+                          onPlay: handlePlay,
+                          job,
+                        })
+                      }
+                      trailing={trailing}
+                    />
+                  </div>
                 );
               })}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--pd-hairline)]">
-              {localTracks.map((t) => {
+            <div className="flex flex-col">
+              {localTracks.map((t, idx) => {
                 const trackArtist = t.artist_name || artistName;
                 const trackSrcUrl = isOnline ? (mediaUrl(`/api/v1/stream/local/${t.id}`) ?? '') : '';
                 const canPlay = Boolean(trackSrcUrl);
                 const isPlayingRow = Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl);
+                const prevTrack = idx > 0 ? localTracks[idx - 1] : null;
+                const prevSrcUrl =
+                  prevTrack && isOnline
+                    ? (mediaUrl(`/api/v1/stream/local/${prevTrack.id}`) ?? '')
+                    : '';
+                const isPrevPlayingRow = Boolean(prevSrcUrl && currentTrackUrl === prevSrcUrl);
+                const hideTopSeparator = isPlayingRow || isPrevPlayingRow;
                 const isLossy =
                   t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3';
                 const isSuspect = t.quality_tier === 'suspect';
@@ -1398,34 +1424,45 @@ export function MobileAlbumView({
                 }
 
                 return (
-                  <MobileLongPressTrackRow
-                    key={t.id}
-                    trackNumber={t.track_number ?? '—'}
-                    title={t.title}
-                    subtitle={subtitleParts.join(' · ')}
-                    active={isPlayingRow}
-                    playing={isPlayingRow && isPlayerPlaying}
-                    canPlay={canPlay}
-                    onTap={handlePlay}
-                    onLongPress={() =>
-                      openTrackMenu({
-                        trackTitle: t.title,
-                        trackArtist,
-                        trackNumber: t.track_number,
-                        discNumber: t.disc_number,
-                        durationMs: t.duration_ms,
-                        isrc: t.isrc,
-                        localTrackId: t.id,
-                        localQualityTier: t.quality_tier,
-                        localCodec: t.codec,
-                        existingAuditJson: t.audit_json,
-                        canPlay,
-                        isPreview: false,
-                        onPlay: handlePlay,
-                      })
-                    }
-                    trailing={trailing}
-                  />
+                  <div key={t.id}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          backgroundColor: 'var(--pd-hairline)',
+                          opacity: hideTopSeparator ? 0 : 1,
+                        }}
+                        className="h-px transition-opacity"
+                      />
+                    )}
+                    <MobileLongPressTrackRow
+                      trackNumber={t.track_number ?? '—'}
+                      title={t.title}
+                      subtitle={subtitleParts.join(' · ')}
+                      active={isPlayingRow}
+                      playing={isPlayingRow && isPlayerPlaying}
+                      canPlay={canPlay}
+                      onTap={handlePlay}
+                      onLongPress={() =>
+                        openTrackMenu({
+                          trackTitle: t.title,
+                          trackArtist,
+                          trackNumber: t.track_number,
+                          discNumber: t.disc_number,
+                          durationMs: t.duration_ms,
+                          isrc: t.isrc,
+                          localTrackId: t.id,
+                          localQualityTier: t.quality_tier,
+                          localCodec: t.codec,
+                          existingAuditJson: t.audit_json,
+                          canPlay,
+                          isPreview: false,
+                          onPlay: handlePlay,
+                        })
+                      }
+                      trailing={trailing}
+                    />
+                  </div>
                 );
               })}
             </div>
@@ -1937,14 +1974,9 @@ export function MobileArtistView({
                   className="h-12 w-12 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="pd-body-md min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
-                      {rel.title}
-                    </p>
-                    {rel.inLibrary && rel.missingCount > 0 && (
-                      <Badge tone="accent">{rel.missingCount} missing</Badge>
-                    )}
-                  </div>
+                  <p className="pd-body-md min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
+                    {rel.title}
+                  </p>
                   <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                     {[
                       rel.year,
@@ -1960,18 +1992,23 @@ export function MobileArtistView({
                   </p>
                 </div>
               </button>
-              {!rel.isComplete && rel.catalogAlbum ? (
-                <IconButton
-                  icon="download"
-                  size="lg"
-                  variant="secondary"
-                  pill
-                  label={`Grab missing tracks for ${rel.title}`}
-                  onClick={() => void grabReleaseMissing(rel.catalogAlbum!)}
-                />
-              ) : (
-                <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {rel.inLibrary && rel.missingCount > 0 && (
+                  <Badge tone="accent">{rel.missingCount} missing</Badge>
+                )}
+                {!rel.isComplete && rel.catalogAlbum ? (
+                  <IconButton
+                    icon="download"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Grab missing tracks for ${rel.title}`}
+                    onClick={() => void grabReleaseMissing(rel.catalogAlbum!)}
+                  />
+                ) : (
+                  <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -1982,57 +2019,39 @@ export function MobileArtistView({
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         {items.map((rel) => (
           <div key={rel.key} className="min-w-0">
-            <div className="relative">
+            <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
               <button
                 type="button"
                 onClick={() => openRelease(rel)}
-                className="pd-press w-full min-w-0 text-left"
+                className="pd-press block h-full w-full text-left"
               >
-                <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
-                  <CoverImage
-                    src={rel.coverPrimary}
-                    fallbackSrc={rel.coverFallback}
-                    alt={rel.title}
-                    radius="md"
-                    className="h-full w-full object-cover"
-                  />
-                  {rel.inLibrary && rel.missingCount > 0 && (
-                    <span
-                      style={{
-                        borderRadius: 'var(--r-pill)',
-                        backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
-                        color: 'var(--pd-warn)',
-                        border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
-                      }}
-                      className="pd-micro pd-tabular absolute bottom-2 left-2 inline-flex items-center px-2 py-0.5 backdrop-blur-md"
-                    >
-                      {rel.missingCount} missing
-                    </span>
-                  )}
-                </div>
-                <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                  {rel.title}
-                </p>
-                <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                  {[
-                    rel.year,
-                    rel.releaseTypeLabel,
-                    rel.totalTracks > 0
-                      ? rel.inLibrary && rel.missingCount > 0
-                        ? `${rel.ownedTracks}/${rel.totalTracks}`
-                        : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
+                <CoverImage
+                  src={rel.coverPrimary}
+                  fallbackSrc={rel.coverFallback}
+                  alt={rel.title}
+                  radius="md"
+                  className="h-full w-full object-cover"
+                />
+                {rel.inLibrary && rel.missingCount > 0 && (
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
+                      color: 'var(--pd-warn)',
+                      border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
+                    }}
+                    className="pd-micro pd-tabular absolute bottom-2 left-2 inline-flex items-center px-2 py-0.5 backdrop-blur-md"
+                  >
+                    {rel.missingCount} missing
+                  </span>
+                )}
               </button>
               {!rel.isComplete && rel.catalogAlbum && (
                 <button
                   type="button"
                   onClick={() => void grabReleaseMissing(rel.catalogAlbum!)}
                   aria-label={`Grab missing tracks for ${rel.title}`}
-                  className="pd-press absolute right-1 top-[calc(100%-3.5rem)] -translate-y-full flex h-11 w-11 items-center justify-center"
+                  className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
                 >
                   <span
                     style={{
@@ -2047,6 +2066,28 @@ export function MobileArtistView({
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => openRelease(rel)}
+              className="mt-2 block w-full min-w-0 text-left"
+            >
+              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                {rel.title}
+              </p>
+              <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                {[
+                  rel.year,
+                  rel.releaseTypeLabel,
+                  rel.totalTracks > 0
+                    ? rel.inLibrary && rel.missingCount > 0
+                      ? `${rel.ownedTracks}/${rel.totalTracks}`
+                      : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </button>
           </div>
         ))}
       </div>
@@ -2407,10 +2448,15 @@ export function MobileArtistView({
               description={`Tracks you own by ${artistName} will appear here.`}
             />
           ) : (
-            <div className="divide-y divide-[var(--pd-hairline)]">
+            <div className="flex flex-col">
               {localSongs.map((t, idx) => {
                 const target = songsQueue[idx];
                 const isPlayingRow = Boolean(target?.srcUrl && currentTrackUrl === target.srcUrl);
+                const prevTarget = idx > 0 ? songsQueue[idx - 1] : undefined;
+                const isPrevPlayingRow = Boolean(
+                  prevTarget?.srcUrl && currentTrackUrl === prevTarget.srcUrl,
+                );
+                const hideTopSeparator = isPlayingRow || isPrevPlayingRow;
                 const isLossy =
                   t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3';
                 const isSuspect = t.quality_tier === 'suspect';
@@ -2477,9 +2523,19 @@ export function MobileArtistView({
                 };
 
                 return (
-                  <MobileLongPressTrackRow
-                    key={t.id}
-                    trackNumber={idx + 1}
+                  <div key={t.id}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          backgroundColor: 'var(--pd-hairline)',
+                          opacity: hideTopSeparator ? 0 : 1,
+                        }}
+                        className="h-px transition-opacity"
+                      />
+                    )}
+                    <MobileLongPressTrackRow
+                      trackNumber={idx + 1}
                     title={t.title}
                     subtitle={[fmtMs(t.duration_ms), t.album_title].filter(Boolean).join(' · ')}
                     active={isPlayingRow}
@@ -2575,6 +2631,7 @@ export function MobileArtistView({
                       ) : null
                     }
                   />
+                  </div>
                 );
               })}
             </div>

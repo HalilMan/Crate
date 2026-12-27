@@ -733,7 +733,7 @@ export function MobileDeckTab({
                     backgroundColor: 'var(--pd-surface-2)',
                     borderRadius: 'var(--r-sm)',
                   }}
-                  className="selectable break-all px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--pd-ink-2)]"
+                  className="selectable pd-tabular break-all px-2.5 py-1.5 text-[11px] leading-snug text-[var(--pd-ink-2)]"
                 >
                   {showErrSummary.raw}
                 </p>

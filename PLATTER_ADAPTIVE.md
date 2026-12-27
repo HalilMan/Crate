@@ -80,7 +80,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 - **Container-Free Mobile Grids & Rows (P1A Canvas-First Layout):**
   - Album grids, Artist grids, Track rows, Wanted/Mastering rows, and Download rows render **directly on `--pd-surface-0`** without heavy outer `Card` boxes or borders, freeing up horizontal breathing room on `360px` phones.
   - Grid items pair borderless `CoverImage` (`radius="md"` for albums, `radius="pill"` for circular artists) with crisp typography directly beneath.
-  - List rows use subtle horizontal hairline dividers (`divide-y divide-[var(--pd-hairline)]`) and calm tonal secondary/icon-only row actions (reserving solid `--pd-accent` strictly for primary CTAs).
+  - List rows use subtle horizontal hairline separators and calm tonal secondary/icon-only row actions (reserving solid `--pd-accent` strictly for primary CTAs). For interactive, active-highlighted, or drag-reorder lists (Album track rows, Artist Songs rows, `Home Layout` drag list), use standalone `1px` separator lines *between* rows — hidden immediately above and below active, hovered, or dragged rows — never combining `rounded-*` with `border-b` or `divide-y` on rounded rows. Drag-reorder rows keep balanced horizontal and vertical `items-center` padding around the 6-dot handle and `Toggle`.
   - Reserve `Card` (`radius="xl"`, `surface="surface-1"`) for grouped Settings sections, alert/status banners, and elevated hero surfaces (Highlights cards).
 
 ---
@@ -174,7 +174,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 1. **Home (`MobileDeskTab` -> Home):**
    - Full P1D parity with exact `16px` left alignment across `Home`, Highlights, Recommended For You, and Finish These Records (`-mx-4 px-4 scroll-pl-4 scroll-pr-4 pd-scrollbar-none` on horizontal rails).
    - **Crate Highlights** snap rail (`--r-lg: 16px` borderless hero cards with `16px` padding and ambient gradient extracted from each card's own displayed album cover): large cover artwork (`160×160px`, concentric `8px`–`10px` radius) intentionally bled/cropped off the bottom-right corner behind a smooth directional gradient scrim so text never collides with art.
-   - **Recommended For You** & **New Drops** peeking horizontal rails: borderless `144px`-wide album cards so a 3rd card clearly peeks from the right edge on `360px` phones, paired with a compact floating icon-only grab action (`36px`–`40px` visual pill inside a `44×44px` tap zone).
+   - **Recommended For You** & **New Drops** peeking horizontal rails: borderless `144px`-wide album cards so a 3rd card clearly peeks from the right edge on `360px` phones, paired with a compact floating icon-only grab action (`36px`–`40px` visual pill inside a `44×44px` tap zone). Zero floating year pills overlaid on cover artwork (years belong in metadata subtitles or are omitted). All `See all` / `See more` section header links use `iconRight="arrow_forward"`.
    - **Recently Added** borderless 2-column album grid & **Finish These Records** hairline-divided rows.
    - Zero legacy "Desk" naming or dense monospace telemetry headers.
 2. **Unified Artist Detail (`v2.0.3` Parity):**
@@ -195,5 +195,5 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ## 9. Verification & Sandbox Reference
 
-- The live dev sandbox (`src/dev/DesignSystemSandbox.tsx`) includes a **`Desktop | Phone (390×844)`** switcher rendering an interactive `390×844` S23 FE preview of every locked P1A primitive (`56px` page-title top bar, `16px` gutters, concentric `Card` grid, `44px+` rows with `1` primary action + long-press action sheet, `60px` `.pd-glass` Mini Player, Android 16 `64×32px` pill-indicator bottom nav, and opaque `28px`-top `MobileSheet`).
-- Every P1A change must pass `pnpm typecheck` and `pnpm build` before release.
+- The live dev sandbox (`src/dev/DesignSystemSandbox.tsx`) includes a **`Desktop | Phone (390×844)`** switcher rendering an interactive `390×844` Android phone preview of every locked P1A primitive (`56px` page-title top bar, `16px` gutters, concentric `Card` grid, `44px+` rows with `1` primary action + long-press action sheet, `60px` `.pd-glass` Mini Player, Android 16 `64×32px` pill-indicator bottom nav, and opaque `28px`-top `MobileSheet`).
+- Every P1A change must pass `pnpm ui-check` (zero `font-mono`, zero native controls/tooltips, zero `rounded-*` + `border-b` collisions, zero banned copy leaks), `pnpm typecheck`, and `pnpm build` before release.
