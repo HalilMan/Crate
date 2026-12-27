@@ -657,10 +657,13 @@ pub async fn approve_suspect_job(
     let job = load_job_by_id(&st.db, &id).await?;
     let cfg = st.cfg.read().unwrap().clone();
     let dest = import_single_suspect_job(&st, &cfg, &job).await?;
-    let audit_override = job
+    let dest_str = dest.to_string_lossy().to_string();
+    let parsed_report = job
         .forensics_json
         .as_deref()
-        .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok())
+        .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok());
+    let audit_override = parsed_report
+        .as_ref()
         .map(|rep| (rep.recommended_quality_tier().to_string(), job.forensics_json.clone()));
     if upsert_single_local_file(
         st.db.clone(),
@@ -680,6 +683,17 @@ pub async fn approve_suspect_job(
     let _ = st
         .events
         .send(serde_json::json!({ "type": "import_complete", "data": { "id": id } }));
+    let _ = st
+        .events
+        .send(crate::server::routes::bridge::build_track_imported_event(
+            &job.id,
+            &dest_str,
+            &job.target_artist,
+            &job.target_track,
+            &job.target_album,
+            parsed_report.as_ref(),
+            job.replace_local_track_id,
+        ));
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -711,10 +725,13 @@ pub async fn approve_all_suspect_jobs(
         match import_single_suspect_job(&st, &cfg, &job).await {
             Ok(dest) => {
                 approved += 1;
-                let audit_override = job
+                let dest_str = dest.to_string_lossy().to_string();
+                let parsed_report = job
                     .forensics_json
                     .as_deref()
-                    .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok())
+                    .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok());
+                let audit_override = parsed_report
+                    .as_ref()
                     .map(|rep| (rep.recommended_quality_tier().to_string(), job.forensics_json.clone()));
                 if upsert_single_local_file(
                     st.db.clone(),
@@ -731,6 +748,17 @@ pub async fn approve_all_suspect_jobs(
                 {
                     fallback_full_scan = true;
                 }
+                let _ = st
+                    .events
+                    .send(crate::server::routes::bridge::build_track_imported_event(
+                        &job.id,
+                        &dest_str,
+                        &job.target_artist,
+                        &job.target_track,
+                        &job.target_album,
+                        parsed_report.as_ref(),
+                        job.replace_local_track_id,
+                    ));
             }
             Err(e) => errors.push(format!("{}: {}", job.target_track, e)),
         }

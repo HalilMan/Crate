@@ -2489,6 +2489,15 @@ async fn postprocess_downloaded_file(
     )
     .await;
     let _ = events.send(serde_json::json!({ "type": "import_complete", "data": { "id": job.id } }));
+    let _ = events.send(crate::server::routes::bridge::build_track_imported_event(
+        &job.id,
+        &imported_path_str,
+        &job.target_artist,
+        &job.target_track,
+        &job.target_album,
+        Some(&report),
+        job.replace_local_track_id,
+    ));
     Ok(PostProcessOutcome::Completed)
 }
 

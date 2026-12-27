@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod bridge;
 pub mod catalog;
 pub mod downloads;
 pub mod library;

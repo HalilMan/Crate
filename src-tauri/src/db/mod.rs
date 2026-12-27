@@ -53,6 +53,27 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             itunes_collection_id TEXT,
             deezer_album_id TEXT,
             updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS noctis_bridge_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            noctis_version TEXT,
+            last_sync_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS noctis_artwork_cache (
+            cache_key TEXT PRIMARY KEY,
+            artist TEXT NOT NULL DEFAULT '',
+            album TEXT NOT NULL DEFAULT '',
+            track_title TEXT NOT NULL DEFAULT '',
+            track_path TEXT,
+            artwork_path TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_noctis_artwork_track_path ON noctis_artwork_cache(track_path);
+        CREATE TABLE IF NOT EXISTS noctis_playlists (
+            playlist_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            track_paths_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
         );",
     )?;
     Ok(())

@@ -273,6 +273,14 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         return next.run(req).await;
     }
 
+    if path == "/api/v1/bridge" || path.starts_with("/api/v1/bridge/") {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "bridge_local_only" })),
+        )
+            .into_response();
+    }
+
     if !enabled {
         return (
             StatusCode::FORBIDDEN,
@@ -502,6 +510,21 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/telemetry/play",
             post(routes::telemetry::record_play_event),
+        )
+        // Local Noctis Bridge API (strictly direct loopback only)
+        .route("/api/v1/bridge/ping", get(routes::bridge::ping))
+        .route("/api/v1/bridge/scrobble", post(routes::bridge::scrobble))
+        .route(
+            "/api/v1/bridge/noctis-sync",
+            post(routes::bridge::noctis_sync),
+        )
+        .route(
+            "/api/v1/bridge/track-status",
+            get(routes::bridge::track_status),
+        )
+        .route(
+            "/api/v1/bridge/upgrade-track",
+            post(routes::bridge::upgrade_track),
         )
         // Remote Player Connect
         .route(
