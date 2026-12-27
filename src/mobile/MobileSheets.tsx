@@ -3,6 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
 import { sanitizeSoulseekQuery } from '../components/CandidatePickerModal';
+import {
+  extractApiErrorMessage,
+  invalidateCatalogOverrideQueries,
+  validateAppleMusicUrl,
+  type FixMatchTarget,
+} from '../components/FixMatchModal';
 import { HomeLayoutList } from '../components/HomeLayoutList';
 import { CHANGELOG_RELEASES } from '../data/changelog';
 import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
@@ -24,6 +30,7 @@ import {
   Card,
   CoverImage,
   Icon,
+  Input,
   SearchInput,
   Segmented,
   ToggleRow,
@@ -1439,5 +1446,190 @@ export function MobileSettingsPage({
         </div>
       </Card>
     </div>
+  );
+}
+
+export function MobileFixMatchSheet({
+  open,
+  onClose,
+  kind,
+  artist,
+  album,
+  initialUrl,
+}: FixMatchTarget & {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const [urlValue, setUrlValue] = useState(initialUrl ?? '');
+  const [touched, setTouched] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setUrlValue(initialUrl ?? '');
+      setTouched(false);
+      setServerError(null);
+    }
+  }, [open, initialUrl, artist, album, kind]);
+
+  const validation = validateAppleMusicUrl(urlValue, kind);
+  const showInlineError = Boolean(
+    serverError || ((touched || urlValue.trim().length > 0) && !validation.valid),
+  );
+  const errorText = serverError ?? (showInlineError ? validation.error : null);
+  const entityLabel = kind === 'album' && album ? `${artist} · ${album}` : artist;
+
+  const saveMut = useMutation({
+    mutationFn: () =>
+      api.saveCatalogOverride({
+        kind,
+        artist,
+        album: kind === 'album' ? (album ?? null) : null,
+        apple_music_url: validation.normalizedUrl ?? urlValue.trim(),
+      }),
+    onSuccess: () => {
+      invalidateCatalogOverrideQueries(qc, kind);
+      pushToast({
+        title: 'Apple Music match saved',
+        subtitle: entityLabel,
+        tone: 'success',
+      });
+      onClose();
+    },
+    onError: (err) => {
+      setServerError(extractApiErrorMessage(err));
+    },
+  });
+
+  const resetMut = useMutation({
+    mutationFn: () =>
+      api.deleteCatalogOverride({
+        kind,
+        artist,
+        album: kind === 'album' ? (album ?? null) : null,
+      }),
+    onSuccess: (res) => {
+      invalidateCatalogOverrideQueries(qc, kind);
+      pushToast({
+        title: res.removed ? 'Match override reset' : 'No custom override was saved',
+        subtitle: entityLabel,
+        tone: 'default',
+      });
+      onClose();
+    },
+    onError: (err) => {
+      setServerError(extractApiErrorMessage(err));
+    },
+  });
+
+  const busy = saveMut.isPending || resetMut.isPending;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    setServerError(null);
+    if (!validation.valid || busy) return;
+    saveMut.mutate();
+  };
+
+  return (
+    <MobileSheet
+      open={open}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title="Fix Match / Apple Music Link"
+      subtitle={entityLabel}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="pd-body-sm text-[var(--pd-ink-2)]">
+          {kind === 'artist'
+            ? 'Paste an Apple Music artist link to lock discography matching and animated artist artwork.'
+            : 'Paste an Apple Music album link to lock catalog metadata and animated cover artwork.'}
+        </p>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="mobile-fix-match-apple-url"
+            className="pd-caption block font-medium text-[var(--pd-ink-1)]"
+          >
+            Apple Music Link
+          </label>
+          <Input
+            id="mobile-fix-match-apple-url"
+            size="lg"
+            icon="link"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={
+              kind === 'artist'
+                ? 'https://music.apple.com/us/artist/...'
+                : 'https://music.apple.com/us/album/...'
+            }
+            value={urlValue}
+            error={Boolean(errorText)}
+            disabled={busy}
+            onChange={(e) => {
+              setUrlValue(e.target.value);
+              if (serverError) setServerError(null);
+            }}
+            onBlur={() => setTouched(true)}
+          />
+          {errorText ? (
+            <p role="alert" className="pd-caption text-[var(--pd-err)]">
+              {errorText}
+            </p>
+          ) : (
+            <p className="pd-caption text-[var(--pd-ink-3)]">
+              Example: https://music.apple.com/us/{kind}/name/123456789
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2 pt-1">
+          <Button
+            type="submit"
+            size="lg"
+            variant="primary"
+            icon="check"
+            fullWidth
+            loading={saveMut.isPending}
+            disabled={busy || !validation.valid}
+          >
+            Save Match
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="lg"
+              variant="secondary"
+              icon="restart_alt"
+              className="flex-1"
+              loading={resetMut.isPending}
+              disabled={busy}
+              onClick={() => {
+                setServerError(null);
+                resetMut.mutate();
+              }}
+            >
+              Reset Override
+            </Button>
+            <Button
+              type="button"
+              size="lg"
+              variant="ghost"
+              className="shrink-0"
+              disabled={busy}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </form>
+    </MobileSheet>
   );
 }

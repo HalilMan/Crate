@@ -178,6 +178,28 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             queryClient.invalidateQueries({ queryKey: ['slskd'] });
           } else if (msg.type === 'radar_new_drops') {
             queryClient.invalidateQueries({ queryKey: ['radar'] });
+          } else if (msg.type === 'catalog_artist_refreshed') {
+            const d = msg.data as
+              | {
+                  provider?: string;
+                  id?: string;
+                  artist_name?: string;
+                  added_count?: number;
+                }
+              | undefined;
+            const provider = d?.provider?.trim().toLowerCase();
+            const id = d?.id?.trim().toLowerCase();
+            if (provider && id) {
+              void queryClient.invalidateQueries({
+                queryKey: ['catalog', 'artist', provider, id],
+                refetchType: 'active',
+              });
+            } else {
+              void queryClient.invalidateQueries({
+                queryKey: ['catalog', 'artist'],
+                refetchType: 'active',
+              });
+            }
           } else if (msg.type === 'updater_progress') {
             useUpdaterStore.getState().applyProgress((msg.data ?? {}) as UpdaterProgressEvent);
           } else if (msg.type === 'window_state') {

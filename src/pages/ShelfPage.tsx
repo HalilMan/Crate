@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LocalTrack, MissingTrackItem } from '../api/types';
 import { LiveCardCover } from '../components/LiveCardCover';
@@ -129,6 +130,7 @@ export function ShelfPage({
   onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
+  const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
   const { scanning, scanProgress } = useRealtimeStore();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -1008,6 +1010,12 @@ export function ShelfPage({
                 {filteredArtists.map((artist) => (
                   <div
                     key={artist.id}
+                    {...getArtistHoverHandlers({
+                      localArtistId: artist.id,
+                      artistName: artist.display_name,
+                      provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
+                      catalogId: artist.deezer_id ?? artist.itunes_id,
+                    })}
                     onClick={() =>
                       onOpenLocalArtist(artist.id, {
                         name: artist.display_name,
@@ -1101,6 +1109,12 @@ export function ShelfPage({
                 <button
                   key={artist.id}
                   type="button"
+                  {...getArtistHoverHandlers({
+                    localArtistId: artist.id,
+                    artistName: artist.display_name,
+                    provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
+                    catalogId: artist.deezer_id ?? artist.itunes_id,
+                  })}
                   onClick={() =>
                     onOpenLocalArtist(artist.id, {
                       name: artist.display_name,

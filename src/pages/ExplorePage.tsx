@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
+import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import {
   albumOptimisticKey,
   findJobsForAlbum,
@@ -41,6 +42,7 @@ export function ExplorePage({
   onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
+  const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const { data: jobs = [] } = useLiveDownloadJobs();
@@ -379,6 +381,12 @@ export function ExplorePage({
                   <button
                     key={`${artist.provider}-${artist.id}`}
                     type="button"
+                    {...getArtistHoverHandlers({
+                      provider: artist.provider,
+                      catalogId: artist.id,
+                      localArtistId: artist.local_artist_id,
+                      artistName: artist.name,
+                    })}
                     onClick={() => openArtist(artist)}
                     style={{ borderRadius: 'var(--r-xl)' }}
                     className="pd-press group flex min-w-0 cursor-pointer flex-col items-center p-3 text-center transition-colors hover:bg-[var(--pd-surface-2)]"

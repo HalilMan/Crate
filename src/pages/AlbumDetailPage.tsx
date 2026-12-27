@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { FixMatchModal } from '../components/FixMatchModal';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
@@ -102,6 +103,7 @@ export function AlbumDetailPage({
 }) {
   const qc = useQueryClient();
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [coverBust, setCoverBust] = useState(0);
   const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
@@ -445,6 +447,15 @@ export function AlbumDetailPage({
             label: 'Merge with another edition',
             icon: 'link',
             onSelect: () => setMergeModalOpen(true),
+          },
+        ]
+      : []),
+    ...(artistName && title && title !== 'Album'
+      ? [
+          {
+            label: 'Fix Match / Apple Music Link',
+            icon: 'link',
+            onSelect: () => setFixMatchOpen(true),
           },
         ]
       : []),
@@ -1307,6 +1318,15 @@ export function AlbumDetailPage({
           </div>
         )}
       </Modal>
+
+      <FixMatchModal
+        open={fixMatchOpen}
+        onClose={() => setFixMatchOpen(false)}
+        kind="album"
+        artist={artistName}
+        album={title}
+        initialUrl={catAlbum?.apple_music_url ?? null}
+      />
 
       <ArtworkLightbox
         open={lightboxOpen}

@@ -13,6 +13,7 @@ import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
+import { useCachedLocalArtistData } from '../lib/useArtistPrefetch';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
   findJobForTrack,
@@ -42,6 +43,7 @@ import { hapticMedium } from './mobileNative';
 import { MobileSheet } from './MobileSheet';
 import {
   MobileActionSheet,
+  MobileFixMatchSheet,
   type MobileActionSheetItem,
   type MobileCertPayload,
 } from './MobileSheets';
@@ -239,6 +241,7 @@ export function MobileAlbumView({
   const [coverBust, setCoverBust] = useState(0);
   const [mergeSheetOpen, setMergeSheetOpen] = useState(false);
   const [linkedSheetOpen, setLinkedSheetOpen] = useState(false);
+  const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [auditingTrackId, setAuditingTrackId] = useState<number | null>(null);
   const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
   useEffect(() => {
@@ -655,6 +658,13 @@ export function MobileAlbumView({
         label: 'Fix Cover Art',
         icon: 'image',
         onSelect: () => fixCoverMut.mutate(),
+      });
+    }
+    if (isOnline && artistName && title && title !== 'Album') {
+      actions.push({
+        label: 'Fix Match / Apple Music Link',
+        icon: 'link',
+        onSelect: () => setFixMatchOpen(true),
       });
     }
     actions.push({
@@ -1659,6 +1669,15 @@ export function MobileAlbumView({
         )}
       </MobileSheet>
 
+      <MobileFixMatchSheet
+        open={fixMatchOpen}
+        onClose={() => setFixMatchOpen(false)}
+        kind="album"
+        artist={artistName}
+        album={title}
+        initialUrl={catAlbum?.apple_music_url ?? null}
+      />
+
       <ArtworkLightbox
         open={coverLightboxOpen}
         onClose={() => setCoverLightboxOpen(false)}
@@ -1738,6 +1757,7 @@ export function MobileArtistView({
   const [tab, setTab] = useState<MobileArtistTab>('overview');
   const [avatarLightboxOpen, setAvatarLightboxOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [songMenuTarget, setSongMenuTarget] = useState<{
     title: string;
     subtitle?: string;
@@ -1818,8 +1838,16 @@ export function MobileArtistView({
 
   const localData = localDirectQuery.data ?? localFromCatalogQuery.data;
 
+  const { cachedArtist, cachedAlbums } = useCachedLocalArtistData(
+    effectiveLocalId,
+    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? null,
+  );
+  const effectiveLocalArtist = localData?.artist ?? cachedArtist;
+  const effectiveLocalAlbums = localData?.albums ?? cachedAlbums;
+  const hasInstantLocalData = Boolean(effectiveLocalArtist || effectiveLocalAlbums.length > 0);
+
   const artistName =
-    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
+    effectiveLocalArtist?.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
 
   const songsQuery = useQuery({
     queryKey: ['library', 'artist-tracks', effectiveLocalId, artistName],
@@ -1888,10 +1916,10 @@ export function MobileArtistView({
   });
 
   const isTracked =
-    localData?.artist.track_discography ??
+    effectiveLocalArtist?.track_discography ??
     catalogQuery.data?.artist.track_discography ??
     false;
-  const isLocalOnly = localData?.artist.is_local_only ?? false;
+  const isLocalOnly = effectiveLocalArtist?.is_local_only ?? false;
   const canFollow = Boolean(effectiveLocalId || catalogQuery.data?.artist);
   const followPending = patchLocalMut.isPending || followCatalogMut.isPending;
 
@@ -1938,7 +1966,7 @@ export function MobileArtistView({
 
   // Unified v2.0.3 deduplicated releases list
   const unifiedReleases = useMemo<UnifiedArtistRelease[]>(() => {
-    const localAlbums = localData?.albums ?? [];
+    const localAlbums = effectiveLocalAlbums;
     const localById = new Map<number, LocalAlbum>();
     const localByCatalogId = new Map<string, LocalAlbum>();
     const localByNormTitle = new Map<string, LocalAlbum>();
@@ -2056,7 +2084,7 @@ export function MobileArtistView({
       if (a.inLibrary !== b.inLibrary) return a.inLibrary ? -1 : 1;
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
-  }, [localData?.albums, catalogQuery.data, artistName]);
+  }, [effectiveLocalAlbums, catalogQuery.data, artistName]);
 
   const albumReleases = useMemo(
     () => unifiedReleases.filter((r) => r.bucket === 'album'),
@@ -2263,7 +2291,10 @@ export function MobileArtistView({
   };
 
   const isInitialLoading =
-    (localDirectQuery.isLoading || catalogQuery.isLoading) && !localData && !catalogQuery.data;
+    (localDirectQuery.isLoading || catalogQuery.isLoading) &&
+    !localData &&
+    !catalogQuery.data &&
+    !hasInstantLocalData;
 
   const artistOverflowActions: MobileActionSheetItem[] = [
     ...(canFollow
@@ -2301,6 +2332,15 @@ export function MobileArtistView({
             onSelect: () => {
               void catalogQuery.refetch();
             },
+          },
+        ]
+      : []),
+    ...(pcOnline && artistName && artistName !== 'Artist'
+      ? [
+          {
+            label: 'Fix Match / Apple Music Link',
+            icon: 'link',
+            onSelect: () => setFixMatchOpen(true),
           },
         ]
       : []),
@@ -2381,8 +2421,8 @@ export function MobileArtistView({
               </MarqueeText>
               <p className="pd-caption pd-tabular mt-1 text-[var(--pd-ink-2)]">
                 {[
-                  localData
-                    ? `${localData.artist.album_count} in library · ${localData.artist.track_count} ${localData.artist.track_count === 1 ? 'track' : 'tracks'}`
+                  effectiveLocalArtist
+                    ? `${effectiveLocalArtist.album_count} in library · ${effectiveLocalArtist.track_count} ${effectiveLocalArtist.track_count === 1 ? 'track' : 'tracks'}`
                     : null,
                   unifiedReleases.length > 0
                     ? `${unifiedReleases.length} ${unifiedReleases.length === 1 ? 'release' : 'releases'}`
@@ -2852,6 +2892,13 @@ export function MobileArtistView({
         subtitle="Artist"
         coverUrl={headerArt}
         actions={artistOverflowActions}
+      />
+
+      <MobileFixMatchSheet
+        open={fixMatchOpen}
+        onClose={() => setFixMatchOpen(false)}
+        kind="artist"
+        artist={artistName}
       />
 
       <MobileActionSheet

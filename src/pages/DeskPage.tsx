@@ -5,6 +5,7 @@ import { LiveCardCover } from '../components/LiveCardCover';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed } from '../lib/detailSeed';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
+import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import type {
   ForensicsReport,
   HomeRecommendationItem,
@@ -306,6 +307,7 @@ export function DeskPage({
   ) => void;
 }) {
   const qc = useQueryClient();
+  const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
@@ -1015,6 +1017,10 @@ export function DeskPage({
                   <button
                     key={alb.id}
                     type="button"
+                    {...getArtistHoverHandlers({
+                      localArtistId: alb.artist_id,
+                      artistName: alb.artist_name,
+                    })}
                     onClick={() =>
                       onOpenLocalAlbum(alb.id, {
                         title: alb.title,
@@ -1199,6 +1205,11 @@ export function DeskPage({
                 return (
                   <div
                     key={`${item.provider}-${item.id}`}
+                    {...getArtistHoverHandlers({
+                      provider: item.provider,
+                      catalogId: item.artist_id,
+                      artistName: item.artist_name,
+                    })}
                     style={{ borderRadius: 'var(--r-xl)' }}
                     onContextMenu={(e) =>
                       openCrateContextMenu(
@@ -1371,6 +1382,11 @@ export function DeskPage({
                     key={`${item.provider}-${item.id}`}
                     radius="lg"
                     padding="md"
+                    {...getArtistHoverHandlers({
+                      provider: item.provider,
+                      catalogId: item.artist_id,
+                      artistName: item.artist_name,
+                    })}
                     onContextMenu={(e) =>
                       openCrateContextMenu(
                         e,
@@ -1678,6 +1694,12 @@ export function DeskPage({
               {radarReleases.map((rel) => (
                 <div
                   key={`${rel.provider}-${rel.id}`}
+                  {...getArtistHoverHandlers({
+                    provider: rel.provider,
+                    catalogId: rel.artist_id,
+                    localArtistId: rel.local_artist_id,
+                    artistName: rel.artist_name,
+                  })}
                   style={{ borderRadius: 'var(--r-xl)' }}
                   onContextMenu={(e) =>
                     openCrateContextMenu(

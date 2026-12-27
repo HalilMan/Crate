@@ -11,8 +11,11 @@ import type {
   CatalogAlbumDetail,
   CatalogArtistDetail,
   CatalogArtistResult,
+  CatalogOverrideRequest,
+  CatalogOverrideResponse,
   CatalogSearchResponse,
   ClearMediaCacheResult,
+  DeleteCatalogOverrideResponse,
   DownloadJob,
   ExploreResponse,
   ForensicsReport,
@@ -315,6 +318,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ url }),
     }),
+  saveCatalogOverride: (body: CatalogOverrideRequest) =>
+    apiFetch<CatalogOverrideResponse>('/api/v1/catalog/override', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteCatalogOverride: (params: {
+    kind: 'artist' | 'album';
+    artist: string;
+    album?: string | null;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('kind', params.kind);
+    qs.set('artist', params.artist);
+    if (params.album && params.album.trim()) {
+      qs.set('album', params.album.trim());
+    }
+    return apiFetch<DeleteCatalogOverrideResponse>(`/api/v1/catalog/override?${qs.toString()}`, {
+      method: 'DELETE',
+    });
+  },
   getHomeRecommendations: (refresh = false) =>
     apiFetch<HomeRecommendationsResponse>(
       `/api/v1/catalog/recommendations${refresh ? '?refresh=true' : ''}`,

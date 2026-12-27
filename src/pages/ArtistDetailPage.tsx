@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { CatalogAlbumResult, LocalAlbum, LocalTrack } from '../api/types';
+import { FixMatchModal } from '../components/FixMatchModal';
 import { InlineAlbumAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
+import { useCachedLocalArtistData } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
@@ -138,6 +140,7 @@ export function ArtistDetailPage({
 }) {
   const [localTab, setLocalTab] = useState<ArtistDiscographyTab>(coerceTab(controlledTab));
   const [avatarLightboxOpen, setAvatarLightboxOpen] = useState(false);
+  const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const tab = controlledTab ? coerceTab(controlledTab) : localTab;
   const setTab = (next: ArtistDiscographyTab) => {
     setLocalTab(next);
@@ -223,13 +226,21 @@ export function ArtistDetailPage({
 
   const localData = localDirectQuery.data ?? localFromCatalogQuery.data;
 
+  const { cachedArtist, cachedAlbums } = useCachedLocalArtistData(
+    effectiveLocalId,
+    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? null,
+  );
+  const effectiveLocalArtist = localData?.artist ?? cachedArtist;
+  const effectiveLocalAlbums = localData?.albums ?? cachedAlbums;
+  const hasInstantLocalData = Boolean(effectiveLocalArtist || effectiveLocalAlbums.length > 0);
+
   const artistName =
-    localData?.artist.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
+    effectiveLocalArtist?.display_name ?? catalogQuery.data?.artist.name ?? seed?.name ?? 'Artist';
   const isTracked =
-    localData?.artist.track_discography ??
+    effectiveLocalArtist?.track_discography ??
     catalogQuery.data?.artist.track_discography ??
     false;
-  const isLocalOnly = localData?.artist.is_local_only ?? false;
+  const isLocalOnly = effectiveLocalArtist?.is_local_only ?? false;
 
   const songsQuery = useQuery({
     queryKey: ['library', 'artist-tracks', effectiveLocalId, artistName],
@@ -319,7 +330,7 @@ export function ArtistDetailPage({
 
   // Merge local + catalog releases into ONE deduplicated list (zero duplicates!)
   const unifiedReleases = useMemo<UnifiedRelease[]>(() => {
-    const localAlbums = localData?.albums ?? [];
+    const localAlbums = effectiveLocalAlbums;
     const localById = new Map<number, LocalAlbum>();
     const localByCatalogId = new Map<string, LocalAlbum>();
     const localByNormTitle = new Map<string, LocalAlbum>();
@@ -443,7 +454,7 @@ export function ArtistDetailPage({
       if (a.inLibrary !== b.inLibrary) return a.inLibrary ? -1 : 1;
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
-  }, [localData?.albums, catalogQuery.data, artistName]);
+  }, [effectiveLocalAlbums, catalogQuery.data, artistName]);
 
   const albumReleases = useMemo(
     () => unifiedReleases.filter((r) => r.bucket === 'album'),
@@ -520,7 +531,10 @@ export function ArtistDetailPage({
 
   const gridClass = gridColsForCardSize(cardSize);
   const isInitialLoading =
-    (localDirectQuery.isLoading || catalogQuery.isLoading) && !localData && !catalogQuery.data;
+    (localDirectQuery.isLoading || catalogQuery.isLoading) &&
+    !localData &&
+    !catalogQuery.data &&
+    !hasInstantLocalData;
 
   const openRelease = (rel: UnifiedRelease) => {
     const relSeed: AlbumDetailSeed = {
@@ -869,6 +883,15 @@ export function ArtistDetailPage({
           },
         ]
       : []),
+    ...(artistName && artistName !== 'Artist'
+      ? [
+          {
+            label: 'Fix Match / Apple Music Link',
+            icon: 'link',
+            onSelect: () => setFixMatchOpen(true),
+          },
+        ]
+      : []),
     { type: 'separator' },
     {
       label: 'Copy Artist Name',
@@ -929,12 +952,12 @@ export function ArtistDetailPage({
               </h1>
               <p className="pd-caption pd-tabular mt-1.5 text-[var(--pd-ink-2)]">
                 {[
-                  localData
-                    ? `${localData.artist.album_count} ${
-                        localData.artist.album_count === 1 ? 'release' : 'releases'
+                  effectiveLocalArtist
+                    ? `${effectiveLocalArtist.album_count} ${
+                        effectiveLocalArtist.album_count === 1 ? 'release' : 'releases'
                       } in library`
                     : null,
-                  localData ? `${localData.artist.track_count} tracks` : null,
+                  effectiveLocalArtist ? `${effectiveLocalArtist.track_count} tracks` : null,
                   unifiedReleases.length > 0
                     ? `${unifiedReleases.length} total discography`
                     : null,
@@ -1087,7 +1110,20 @@ export function ArtistDetailPage({
             </section>
           )}
 
-          {inLibraryReleases.length === 0 && notInLibraryReleases.length === 0 && (
+          {isResolvingCatalog && !catalogQuery.data && (
+            <div className="flex items-center gap-2 py-1 text-[var(--pd-ink-2)]">
+              <Icon
+                name="progress_activity"
+                size={16}
+                className="animate-spin text-[var(--pd-accent)]"
+              />
+              <span className="pd-caption">Syncing full catalog discography…</span>
+            </div>
+          )}
+
+          {!isResolvingCatalog &&
+            inLibraryReleases.length === 0 &&
+            notInLibraryReleases.length === 0 && (
             <Card radius="xl" padding="lg">
               <EmptyState
                 icon="album"
@@ -1302,6 +1338,13 @@ export function ArtistDetailPage({
         </>
         )}
       </div>
+
+      <FixMatchModal
+        open={fixMatchOpen}
+        onClose={() => setFixMatchOpen(false)}
+        kind="artist"
+        artist={artistName}
+      />
 
       <ArtworkLightbox
         open={avatarLightboxOpen}

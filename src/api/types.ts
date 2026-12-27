@@ -161,6 +161,35 @@ export interface CatalogAlbumResult {
   explicit: boolean;
   local_album_id: number | null;
   owned_tracks: number;
+  itunes_collection_id?: string | null;
+  apple_music_url?: string | null;
+  deezer_id?: string | null;
+}
+
+export interface CatalogOverrideRequest {
+  kind: 'artist' | 'album';
+  artist: string;
+  album?: string | null;
+  apple_music_url?: string | null;
+  itunes_id?: string | null;
+  deezer_id?: string | null;
+}
+
+export interface CatalogOverrideResponse {
+  ok: boolean;
+  kind: 'artist' | 'album' | string;
+  artist: string;
+  album: string | null;
+  apple_music_url: string | null;
+  itunes_id: string | null;
+  deezer_id: string | null;
+  invalidated_media_entries: number;
+}
+
+export interface DeleteCatalogOverrideResponse {
+  ok: boolean;
+  removed: boolean;
+  invalidated_media_entries: number;
 }
 
 export interface CatalogTrackResult {

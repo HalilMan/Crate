@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import type {
   CatalogAlbumResult,
   CatalogArtistResult,
@@ -187,6 +188,7 @@ export function DigPage({
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
+  const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -766,6 +768,12 @@ export function DigPage({
                       <button
                         key={ar.id}
                         type="button"
+                        {...getArtistHoverHandlers({
+                          localArtistId: ar.id,
+                          artistName: ar.display_name,
+                          provider: ar.deezer_id ? 'deezer' : ar.itunes_id ? 'itunes' : null,
+                          catalogId: ar.deezer_id ?? ar.itunes_id,
+                        })}
                         onClick={() =>
                           onOpenLocalArtist
                             ? onOpenLocalArtist(ar.id)
@@ -932,6 +940,12 @@ export function DigPage({
                       <button
                         key={`${art.provider}-${art.id}`}
                         type="button"
+                        {...getArtistHoverHandlers({
+                          provider: art.provider,
+                          catalogId: art.id,
+                          localArtistId: art.local_artist_id,
+                          artistName: art.name,
+                        })}
                         onClick={() =>
                           onOpenCatalogArtist(art.provider, art.id, {
                             name: art.name,
