@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parseTrackArtistCredits } from '../lib/artistCredits';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl } from '../state/connection';
@@ -134,7 +135,16 @@ export function NowPlayingPage({
     );
   }
 
-  const showLiveBackdrop = Boolean(liveMedia.active && liveMedia.url && !liveMediaFailed);
+  const showLiveCover = Boolean(liveMedia.active && liveMedia.url && !liveMediaFailed);
+  const artistCredits = useMemo(
+    () =>
+      parseTrackArtistCredits({
+        artist: current?.artist,
+        title: current?.title,
+        artists: current?.artists,
+      }),
+    [current?.artist, current?.title, current?.artists],
+  );
   const hasNext = queue.length > 1 && queueIndex >= 0 && queueIndex < queue.length - 1;
   const canOpenAlbum = Boolean(
     onOpenAlbum && (current.localAlbumId || (current.catalogProvider && current.catalogId)),
@@ -143,7 +153,7 @@ export function NowPlayingPage({
     onOpenArtist &&
       (current.localArtistId ||
         (current.catalogArtistProvider && current.catalogArtistId) ||
-        current.artist.trim()),
+        artistCredits.all.length > 0),
   );
   const localTrackId = extractLocalTrackId(current);
   const canInspectCert = Boolean(localTrackId && !current.isPreview);
@@ -153,54 +163,39 @@ export function NowPlayingPage({
   const albumLabel = current.album?.trim() || '';
 
   return (
-    <div className="relative flex min-h-full w-full flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
-      {/* Full-bleed live cover video OR blurred album cover ambient backdrop */}
-      {showLiveBackdrop && liveMedia.url ? (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-          <LiveMediaSurface
-            url={liveMedia.url}
-            mediaKind={liveMedia.mediaKind}
-            active={showLiveBackdrop}
-            poster={resolvedCover}
-            onFallback={handleLiveMediaFallback}
-            className="h-full w-full"
-            mediaClassName="pd-live-video h-full w-full object-cover opacity-35"
-            fallback={
-              resolvedCover ? (
-                <img
-                  src={resolvedCover}
-                  alt=""
-                  className="h-full w-full scale-110 object-cover opacity-30 blur-[48px] saturate-150"
-                />
-              ) : undefined
-            }
-          />
-          <div
-            style={{
-              background:
-                'linear-gradient(180deg, color-mix(in srgb, var(--pd-surface-0) 44%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 86%, transparent) 100%)',
-            }}
-            className="absolute inset-0"
-          />
-        </div>
-      ) : resolvedCover ? (
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
+      {/* Sleek layered blurred ambient cover wash (honors Reduce Motion; never stretches pixelated video) */}
+      {resolvedCover && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
           <img
             src={resolvedCover}
             alt=""
-            className="h-full w-full scale-110 object-cover opacity-30 blur-[48px] saturate-150"
+            className="pd-ambient-mesh-a absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] max-w-none object-cover opacity-[0.34] blur-[72px] saturate-[1.65]"
           />
+          <img
+            src={resolvedCover}
+            alt=""
+            className="pd-ambient-mesh-b absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover opacity-[0.22] blur-[96px] saturate-[1.9]"
+          />
+          {ambientRgb && (
+            <div
+              style={{
+                background: `radial-gradient(circle at 38% 36%, rgba(${ambientRgb}, 0.24) 0%, transparent 62%)`,
+              }}
+              className="absolute inset-0"
+            />
+          )}
           <div
             style={{
               background:
-                'linear-gradient(160deg, color-mix(in srgb, var(--pd-surface-0) 52%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 90%, transparent) 100%)',
+                'linear-gradient(165deg, color-mix(in srgb, var(--pd-surface-0) 48%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 88%, transparent) 100%)',
             }}
             className="absolute inset-0"
           />
         </div>
-      ) : null}
+      )}
 
-      {/* Ultra-clean top-right chrome: single Up Next toggle button */}
+      {/* Floating top-right Up Next toggle (never shifts vertical centering of center stage) */}
       <div className="pointer-events-none absolute top-4 right-5 z-20 flex items-center lg:right-6">
         <Button
           size="sm"
@@ -215,10 +210,10 @@ export function NowPlayingPage({
         </Button>
       </div>
 
-      {/* Main Full-Pane Stage: Center Canvas + Collapsible Right Up Next Panel */}
-      <div className="relative z-10 flex min-h-full flex-1 flex-col lg:flex-row">
-        {/* Center Stage: Larger Cover + Track Info + Scrub + Mathematically Centered Transport */}
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-7 px-6 py-12 lg:px-10">
+      {/* Main Locked-Viewport Stage: Center Canvas + Collapsible Right Up Next Panel */}
+      <div className="relative z-10 flex h-full min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {/* Center Stage: Cover + Track Info + Scrub + Mathematically Centered Transport */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-6 px-6 py-8 lg:px-10">
           <button
             type="button"
             disabled={!resolvedCover}
@@ -231,12 +226,12 @@ export function NowPlayingPage({
                 ? `0 28px 68px rgba(0, 0, 0, 0.54), 0 12px 36px rgba(${ambientRgb}, 0.24)`
                 : '0 28px 68px rgba(0, 0, 0, 0.48)',
             }}
-            className="pd-press aspect-square w-[min(410px,46vh,100%)] cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
+            className="pd-press aspect-square w-[min(390px,42vh,100%)] shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
             <LiveMediaSurface
               url={liveMedia.url}
               mediaKind={liveMedia.mediaKind}
-              active={showLiveBackdrop}
+              active={showLiveCover}
               poster={resolvedCover}
               alt={current.title}
               onFallback={handleLiveMediaFallback}
@@ -256,8 +251,8 @@ export function NowPlayingPage({
             />
           </button>
 
-          <div className="w-full max-w-[500px] space-y-5">
-            {/* Title + Artist · Album */}
+          <div className="w-full max-w-[500px] shrink-0 space-y-5">
+            {/* Title + Multi-Artist Credits · Album */}
             <div className="space-y-1.5 text-center">
               <div className="flex items-center justify-center gap-2.5">
                 {playing && (
@@ -279,19 +274,40 @@ export function NowPlayingPage({
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[var(--pd-ink-2)]">
-                {canOpenArtist ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenArtist!(current)}
-                    className="pd-body-md cursor-pointer font-medium text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
-                  >
-                    {current.artist}
-                  </button>
-                ) : (
-                  <span className="pd-body-md font-medium text-[var(--pd-ink-2)]">
-                    {current.artist}
-                  </span>
-                )}
+                {artistCredits.all.map((credit, idx) => (
+                  <Fragment key={`${credit}-${idx}`}>
+                    {idx > 0 && (
+                      <span aria-hidden="true" className="-ml-1 text-[var(--pd-ink-3)]">
+                        ,
+                      </span>
+                    )}
+                    {canOpenArtist ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenArtist!(
+                            idx === 0
+                              ? current
+                              : {
+                                  ...current,
+                                  artist: credit,
+                                  localArtistId: null,
+                                  catalogArtistProvider: null,
+                                  catalogArtistId: null,
+                                },
+                          )
+                        }
+                        className="pd-body-md cursor-pointer font-medium text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
+                      >
+                        {credit}
+                      </button>
+                    ) : (
+                      <span className="pd-body-md font-medium text-[var(--pd-ink-2)]">
+                        {credit}
+                      </span>
+                    )}
+                  </Fragment>
+                ))}
                 {albumLabel && (
                   <>
                     <span aria-hidden="true" className="text-[var(--pd-ink-3)]">
@@ -453,18 +469,18 @@ export function NowPlayingPage({
           </div>
         </div>
 
-        {/* Collapsible Right Up Next Panel */}
+        {/* Collapsible Right Up Next Panel (independent scroll only) */}
         {queueOpen && (
           <aside
             style={{
               borderLeft: '1px solid var(--pd-hairline)',
               backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 76%, transparent)',
             }}
-            className="flex w-full shrink-0 flex-col backdrop-blur-md lg:w-[320px] xl:w-[360px]"
+            className="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden backdrop-blur-md md:w-[290px] lg:w-[320px] xl:w-[360px]"
           >
             <div
               style={{ borderBottom: '1px solid var(--pd-hairline)' }}
-              className="flex items-center justify-between gap-2 px-5 pt-16 pb-3 lg:pt-16"
+              className="flex shrink-0 items-center justify-between gap-2 px-5 pt-16 pb-3"
             >
               <h2 className="pd-body-md font-semibold text-[var(--pd-ink-1)]">Up Next</h2>
               <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
@@ -472,7 +488,7 @@ export function NowPlayingPage({
               </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {queue.length === 0 ? (
                 <div className="flex h-full min-h-[180px] items-center justify-center p-6 text-center">
                   <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
@@ -557,8 +573,11 @@ export function NowPlayingPage({
         previewSrc={resolvedCover}
         alt={current.title}
         title={current.title}
-        subtitle={current.artist}
+        subtitle={artistCredits.all.join(', ') || current.artist}
         shape="square"
+        liveMediaUrl={liveMedia.url}
+        liveMediaKind={liveMedia.mediaKind}
+        liveMediaActive={showLiveCover}
       />
     </div>
   );

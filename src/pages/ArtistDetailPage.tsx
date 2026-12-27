@@ -27,6 +27,7 @@ import {
   Icon,
   IconButton,
   LiveMediaSurface,
+  MissingCoverBadge,
   OwnedCoverBadge,
   Segmented,
   Skeleton,
@@ -635,39 +636,52 @@ export function ArtistDetailPage({
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
                 {rel.inLibrary && rel.missingCount > 0 && (
-                  <span
-                    style={{
-                      borderRadius: 'var(--r-pill)',
-                      backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
-                      color: 'var(--pd-warn)',
-                      border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
-                    }}
-                    className="pd-micro pd-tabular absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 backdrop-blur-md"
-                  >
-                    {rel.missingCount} missing
-                  </span>
+                  <MissingCoverBadge count={rel.missingCount} />
                 )}
               </div>
-              <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                {rel.title}
-              </p>
-              <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                {[
-                  rel.year,
-                  rel.releaseTypeLabel,
-                  rel.totalTracks > 0
-                    ? rel.inLibrary && rel.missingCount > 0
-                      ? `${rel.ownedTracks}/${rel.totalTracks} tracks`
-                      : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
             </button>
 
-            {showInlineAction && cat && (
-              <div className="mt-auto pt-2.5">
+            <div className="mt-2.5 flex min-w-0 items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => openRelease(rel)}
+                onContextMenu={(e) =>
+                  openCrateContextMenu(e, buildReleaseContextMenu(rel), rel.title)
+                }
+                className="min-w-0 flex-1 cursor-pointer text-left"
+              >
+                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                  {rel.title}
+                </p>
+                <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                  {[
+                    rel.year,
+                    rel.releaseTypeLabel,
+                    rel.totalTracks > 0
+                      ? rel.inLibrary && rel.missingCount > 0
+                        ? `${rel.ownedTracks}/${rel.totalTracks} tracks`
+                        : `${rel.totalTracks} ${rel.totalTracks === 1 ? 'track' : 'tracks'}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </button>
+
+              {showInlineAction && cat && albumJobs.length === 0 && !optimisticKeys[albKey] && (
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="download"
+                  label={`Grab ${rel.title}`}
+                  onClick={() => void grabAlbumMissing(cat)}
+                  className="shrink-0"
+                />
+              )}
+            </div>
+
+            {showInlineAction && cat && (albumJobs.length > 0 || Boolean(optimisticKeys[albKey])) && (
+              <div className="mt-2">
                 <InlineAlbumAction
                   complete={rel.isComplete}
                   ownedTracks={rel.ownedTracks}

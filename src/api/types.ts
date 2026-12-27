@@ -168,6 +168,7 @@ export interface CatalogTrackResult {
   id: string;
   title: string;
   artist_name: string;
+  artists?: string[];
   album_id: string;
   album_title: string;
   cover_url: string | null;

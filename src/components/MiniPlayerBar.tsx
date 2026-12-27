@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { api } from '../api/client';
 import type { RemotePlayerCommandName, RemotePlayerTrack } from '../api/types';
+import { parseTrackArtistCredits } from '../lib/artistCredits';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
-import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import {
@@ -12,7 +12,7 @@ import {
   type ConnectDevice,
 } from '../state/remotePlayer';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { CoverImage, Icon, LiveMediaSurface, MarqueeText, Slider, copyTextWithToast, openCrateContextMenu, usePresence } from '../ui';
+import { CoverImage, Icon, MarqueeText, Slider, copyTextWithToast, openCrateContextMenu, usePresence } from '../ui';
 
 const VOLUME_STORAGE_KEY = 'crate.player.volume.v1';
 
@@ -62,6 +62,7 @@ function isSignedPreviewUrlExpired(rawUrl?: string | null): boolean {
 export interface PlayerTrack {
   title: string;
   artist: string;
+  artists?: string[];
   album?: string;
   coverUrl?: string | null;
   srcUrl: string;
@@ -798,22 +799,6 @@ export function MiniPlayerBar({
 
   const resolvedCover = mediaUrl(displayTrack?.coverUrl);
   const ambientRgb = useAmbientArtworkColor(mediaUrl(current?.coverUrl));
-  const liveCover = useLiveMedia({
-    kind: 'album',
-    localAlbumId: displayTrack?.localAlbumId ?? null,
-    artist: displayTrack?.artist ?? null,
-    album: displayTrack?.album ?? null,
-    title: displayTrack?.title ?? null,
-    enabled: Boolean(displayTrack) && !compact && !hidden,
-  });
-  const [liveCoverFailed, setLiveCoverFailed] = useState(false);
-
-  useEffect(() => {
-    setLiveCoverFailed(false);
-  }, [liveCover.url]);
-  const handleLiveCoverFallback = useCallback(() => setLiveCoverFailed(true), []);
-
-  const showLiveMiniThumb = Boolean(liveCover.active && liveCover.url && !liveCoverFailed);
 
   // Feed Dynamic Color seed from active playing artwork
   useEffect(() => {
@@ -1738,26 +1723,14 @@ export function MiniPlayerBar({
                     : 'cursor-default'
                 }`}
               >
-                <LiveMediaSurface
-                  url={liveCover.url}
-                  mediaKind={liveCover.mediaKind}
-                  active={showLiveMiniThumb}
-                  poster={resolvedCover}
+                <CoverImage
+                  src={resolvedCover}
                   alt={displayTrack.title}
-                  onFallback={handleLiveCoverFallback}
-                  className="h-full w-full"
-                  mediaClassName="pd-live-video h-full w-full object-cover"
-                  fallback={
-                    <CoverImage
-                      src={resolvedCover}
-                      alt={displayTrack.title}
-                      radius="pill"
-                      loading="eager"
-                      fallbackIconName="album"
-                      fallbackIconSize={18}
-                      className="h-full w-full object-cover"
-                    />
-                  }
+                  radius="pill"
+                  loading="eager"
+                  fallbackIconName="album"
+                  fallbackIconSize={18}
+                  className="h-full w-full object-cover"
                 />
               </button>
 
@@ -1781,20 +1754,62 @@ export function MiniPlayerBar({
                     {displayTrack.title}
                   </MarqueeText>
                 )}
-                {canOpenArtist ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenArtist!(displayTrack)}
-                    data-pd-tooltip={artistTooltip}
-                    className="pd-micro mt-0.5 block max-w-full truncate text-left leading-tight text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline cursor-pointer"
-                  >
-                    {displayTrack.artist}
-                  </button>
-                ) : (
-                  <p className="pd-micro mt-0.5 truncate leading-tight text-[var(--pd-ink-2)]">
-                    {displayTrack.artist}
-                  </p>
-                )}
+                {(() => {
+                  const credits = parseTrackArtistCredits({
+                    artist: displayTrack.artist,
+                    title: displayTrack.title,
+                    artists: displayTrack.artists,
+                  });
+                  if (!credits.hasMultiple) {
+                    return canOpenArtist ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenArtist!(displayTrack)}
+                        data-pd-tooltip={artistTooltip}
+                        className="pd-micro mt-0.5 block max-w-full truncate text-left leading-tight text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline cursor-pointer"
+                      >
+                        {displayTrack.artist}
+                      </button>
+                    ) : (
+                      <p className="pd-micro mt-0.5 truncate leading-tight text-[var(--pd-ink-2)]">
+                        {displayTrack.artist}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="pd-micro mt-0.5 truncate leading-tight text-[var(--pd-ink-2)]">
+                      {credits.all.map((credit, idx) => (
+                        <Fragment key={`${credit}-${idx}`}>
+                          {idx > 0 && <span className="text-[var(--pd-ink-3)]">, </span>}
+                          {canOpenArtist ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenArtist!(
+                                  idx === 0
+                                    ? displayTrack
+                                    : {
+                                        ...displayTrack,
+                                        artist: credit,
+                                        localArtistId: null,
+                                        catalogArtistProvider: null,
+                                        catalogArtistId: null,
+                                      },
+                                )
+                              }
+                              data-pd-tooltip={`Open artist: ${credit}`}
+                              className="cursor-pointer transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
+                            >
+                              {credit}
+                            </button>
+                          ) : (
+                            <span>{credit}</span>
+                          )}
+                        </Fragment>
+                      ))}
+                    </p>
+                  );
+                })()}
               </div>
             </div>
           );

@@ -473,6 +473,8 @@ export function MobileSettingsPage({
     setReduceMotion,
     liveCoversInPlayer,
     setLiveCoversInPlayer,
+    liveCoversOnCards,
+    setLiveCoversOnCards,
     animatedArtistBanners,
     setAnimatedArtistBanners,
     homeSectionOrder,
@@ -1052,6 +1054,15 @@ export function MobileSettingsPage({
               icon="movie"
               checked={liveCoversInPlayer}
               onChange={setLiveCoversInPlayer}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
+              title="Live Covers on Home & Library"
+              description="Subtle animated covers on Home & Library cards (off by default)"
+              icon="auto_awesome_motion"
+              checked={liveCoversOnCards}
+              onChange={setLiveCoversOnCards}
               className="!px-1.5"
             />
             <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />

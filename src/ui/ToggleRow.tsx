@@ -50,7 +50,7 @@ export function ToggleRow({
         </div>
       </div>
 
-      <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+      <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center self-center">
         <Toggle checked={checked} onChange={onChange} disabled={disabled} aria-label={title} />
       </div>
     </div>

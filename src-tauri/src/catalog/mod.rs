@@ -129,6 +129,8 @@ pub struct CatalogTrackResult {
     pub id: String,
     pub title: String,
     pub artist_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
     pub album_id: String,
     pub album_title: String,
     pub cover_url: Option<String>,
@@ -417,8 +419,14 @@ pub fn rotate_recommendations(
     }
 
     let len = interleaved.len();
-    if len > 1 {
-        let shift = (seed as usize) % len;
+    if len > 1 && seed > 0 {
+        let mut shift = ((seed as usize) * 5) % len;
+        if shift == 0 {
+            shift = (seed as usize) % len;
+            if shift == 0 {
+                shift = 1;
+            }
+        }
         interleaved.rotate_left(shift);
     }
     interleaved
@@ -768,7 +776,12 @@ impl CatalogService {
         let tracks: Vec<CatalogTrackResult> = tracks_raw
             .into_iter()
             .map(|tr| {
-                let art_name = tr.artist.map(|a| a.name).unwrap_or_default();
+                let art_name = tr.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                let artists: Vec<String> = if tr.contributors.len() > 1 {
+                    tr.contributors.into_iter().map(|c| c.name).collect()
+                } else {
+                    Vec::new()
+                };
                 let (alb_id, alb_title, cover_url) = tr
                     .album
                     .map(|a| (a.id.to_string(), a.title, a.cover_xl.or(a.cover_big)))
@@ -778,6 +791,7 @@ impl CatalogService {
                     id: tr.id.to_string(),
                     title: tr.title,
                     artist_name: art_name,
+                    artists,
                     album_id: alb_id,
                     album_title: alb_title,
                     cover_url,
@@ -1543,6 +1557,7 @@ impl CatalogService {
                     id: t.track_id.unwrap_or(0).to_string(),
                     title: t.track_name.unwrap_or_default(),
                     artist_name: t.artist_name.unwrap_or_else(|| art_name.clone()),
+                    artists: Vec::new(),
                     album_id: id.to_string(),
                     album_title: alb_title.clone(),
                     cover_url: cover.clone(),
@@ -1594,25 +1609,33 @@ impl CatalogService {
         let tracks = tracks_raw
             .into_iter()
             .enumerate()
-            .map(|(idx, t)| CatalogTrackResult {
-                provider: "deezer".to_string(),
-                id: t.id.to_string(),
-                title: t.title,
-                artist_name: t.artist.map(|a| a.name).unwrap_or_else(|| art_name.clone()),
-                album_id: id.to_string(),
-                album_title: full.title.clone(),
-                cover_url: cover.clone(),
-                duration_ms: t.duration.unwrap_or(0) * 1000,
-                track_number: t.track_position.unwrap_or((idx + 1) as i64),
-                disc_number: t.disk_number.unwrap_or(1),
-                isrc: t.isrc,
-                preview_url: t.preview,
-                explicit: t.explicit_lyrics.unwrap_or(false),
-                local_track_id: None,
-                local_quality_tier: None,
-                local_codec: None,
-                shared_from_album_id: None,
-                shared_from_album_title: None,
+            .map(|(idx, t)| {
+                let track_artists: Vec<String> = if t.contributors.len() > 1 {
+                    t.contributors.into_iter().map(|c| c.name).collect()
+                } else {
+                    Vec::new()
+                };
+                CatalogTrackResult {
+                    provider: "deezer".to_string(),
+                    id: t.id.to_string(),
+                    title: t.title,
+                    artist_name: t.artist.map(|a| a.name).unwrap_or_else(|| art_name.clone()),
+                    artists: track_artists,
+                    album_id: id.to_string(),
+                    album_title: full.title.clone(),
+                    cover_url: cover.clone(),
+                    duration_ms: t.duration.unwrap_or(0) * 1000,
+                    track_number: t.track_position.unwrap_or((idx + 1) as i64),
+                    disc_number: t.disk_number.unwrap_or(1),
+                    isrc: t.isrc,
+                    preview_url: t.preview,
+                    explicit: t.explicit_lyrics.unwrap_or(false),
+                    local_track_id: None,
+                    local_quality_tier: None,
+                    local_codec: None,
+                    shared_from_album_id: None,
+                    shared_from_album_title: None,
+                }
             })
             .collect();
 
@@ -3489,6 +3512,7 @@ mod tests {
                     id: "t1".to_string(),
                     title: "Nikes".to_string(),
                     artist_name: "Frank Ocean".to_string(),
+                    artists: Vec::new(),
                     album_id: "55501".to_string(),
                     album_title: "Blonde".to_string(),
                     cover_url: None,
@@ -3509,6 +3533,7 @@ mod tests {
                     id: "t2".to_string(),
                     title: "Ivy".to_string(),
                     artist_name: "Frank Ocean".to_string(),
+                    artists: Vec::new(),
                     album_id: "55501".to_string(),
                     album_title: "Blonde".to_string(),
                     cover_url: None,

@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LocalTrack, MissingTrackItem } from '../api/types';
+import { LiveCardCover } from '../components/LiveCardCover';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
@@ -41,6 +42,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  MissingCoverBadge,
   SearchInput,
   Segmented,
   Select,
@@ -928,29 +930,26 @@ export function ShelfPage({
                         style={{ borderRadius: 'var(--r-md)' }}
                         className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                       >
-                        <PdCoverImage
+                        <LiveCardCover
+                          localAlbumId={alb.id}
+                          artist={alb.artist_name}
+                          album={alb.title}
                           src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                           fallbackSrc={alb.cover_url}
                           alt={alb.title}
                           radius="md"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
-                        {/* 3-Layer Progressive Disclosure: stack missing + Upgrade cleanly without overlap */}
-                        {(missingCount > 0 ||
-                          isLossy ||
-                          (studioTelemetry && alb.quality_summary)) && (
+                        {missingCount > 0 && <MissingCoverBadge count={missingCount} />}
+                        {/* 3-Layer Progressive Disclosure: Upgrade / Studio Telemetry */}
+                        {(isLossy || (studioTelemetry && alb.quality_summary)) && (
                           <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-end gap-1.5">
-                            {missingCount > 0 && (
-                              <Badge tone="accent" icon="playlist_add">
-                                {missingCount} missing
-                              </Badge>
-                            )}
                             {isLossy && (
                               <Badge tone="warn" icon="upgrade">
                                 Upgrade
                               </Badge>
                             )}
-                            {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
+                            {!isLossy && studioTelemetry && alb.quality_summary && (
                               <Badge
                                 tone={alb.hires_count > 0 ? 'hires' : 'ok'}
                                 icon="verified"
@@ -1540,54 +1539,26 @@ export function ShelfPage({
                   wrapperClassName="min-w-[180px] flex-1"
                 />
 
-                <div
-                  role="group"
+                <Segmented<MasteringViewMode>
+                  size="md"
+                  value={labViewMode}
+                  onChange={setLabViewMode}
                   aria-label="Mastering view mode"
-                  style={{
-                    height: 'var(--pd-h-md)',
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: 'var(--pd-surface-2)',
-                    boxShadow: 'inset 0 0 0 1px var(--pd-hairline)',
-                  }}
-                  className="inline-flex shrink-0 items-center p-0.5"
-                >
-                  {(
-                    [
-                      {
-                        value: 'album' as MasteringViewMode,
-                        icon: 'album',
-                        label: 'By Album',
-                        tip: 'Group by album',
-                      },
-                      {
-                        value: 'tracks' as MasteringViewMode,
-                        icon: 'format_list_bulleted',
-                        label: 'Flat Tracks',
-                        tip: 'Flat tracks',
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const active = labViewMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        aria-label={opt.label}
-                        aria-pressed={active}
-                        data-pd-tooltip={opt.tip}
-                        onClick={() => setLabViewMode(opt.value)}
-                        style={{
-                          borderRadius: 'var(--r-pill)',
-                          backgroundColor: active ? 'var(--pd-surface-3)' : 'transparent',
-                          color: active ? 'var(--pd-ink-1)' : 'var(--pd-ink-2)',
-                        }}
-                        className="pd-press inline-flex h-full w-9 cursor-pointer items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                      >
-                        <Icon name={opt.icon} size={18} filled={active} />
-                      </button>
-                    );
-                  })}
-                </div>
+                  options={[
+                    {
+                      value: 'album',
+                      icon: 'album',
+                      tooltip: 'Group by album',
+                      ariaLabel: 'By Album',
+                    },
+                    {
+                      value: 'tracks',
+                      icon: 'format_list_bulleted',
+                      tooltip: 'Flat tracks',
+                      ariaLabel: 'Flat Tracks',
+                    },
+                  ]}
+                />
               </div>
 
               {/* 3. Issue List: Grouped By Album (default) or Flat Tracks */}
@@ -1617,8 +1588,17 @@ export function ShelfPage({
                     />
                   </Card>
                 ) : labViewMode === 'album' ? (
-                  <div className="space-y-2.5">
-                    {masteringData.albumGroups.map((group) => {
+                  <div className="space-y-[3px]">
+                    {masteringData.albumGroups.map((group, groupIdx) => {
+                      const totalGroups = masteringData.albumGroups.length;
+                      const groupRadius =
+                        totalGroups === 1
+                          ? '16px'
+                          : groupIdx === 0
+                            ? '16px 16px 4px 4px'
+                            : groupIdx === totalGroups - 1
+                              ? '4px 4px 16px 16px'
+                              : '4px';
                       const isExpanded = Boolean(expandedLabAlbums[group.key]);
                       const toggleExpand = () =>
                         setExpandedLabAlbums((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
@@ -1652,8 +1632,9 @@ export function ShelfPage({
                       return (
                         <Card
                           key={group.key}
-                          radius="xl"
+                          radius="lg"
                           padding="none"
+                          style={{ borderRadius: groupRadius }}
                           className="overflow-hidden"
                         >
                           {/* Album Summary Header Row */}

@@ -33,6 +33,7 @@ import {
   IconButton,
   LiveMediaSurface,
   MarqueeText,
+  MissingCoverBadge,
   OwnedCoverBadge,
   Skeleton,
   copyTextWithToast,
@@ -1654,6 +1655,9 @@ export function MobileAlbumView({
         title={title}
         subtitle={artistName || undefined}
         shape="square"
+        liveMediaUrl={albumLiveCover.url}
+        liveMediaKind={albumLiveCover.mediaKind}
+        liveMediaActive={showLiveAlbumCover}
       />
     </div>
   );
@@ -2183,17 +2187,7 @@ export function MobileArtistView({
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
                 {rel.inLibrary && rel.missingCount > 0 && (
-                  <span
-                    style={{
-                      borderRadius: 'var(--r-pill)',
-                      backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 88%, transparent)',
-                      color: 'var(--pd-warn)',
-                      border: '1px solid color-mix(in srgb, var(--pd-warn) 32%, transparent)',
-                    }}
-                    className="pd-micro pd-tabular absolute bottom-2 left-2 inline-flex items-center px-2 py-0.5 backdrop-blur-md"
-                  >
-                    {rel.missingCount} missing
-                  </span>
+                  <MissingCoverBadge count={rel.missingCount} />
                 )}
               </button>
               {!rel.isComplete && rel.catalogAlbum && (

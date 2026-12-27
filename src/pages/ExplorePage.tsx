@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -23,14 +23,12 @@ import {
 } from '../ui';
 
 export function ExplorePage({
-  onBack,
   onOpenDig,
   onOpenDownloads,
   onOpenCatalogAlbum,
   onOpenCatalogArtist,
   onOpenLocalArtist,
 }: {
-  onBack: () => void;
   onOpenDig: () => void;
   onOpenDownloads?: () => void;
   onOpenCatalogAlbum: (
@@ -48,6 +46,8 @@ export function ExplorePage({
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
+  const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const lastShownAlbumKeysRef = useRef<Set<string>>(new Set());
   const isAlbumOwned = useOwnedAlbumMatcher();
 
   const {
@@ -66,6 +66,7 @@ export function ExplorePage({
     onSuccess: (res) => {
       qc.setQueryData(['catalog', 'explore'], res);
       qc.invalidateQueries({ queryKey: ['catalog', 'recommendations'] });
+      setRefreshEpoch((n) => n + 1);
     },
     onError: (err: Error) => {
       pushToast({
@@ -75,6 +76,24 @@ export function ExplorePage({
       });
     },
   });
+
+  const albumsForYou = useMemo(() => {
+    const raw = explore?.albums_for_you ?? [];
+    if (refreshEpoch > 0 && raw.length > 5 && lastShownAlbumKeysRef.current.size > 0) {
+      const prev = lastShownAlbumKeysRef.current;
+      const fresh = raw.filter((item) => !prev.has(`${item.provider}:${item.id}`));
+      const earlier = raw.filter((item) => prev.has(`${item.provider}:${item.id}`));
+      const ordered = [...fresh, ...earlier];
+      lastShownAlbumKeysRef.current = new Set(
+        ordered.slice(0, 5).map((item) => `${item.provider}:${item.id}`),
+      );
+      return ordered;
+    }
+    lastShownAlbumKeysRef.current = new Set(
+      raw.slice(0, 5).map((item) => `${item.provider}:${item.id}`),
+    );
+    return raw;
+  }, [explore?.albums_for_you, refreshEpoch]);
 
   const grabRelease = async (item: HomeRecommendationItem) => {
     if (grabbingId === item.id) return;
@@ -281,20 +300,15 @@ export function ExplorePage({
 
   return (
     <div className="space-y-9">
-      {/* Header */}
+      {/* Header (no redundant inner Back button — global topbar handles back navigation) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Button variant="ghost" size="sm" icon="arrow_back" onClick={onBack}>
-            Back
-          </Button>
-          <div className="min-w-0">
-            <h1 className="pd-display-md truncate text-[var(--pd-ink-1)]">Explore</h1>
-            <p className="pd-body-sm truncate text-[var(--pd-ink-2)]">
-              {explore && explore.seed_artists.length > 0
-                ? `Tuned to ${explore.seed_artists.slice(0, 3).join(', ')} and your listening rotation.`
-                : 'Personalized discovery from your listening history and collection.'}
-            </p>
-          </div>
+        <div className="min-w-0">
+          <h1 className="pd-display-md truncate text-[var(--pd-ink-1)]">Explore</h1>
+          <p className="pd-body-sm truncate text-[var(--pd-ink-2)]">
+            {explore && explore.seed_artists.length > 0
+              ? `Tuned to ${explore.seed_artists.slice(0, 3).join(', ')} and your listening rotation.`
+              : 'Personalized discovery from your listening history and collection.'}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -347,7 +361,7 @@ export function ExplorePage({
                   Unowned records matched to your listening rotation and library depth.
                 </p>
               </div>
-              {renderAlbumGrid(explore!.albums_for_you.slice(0, 15))}
+              {renderAlbumGrid(albumsForYou.slice(0, 15))}
             </section>
           )}
 

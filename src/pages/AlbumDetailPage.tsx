@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import { parseTrackArtistCredits } from '../lib/artistCredits';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
@@ -88,6 +89,7 @@ export function AlbumDetailPage({
   seed,
   onOpenLocalArtist,
   onOpenCatalogArtist,
+  onOpenArtistName,
 }: {
   mode: 'local' | 'catalog';
   localAlbumId?: number;
@@ -96,6 +98,7 @@ export function AlbumDetailPage({
   seed?: AlbumDetailSeed;
   onOpenLocalArtist?: (artistId: number, seed?: ArtistDetailSeed) => void;
   onOpenCatalogArtist?: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
+  onOpenArtistName?: (name: string) => void;
 }) {
   const qc = useQueryClient();
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
@@ -333,6 +336,7 @@ export function AlbumDetailPage({
       return catTracks.map((t) => ({
         title: t.title,
         artist: t.artist_name || artistName,
+        artists: t.artists,
         album: title,
         coverUrl: coverSrc,
         srcUrl: t.local_track_id
@@ -831,6 +835,7 @@ export function AlbumDetailPage({
                   {
                     title: t.title,
                     artist: t.artist_name || artistName,
+                    artists: t.artists,
                     album: title,
                     coverUrl: coverSrc,
                     srcUrl: trackSrcUrl,
@@ -848,11 +853,46 @@ export function AlbumDetailPage({
                 );
               };
 
+              const trackCredits = parseTrackArtistCredits({
+                artist: t.artist_name || artistName,
+                title: t.title,
+                artists: t.artists,
+              });
+              const showTrackCredits =
+                trackCredits.hasMultiple ||
+                (Boolean(trackCredits.primary) &&
+                  Boolean(artistName) &&
+                  trackCredits.primary.toLowerCase() !== artistName.trim().toLowerCase());
+              const trackSubtitle = showTrackCredits ? (
+                <span>
+                  {trackCredits.all.map((credit, cIdx) => (
+                    <Fragment key={`${credit}-${cIdx}`}>
+                      {cIdx > 0 && <span className="text-[var(--pd-ink-3)]">, </span>}
+                      {onOpenArtistName ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenArtistName(credit);
+                          }}
+                          className="cursor-pointer transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
+                        >
+                          {credit}
+                        </button>
+                      ) : (
+                        <span>{credit}</span>
+                      )}
+                    </Fragment>
+                  ))}
+                </span>
+              ) : undefined;
+
               return (
                 <TrackRow
                   key={t.id}
                   trackNumber={t.track_number}
                   title={t.title}
+                  subtitle={trackSubtitle}
                   duration={fmtMs(t.duration_ms)}
                   hasActions={catListHasActions}
                   active={Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl)}
@@ -1088,11 +1128,45 @@ export function AlbumDetailPage({
                 );
               };
 
+              const localCredits = parseTrackArtistCredits({
+                artist: t.artist_name || artistName,
+                title: t.title,
+              });
+              const showLocalCredits =
+                localCredits.hasMultiple ||
+                (Boolean(localCredits.primary) &&
+                  Boolean(artistName) &&
+                  localCredits.primary.toLowerCase() !== artistName.trim().toLowerCase());
+              const localSubtitle = showLocalCredits ? (
+                <span>
+                  {localCredits.all.map((credit, cIdx) => (
+                    <Fragment key={`${credit}-${cIdx}`}>
+                      {cIdx > 0 && <span className="text-[var(--pd-ink-3)]">, </span>}
+                      {onOpenArtistName ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenArtistName(credit);
+                          }}
+                          className="cursor-pointer transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
+                        >
+                          {credit}
+                        </button>
+                      ) : (
+                        <span>{credit}</span>
+                      )}
+                    </Fragment>
+                  ))}
+                </span>
+              ) : undefined;
+
               return (
                 <TrackRow
                   key={t.id}
                   trackNumber={t.track_number ?? '—'}
                   title={t.title}
+                  subtitle={localSubtitle}
                   duration={fmtMs(t.duration_ms)}
                   hasActions={localListHasActions}
                   active={Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl)}
@@ -1244,6 +1318,9 @@ export function AlbumDetailPage({
         title={title}
         subtitle={artistName || undefined}
         shape="square"
+        liveMediaUrl={albumLiveCover.url}
+        liveMediaKind={albumLiveCover.mediaKind}
+        liveMediaActive={showLiveAlbumCover}
       />
     </div>
   );

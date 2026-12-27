@@ -882,6 +882,7 @@ mod tests {
                     id: format!("{}-{}", id, i),
                     title: t.to_string(),
                     artist_name: artist.to_string(),
+                    artists: Vec::new(),
                     album_id: id.to_string(),
                     album_title: title.to_string(),
                     cover_url: None,

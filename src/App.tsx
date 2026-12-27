@@ -1060,12 +1060,16 @@ function Shell() {
         {/* Sole Scrolling Content Pane (Scrollbar Stays Strictly Below 48px Top Strip) */}
         <main
           ref={mainRef}
-          className="relative flex-1 overflow-x-hidden overflow-y-auto"
+          className={
+            view.tab === 'now_playing'
+              ? 'relative flex-1 overflow-hidden'
+              : 'relative flex-1 overflow-x-hidden overflow-y-auto'
+          }
         >
           <div
             className={
               view.tab === 'now_playing'
-                ? 'h-full w-full'
+                ? 'h-full w-full overflow-hidden'
                 : view.tab === 'artist_local' || view.tab === 'artist_catalog'
                   ? `w-full ${playerOpen ? 'pb-28' : 'pb-16'}`
                   : `mx-auto max-w-[1440px] px-5 py-6 lg:px-8 ${
@@ -1075,7 +1079,7 @@ function Shell() {
           >
             <div
               key={viewKey}
-              className={`pd-view-enter ${view.tab === 'now_playing' ? 'h-full w-full' : ''}`}
+              className={`pd-view-enter ${view.tab === 'now_playing' ? 'h-full w-full overflow-hidden' : ''}`}
             >
               {view.tab === 'desk' && (
                 <DeskPage
@@ -1094,7 +1098,6 @@ function Shell() {
               )}
               {view.tab === 'explore' && (
                 <ExplorePage
-                  onBack={goBack}
                   onOpenDig={() => {
                     pushView({ tab: 'dig' });
                     setDigFocusNonce((n) => n + 1);
@@ -1265,6 +1268,28 @@ function Shell() {
                   onOpenCatalogArtist={(provider, id, seed) =>
                     pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
+                  onOpenArtistName={(name) => {
+                    const clean = name.trim();
+                    if (!clean) return;
+                    void api
+                      .getArtists(clean)
+                      .then((artists) => {
+                        const exact =
+                          artists.find(
+                            (a) => a.display_name.trim().toLowerCase() === clean.toLowerCase(),
+                          ) ?? artists[0];
+                        if (exact) {
+                          pushView({ tab: 'artist_local', id: exact.id });
+                        } else {
+                          setDigPreset({ query: clean, mode: 'catalog', nonce: Date.now() });
+                          pushView({ tab: 'dig', mode: 'catalog', query: clean });
+                        }
+                      })
+                      .catch(() => {
+                        setDigPreset({ query: clean, mode: 'catalog', nonce: Date.now() });
+                        pushView({ tab: 'dig', mode: 'catalog', query: clean });
+                      });
+                  }}
                 />
               )}
               {view.tab === 'album_catalog' && (
@@ -1278,6 +1303,28 @@ function Shell() {
                   onOpenCatalogArtist={(provider, id, seed) =>
                     pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
+                  onOpenArtistName={(name) => {
+                    const clean = name.trim();
+                    if (!clean) return;
+                    void api
+                      .getArtists(clean)
+                      .then((artists) => {
+                        const exact =
+                          artists.find(
+                            (a) => a.display_name.trim().toLowerCase() === clean.toLowerCase(),
+                          ) ?? artists[0];
+                        if (exact) {
+                          pushView({ tab: 'artist_local', id: exact.id });
+                        } else {
+                          setDigPreset({ query: clean, mode: 'catalog', nonce: Date.now() });
+                          pushView({ tab: 'dig', mode: 'catalog', query: clean });
+                        }
+                      })
+                      .catch(() => {
+                        setDigPreset({ query: clean, mode: 'catalog', nonce: Date.now() });
+                        pushView({ tab: 'dig', mode: 'catalog', query: clean });
+                      });
+                  }}
                 />
               )}
             </div>

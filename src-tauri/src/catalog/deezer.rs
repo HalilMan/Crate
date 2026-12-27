@@ -267,6 +267,8 @@ pub struct DeezerTrack {
     pub preview: Option<String>,
     pub explicit_lyrics: Option<bool>,
     pub artist: Option<DeezerArtistRef>,
+    #[serde(default)]
+    pub contributors: Vec<DeezerArtistRef>,
     pub album: Option<DeezerAlbumRef>,
 }
 

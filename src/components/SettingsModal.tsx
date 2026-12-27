@@ -129,6 +129,8 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     setReduceMotion,
     liveCoversInPlayer,
     setLiveCoversInPlayer,
+    liveCoversOnCards,
+    setLiveCoversOnCards,
     animatedArtistBanners,
     setAnimatedArtistBanners,
     dynamicColorMode,
@@ -521,9 +523,9 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
         )}
       </div>
 
-      {/* Left Category Rail + Spacious 20px-Rounded Section Cards */}
+      {/* Left Category Rail (Sticky on Desktop) + Spacious 20px-Rounded Section Cards */}
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <div className="relative flex shrink-0 items-center lg:w-[228px]">
+        <div className="relative flex shrink-0 items-center lg:sticky lg:top-6 lg:w-[228px] lg:self-start">
           {navScrollState.left && (
             <div className="absolute left-0 z-10 flex items-center lg:hidden">
               <IconButton
@@ -843,6 +845,14 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                       description="Show looping animated covers or video backdrops during playback. Automatically paused when Reduce Motion is enabled."
                       checked={liveCoversInPlayer}
                       onChange={setLiveCoversInPlayer}
+                    />
+                  </div>
+                  <div className="py-2">
+                    <ToggleRow
+                      title="Live Covers on Home & Library"
+                      description="Enable subtle animated covers on Home and Library album cards in addition to Album Detail and Now Playing. Off by default."
+                      checked={liveCoversOnCards}
+                      onChange={setLiveCoversOnCards}
                     />
                   </div>
                   <div className="py-2">

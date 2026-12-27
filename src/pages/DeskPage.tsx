@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { LiveCardCover } from '../components/LiveCardCover';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed } from '../lib/detailSeed';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
@@ -181,12 +182,12 @@ function DesktopHighlightCard({
       onClick={card.onCardClick}
       onContextMenu={(e) => openCrateContextMenu(e, card.menuItems, card.title)}
       style={{
-        borderRadius: 'var(--r-lg)',
-        padding: '8px',
+        borderRadius: 'var(--r-xl)',
+        padding: '12px',
         background: bgGradient,
         border: 'none',
       }}
-      className={`pd-highlight-card pd-press group relative flex min-h-[164px] w-full cursor-pointer flex-col justify-between overflow-hidden text-left transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-xl ${
+      className={`pd-highlight-card pd-press group relative flex min-h-[172px] w-full cursor-pointer flex-col justify-between overflow-hidden text-left transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-xl ${
         isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
       }`}
     >
@@ -219,7 +220,7 @@ function DesktopHighlightCard({
       )}
 
       {/* Top row: calm, discrete unboxed eyebrow + subtle hover arrow affordance */}
-      <div className="relative z-10 flex items-center justify-between gap-2 px-2 pt-2">
+      <div className="relative z-10 flex items-center justify-between gap-2 px-1 pt-1">
         <span
           className={`pd-micro pd-tabular inline-flex min-w-0 items-center gap-1.5 ${
             isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/75'
@@ -247,12 +248,12 @@ function DesktopHighlightCard({
         />
       </div>
 
-      {/* Editorial body: prominent concentric cover art (8px radius + 8px pad = 16px outer) + bold metadata */}
-      <div className="relative z-10 mt-auto flex items-end gap-3.5 pt-4">
+      {/* Editorial body: prominent concentric cover art (8px radius + 12px pad = 20px outer) + bold metadata */}
+      <div className="relative z-10 mt-auto flex items-end gap-3 pt-3.5">
         {card.coverSrc && (
           <div
             style={{ borderRadius: 'var(--r-sm)' }}
-            className="h-[92px] w-[92px] shrink-0 overflow-hidden shadow-lg"
+            className="h-[100px] w-[100px] shrink-0 overflow-hidden shadow-lg"
           >
             <CoverImage
               src={card.coverSrc}
@@ -263,7 +264,7 @@ function DesktopHighlightCard({
             />
           </div>
         )}
-        <div className="min-w-0 flex-1 pb-1 pr-2">
+        <div className="min-w-0 flex-1 pb-1 pr-1">
           <h2
             className={`pd-display-md line-clamp-2 text-[17px] leading-[1.18] [text-wrap:balance] ${
               isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
@@ -375,12 +376,15 @@ export function DeskPage({
     retry: false,
   });
 
+  const [recRefreshEpoch, setRecRefreshEpoch] = useState(0);
+  const lastShownRecKeysRef = useRef<Set<string>>(new Set());
+
   const refreshRecsMut = useMutation({
     mutationFn: () => api.getHomeRecommendations(true),
     onSuccess: (res) => {
       qc.setQueryData(['catalog', 'recommendations'], res);
-      qc.invalidateQueries({ queryKey: ['catalog', 'recommendations'] });
       qc.invalidateQueries({ queryKey: ['catalog', 'explore'] });
+      setRecRefreshEpoch((n) => n + 1);
       bumpRotationSeed();
       pushToast({ title: 'Refreshed recommendations' });
     },
@@ -407,21 +411,34 @@ export function DeskPage({
   const recommendedAlbums = recommendations?.recommended ?? [];
   const isAlbumOwned = useOwnedAlbumMatcher();
   const discographyGaps = recommendations?.discography_gaps ?? [];
-  // Ensure Recommended For You always populates enough items to fill the desktop row cleanly
+  // Ensure Recommended For You fills the desktop row cleanly and rotates genuinely new items to the front on Refresh
   const displayRecommended = useMemo(() => {
-    if (recommendedAlbums.length >= 10) return recommendedAlbums;
-    const seen = new Set(recommendedAlbums.map((r) => `${r.provider}:${r.id}`));
-    const merged = [...recommendedAlbums];
-    for (const gap of discographyGaps) {
-      const k = `${gap.provider}:${gap.id}`;
+    const seen = new Set<string>();
+    const pool: HomeRecommendationItem[] = [];
+    for (const item of [...recommendedAlbums, ...discographyGaps]) {
+      const k = `${item.provider}:${item.id}`;
       if (!seen.has(k)) {
         seen.add(k);
-        merged.push(gap);
+        pool.push(item);
       }
-      if (merged.length >= 12) break;
+      if (pool.length >= 16) break;
     }
-    return merged;
-  }, [recommendedAlbums, discographyGaps]);
+    if (recRefreshEpoch > 0 && pool.length > 5 && lastShownRecKeysRef.current.size > 0) {
+      const prev = lastShownRecKeysRef.current;
+      const fresh = pool.filter((item) => !prev.has(`${item.provider}:${item.id}`));
+      const earlier = pool.filter((item) => prev.has(`${item.provider}:${item.id}`));
+      const ordered = [...fresh, ...earlier].slice(0, 12);
+      lastShownRecKeysRef.current = new Set(
+        ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
+      );
+      return ordered;
+    }
+    const ordered = pool.slice(0, 12);
+    lastShownRecKeysRef.current = new Set(
+      ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
+    );
+    return ordered;
+  }, [recommendedAlbums, discographyGaps, recRefreshEpoch]);
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
     [jobs],
@@ -1066,7 +1083,10 @@ export function DeskPage({
                       style={{ borderRadius: 'var(--r-md)' }}
                       className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                     >
-                      <CoverImage
+                      <LiveCardCover
+                        localAlbumId={alb.id}
+                        artist={alb.artist_name}
+                        album={alb.title}
                         src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                         fallbackSrc={alb.cover_url}
                         alt={alb.title}
@@ -1219,7 +1239,9 @@ export function DeskPage({
                         style={{ borderRadius: 'var(--r-md)' }}
                         className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                       >
-                        <CoverImage
+                        <LiveCardCover
+                          artist={item.artist_name}
+                          album={item.title}
                           src={item.cover_url}
                           alt={item.title}
                           radius="md"

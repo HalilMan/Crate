@@ -747,6 +747,9 @@ export function MobilePlayerSheet({
         title={displayTrack.title}
         subtitle={displayTrack.artist}
         shape="square"
+        liveMediaUrl={liveMedia.url}
+        liveMediaKind={liveMedia.mediaKind}
+        liveMediaActive={showFullBleedLive}
       />
     </div>
   );

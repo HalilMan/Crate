@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import type { LiveMediaKind } from '../api/types';
 import { copyTextWithToast, openCrateContextMenu, type ContextMenuEntry } from './ContextMenu';
 import { Icon } from './Icon';
 import { IconButton } from './IconButton';
+import { LiveMediaSurface } from './LiveMediaSurface';
 import { usePresence } from './usePresence';
 
 export interface ArtworkLightboxProps {
@@ -19,6 +21,10 @@ export interface ArtworkLightboxProps {
   subtitle?: string;
   shape?: 'square' | 'circle';
   contextMenuEntries?: ContextMenuEntry[];
+  /** Optional live/animated media URL (mp4/gif) to enable Play/Pause toggle inside the lightbox. */
+  liveMediaUrl?: string | null;
+  liveMediaKind?: LiveMediaKind | null;
+  liveMediaActive?: boolean;
 }
 
 /**
@@ -79,6 +85,9 @@ export function ArtworkLightbox({
   subtitle,
   shape = 'square',
   contextMenuEntries,
+  liveMediaUrl,
+  liveMediaKind = 'video',
+  liveMediaActive = false,
 }: ArtworkLightboxProps) {
   const { mounted, closing } = usePresence(open, 150);
 
@@ -103,11 +112,22 @@ export function ArtworkLightbox({
 
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [highResLoaded, setHighResLoaded] = useState(false);
+  const [livePlaying, setLivePlaying] = useState(true);
+  const [liveFailed, setLiveFailed] = useState(false);
 
   useEffect(() => {
     setCandidateIdx(0);
     setHighResLoaded(false);
   }, [open, candidates]);
+
+  useEffect(() => {
+    if (open) {
+      setLivePlaying(true);
+      setLiveFailed(false);
+    }
+  }, [open, liveMediaUrl]);
+
+  const handleLiveFallback = useCallback(() => setLiveFailed(true), []);
 
   useEffect(() => {
     if (!open) return;
@@ -131,6 +151,7 @@ export function ArtworkLightbox({
   );
   const isCircle = shape === 'circle';
   const radiusStyle = 'var(--r-lg)';
+  const hasLiveMedia = Boolean(liveMediaActive && liveMediaUrl && !liveFailed);
 
   const handleContextMenu = (e: ReactMouseEvent) => {
     const copyLabel = title
@@ -179,11 +200,24 @@ export function ArtworkLightbox({
         closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'
       }`}
     >
-      {/* Top-right floating close control */}
+      {/* Top-right floating controls (Live Play/Pause toggle when available + Close) */}
       <div
-        className="fixed right-5 top-5 z-10"
+        className="fixed right-5 top-5 z-10 flex items-center gap-2"
         onClick={(e) => e.stopPropagation()}
       >
+        {hasLiveMedia && (
+          <IconButton
+            icon={livePlaying ? 'pause' : 'play_arrow'}
+            filled
+            label={livePlaying ? 'Pause live artwork' : 'Play live artwork'}
+            size="md"
+            variant="secondary"
+            pill
+            onClick={() => setLivePlaying((v) => !v)}
+            data-pd-tooltip={livePlaying ? 'Pause live artwork' : 'Play live artwork'}
+            className="pd-glass hover:bg-[var(--pd-surface-3)]"
+          />
+        )}
         <IconButton
           icon="close"
           label="Close"
@@ -248,6 +282,25 @@ export function ArtworkLightbox({
           ) : (
             <div className="flex h-64 w-64 items-center justify-center text-[var(--pd-ink-3)]">
               <Icon name={isCircle ? 'person' : 'album'} size={48} />
+            </div>
+          )}
+
+          {/* Live animated artwork overlay — strictly absolute inset-0 so toggling live/still causes zero size shift */}
+          {hasLiveMedia && liveMediaUrl && livePlaying && (
+            <div
+              style={{ borderRadius: radiusStyle }}
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+            >
+              <LiveMediaSurface
+                url={liveMediaUrl}
+                mediaKind={liveMediaKind}
+                active={livePlaying}
+                poster={activeUrl ?? previewClean}
+                alt={alt}
+                onFallback={handleLiveFallback}
+                className="h-full w-full"
+                mediaClassName="pd-live-video h-full w-full object-cover"
+              />
             </div>
           )}
         </div>

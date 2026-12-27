@@ -939,6 +939,41 @@ html[data-pd-theme="light"] .p1a-player-backdrop-scrim,
   );
 }
 
+/* NowPlaying Ambient Cover Wash — smooth multi-layer blurred mesh drift */
+@keyframes pd-ambient-drift-a {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1.36) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) scale(1.44) rotate(5deg);
+  }
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.36) rotate(0deg);
+  }
+}
+
+@keyframes pd-ambient-drift-b {
+  0% {
+    transform: translate3d(5%, 4%, 0) scale(1.58) rotate(16deg);
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(1.48) rotate(9deg);
+  }
+  100% {
+    transform: translate3d(5%, 4%, 0) scale(1.58) rotate(16deg);
+  }
+}
+
+.pd-ambient-mesh-a {
+  animation: pd-ambient-drift-a 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pd-ambient-mesh-b {
+  animation: pd-ambient-drift-b 34s ease-in-out infinite;
+  will-change: transform;
+}
+
 /* Live Covers & Artist Video Banners — suppress Chromium/WebView native play overlays */
 .pd-live-video {
   pointer-events: none;
@@ -1050,7 +1085,9 @@ html[data-pd-theme="light"] .p1a-live-cover-scrim,
     height: 2px !important;
   }
 
-  .p1a-player-backdrop-img {
+  .p1a-player-backdrop-img,
+  .pd-ambient-mesh-a,
+  .pd-ambient-mesh-b {
     animation: none !important;
     transform: scale(1.28) !important;
   }
@@ -1127,7 +1164,11 @@ html[data-pd-reduce-motion="true"] .pd-eq-bars[data-playing="true"] .pd-eq-bar,
 }
 
 html[data-pd-reduce-motion="true"] .p1a-player-backdrop-img,
-.pd1-root[data-pd-reduce-motion="true"] .p1a-player-backdrop-img {
+.pd1-root[data-pd-reduce-motion="true"] .p1a-player-backdrop-img,
+html[data-pd-reduce-motion="true"] .pd-ambient-mesh-a,
+.pd1-root[data-pd-reduce-motion="true"] .pd-ambient-mesh-a,
+html[data-pd-reduce-motion="true"] .pd-ambient-mesh-b,
+.pd1-root[data-pd-reduce-motion="true"] .pd-ambient-mesh-b {
   animation: none !important;
   transform: scale(1.28) !important;
 }

@@ -113,6 +113,7 @@ interface PersistedUiPrefs {
   cardSize: CardSize;
   reduceMotion: boolean;
   liveCoversInPlayer: boolean;
+  liveCoversOnCards: boolean;
   animatedArtistBanners: boolean;
   dynamicColorMode: PdDynamicColorMode;
   accentSwatch: AccentSwatchId;
@@ -146,6 +147,7 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   cardSize: 'comfortable',
   reduceMotion: false,
   liveCoversInPlayer: true,
+  liveCoversOnCards: false,
   animatedArtistBanners: true,
   dynamicColorMode: 'accent',
   accentSwatch: 'crimson',
@@ -276,6 +278,10 @@ function readStoredPrefs(): PersistedUiPrefs {
       typeof parsed.liveCoversInPlayer === 'boolean'
         ? parsed.liveCoversInPlayer
         : DEFAULT_PREFS.liveCoversInPlayer;
+    const liveCoversOnCards =
+      typeof parsed.liveCoversOnCards === 'boolean'
+        ? parsed.liveCoversOnCards
+        : DEFAULT_PREFS.liveCoversOnCards;
     const animatedArtistBanners =
       typeof parsed.animatedArtistBanners === 'boolean'
         ? parsed.animatedArtistBanners
@@ -330,6 +336,7 @@ function readStoredPrefs(): PersistedUiPrefs {
       cardSize,
       reduceMotion,
       liveCoversInPlayer,
+      liveCoversOnCards,
       animatedArtistBanners,
       dynamicColorMode,
       accentSwatch,
@@ -517,6 +524,7 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setCardSize: (size: CardSize) => void;
   setReduceMotion: (val: boolean) => void;
   setLiveCoversInPlayer: (val: boolean) => void;
+  setLiveCoversOnCards: (val: boolean) => void;
   setAnimatedArtistBanners: (val: boolean) => void;
   setDynamicColorMode: (mode: PdDynamicColorMode) => void;
   setAccentSwatch: (swatch: AccentSwatchId) => void;
@@ -574,6 +582,7 @@ function persistUpdate(
     cardSize: patch.cardSize ?? cur.cardSize,
     reduceMotion: patch.reduceMotion ?? cur.reduceMotion,
     liveCoversInPlayer: patch.liveCoversInPlayer ?? cur.liveCoversInPlayer,
+    liveCoversOnCards: patch.liveCoversOnCards ?? cur.liveCoversOnCards,
     animatedArtistBanners: patch.animatedArtistBanners ?? cur.animatedArtistBanners,
     dynamicColorMode: patch.dynamicColorMode ?? cur.dynamicColorMode,
     accentSwatch: patch.accentSwatch ?? cur.accentSwatch,
@@ -635,6 +644,7 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   setCardSize: (cardSize) => persistUpdate(set, get, { cardSize }),
   setReduceMotion: (reduceMotion) => persistUpdate(set, get, { reduceMotion }),
   setLiveCoversInPlayer: (liveCoversInPlayer) => persistUpdate(set, get, { liveCoversInPlayer }),
+  setLiveCoversOnCards: (liveCoversOnCards) => persistUpdate(set, get, { liveCoversOnCards }),
   setAnimatedArtistBanners: (animatedArtistBanners) =>
     persistUpdate(set, get, { animatedArtistBanners }),
   setDynamicColorMode: (dynamicColorMode) => persistUpdate(set, get, { dynamicColorMode }),
