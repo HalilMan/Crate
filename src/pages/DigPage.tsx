@@ -32,6 +32,7 @@ import {
   EmptyState,
   Icon,
   Input,
+  OwnedCoverBadge,
   SearchInput,
   Segmented,
   Select,
@@ -1072,6 +1073,9 @@ export function DigPage({
                                 radius="md"
                                 className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                               />
+                              {(complete || (Boolean(alb.local_album_id) && alb.owned_tracks >= total)) && (
+                                <OwnedCoverBadge />
+                              )}
                               {(() => {
                                 const rt = (alb.release_type ?? '').trim().toLowerCase();
                                 const label =

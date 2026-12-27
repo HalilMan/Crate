@@ -22,6 +22,7 @@ export { Input, type InputProps } from './Input';
 export { LiveMediaSurface, type LiveMediaSurfaceProps } from './LiveMediaSurface';
 export { MarqueeText, type MarqueeTextProps } from './MarqueeText';
 export { ConfirmModal, Modal, type ConfirmModalProps, type ModalProps } from './Modal';
+export { OwnedCoverBadge, type OwnedCoverBadgeProps } from './OwnedCoverBadge';
 export { SearchInput, type SearchInputProps } from './SearchInput';
 export { Segmented, type SegmentedOption, type SegmentedProps } from './Segmented';
 export { Select, type SelectOption, type SelectProps } from './Select';

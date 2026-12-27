@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
+import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import type {
   ForensicsReport,
   HomeRecommendationItem,
@@ -27,6 +28,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  OwnedCoverBadge,
   Segmented,
   Skeleton,
   copyTextWithToast,
@@ -427,6 +429,7 @@ export function DeskPage({
   const upgradeTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
   const radarReleases = radar?.releases ?? [];
   const recommendedAlbums = recommendations?.recommended ?? [];
+  const isAlbumOwned = useOwnedAlbumMatcher();
   const discographyGaps = recommendations?.discography_gaps ?? [];
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
@@ -1203,6 +1206,7 @@ export function DeskPage({
                           radius="md"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
+                        {isAlbumOwned(item) && <OwnedCoverBadge />}
                       </div>
                       <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                         {item.title}

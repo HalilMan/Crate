@@ -991,11 +991,20 @@ function Shell() {
           className="relative flex-1 overflow-x-hidden overflow-y-auto"
         >
           <div
-            className={`mx-auto max-w-[1440px] px-5 py-6 lg:px-8 ${
-              playerOpen ? 'pb-28' : 'pb-16'
-            }`}
+            className={
+              view.tab === 'now_playing'
+                ? 'h-full w-full'
+                : view.tab === 'artist_local' || view.tab === 'artist_catalog'
+                  ? `w-full ${playerOpen ? 'pb-28' : 'pb-16'}`
+                  : `mx-auto max-w-[1440px] px-5 py-6 lg:px-8 ${
+                      playerOpen ? 'pb-28' : 'pb-16'
+                    }`
+            }
           >
-            <div key={viewKey} className="pd-view-enter">
+            <div
+              key={viewKey}
+              className={`pd-view-enter ${view.tab === 'now_playing' ? 'h-full w-full' : ''}`}
+            >
               {view.tab === 'desk' && (
                 <DeskPage
                   onOpenDig={() => {

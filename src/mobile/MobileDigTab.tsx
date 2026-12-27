@@ -27,6 +27,7 @@ import {
   Icon,
   IconButton,
   Input,
+  OwnedCoverBadge,
   SearchInput,
   Segmented,
 } from '../ui';
@@ -1276,7 +1277,12 @@ export function MobileDigTab({
                   </div>
                   {digLayout === 'list' ? (
                     <div className="divide-y divide-[var(--pd-hairline)]">
-                      {visibleAlbums.map((al) => (
+                      {visibleAlbums.map((al) => {
+                        const total = al.track_count ?? 0;
+                        const isOwned =
+                          (total > 0 && al.owned_tracks >= total) ||
+                          (Boolean(al.local_album_id) && al.owned_tracks >= total);
+                        return (
                         <DigLongPressRow
                           key={`${al.provider}-${al.id}`}
                           onTap={() => openAlbum(al)}
@@ -1305,12 +1311,15 @@ export function MobileDigTab({
                           }}
                           className="pd-press flex min-h-[60px] w-full cursor-pointer items-center gap-3 py-2.5 text-left"
                         >
-                          <CoverImage
-                            src={al.cover_url}
-                            alt={al.title}
-                            radius="sm"
-                            className="h-12 w-12 shrink-0"
-                          />
+                          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[8px]">
+                            <CoverImage
+                              src={al.cover_url}
+                              alt={al.title}
+                              radius="sm"
+                              className="h-full w-full"
+                            />
+                            {isOwned && <OwnedCoverBadge size="sm" />}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
                               {al.title}
@@ -1332,11 +1341,17 @@ export function MobileDigTab({
                           </div>
                           <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
                         </DigLongPressRow>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-                      {visibleAlbums.map((al) => (
+                      {visibleAlbums.map((al) => {
+                        const total = al.track_count ?? 0;
+                        const isOwned =
+                          (total > 0 && al.owned_tracks >= total) ||
+                          (Boolean(al.local_album_id) && al.owned_tracks >= total);
+                        return (
                         <DigLongPressRow
                           key={`${al.provider}-${al.id}`}
                           onTap={() => openAlbum(al)}
@@ -1365,18 +1380,22 @@ export function MobileDigTab({
                           }}
                           className="pd-press min-w-0 cursor-pointer text-left"
                         >
-                          <CoverImage
-                            src={al.cover_url}
-                            alt={al.title}
-                            radius="md"
-                            className="aspect-square w-full"
-                          />
+                          <div className="relative aspect-square w-full overflow-hidden rounded-[12px]">
+                            <CoverImage
+                              src={al.cover_url}
+                              alt={al.title}
+                              radius="md"
+                              className="h-full w-full"
+                            />
+                            {isOwned && <OwnedCoverBadge />}
+                          </div>
                           <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
                             {al.title}
                           </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">{al.artist_name}</p>
                         </DigLongPressRow>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   {catalogSection === 'albums' && albumsBatch.hasMore && (

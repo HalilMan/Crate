@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
+import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import type {
   ForensicsReport,
   HomeRecommendationItem,
@@ -20,7 +21,7 @@ import {
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
-import { Badge, Button, Card, CoverImage, Icon, IconButton, Segmented, Skeleton } from '../ui';
+import { Badge, Button, Card, CoverImage, Icon, IconButton, OwnedCoverBadge, Segmented, Skeleton } from '../ui';
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
@@ -686,6 +687,7 @@ export function MobileDeskTab({
   }, [highlightsSignature]);
 
   const recommendedAlbums = recommendations?.recommended ?? [];
+  const isAlbumOwned = useOwnedAlbumMatcher(isOnline);
   const showSoulseekWarning = isOnline && Boolean(slskd?.paused_by_user);
 
   return (
@@ -1076,12 +1078,15 @@ export function MobileDeskTab({
                                 onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
                                 className="pd-press block w-full text-left"
                               >
-                                <CoverImage
-                                  src={item.cover_url}
-                                  alt={item.title}
-                                  radius="md"
-                                  className="aspect-square w-full"
-                                />
+                                <div className="relative aspect-square w-full overflow-hidden rounded-[12px]">
+                                  <CoverImage
+                                    src={item.cover_url}
+                                    alt={item.title}
+                                    radius="md"
+                                    className="h-full w-full"
+                                  />
+                                  {isAlbumOwned(item) && <OwnedCoverBadge />}
+                                </div>
                                 <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
                                   {item.title}
                                 </p>

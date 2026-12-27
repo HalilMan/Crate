@@ -1,8 +1,9 @@
 import type { CSSProperties } from 'react';
 
-export type SkeletonRadius = 'sm' | 'md' | 'lg' | 'xl' | 'pill';
+export type SkeletonRadius = 'none' | 'sm' | 'md' | 'lg' | 'xl' | 'pill';
 
 const RADIUS_MAP: Record<SkeletonRadius, string> = {
+  none: '0px',
   sm: 'var(--r-sm)',
   md: 'var(--r-md)',
   lg: 'var(--r-lg)',

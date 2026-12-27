@@ -534,6 +534,177 @@ function fmtSec(sec: number): string {
 }
 
 /**
+ * Unified Output Device Switcher (Connect: PC / Phone)
+ * Shared by Desktop MiniPlayerBar and Desktop NowPlayingPage so both surfaces
+ * render the exact same circular icon button and frosted popover menu.
+ */
+export function OutputDeviceSwitcher({
+  popoverDirection = 'up',
+  popoverAlign = 'left',
+  buttonSize = 'sm',
+}: {
+  popoverDirection?: 'up' | 'down';
+  popoverAlign?: 'left' | 'right' | 'center';
+  buttonSize?: 'sm' | 'md';
+} = {}) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const { activeDevice, isRemoteControl } = useEffectivePlayback({ tickProgress: false });
+  const remoteState = useRemotePlayerStore((s) => s.remoteState);
+  const phoneConnected = Boolean(remoteState?.mobile_connected);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const posClass =
+    popoverDirection === 'up' ? 'bottom-[calc(100%+12px)]' : 'top-[calc(100%+10px)]';
+  const alignClass =
+    popoverAlign === 'right'
+      ? 'right-0'
+      : popoverAlign === 'center'
+        ? 'left-1/2 -translate-x-1/2'
+        : 'left-0';
+  const btnClass = buttonSize === 'md' ? 'h-[38px] w-[38px]' : 'h-8 w-8';
+  const iconSize = buttonSize === 'md' ? 20 : 18;
+
+  return (
+    <div ref={menuRef} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label="Output Device"
+        aria-expanded={open}
+        data-pd-tooltip={
+          isRemoteControl
+            ? 'Playing on Phone — click to switch output'
+            : 'Output Device (PC / Phone)'
+        }
+        onClick={() => setOpen((v) => !v)}
+        className={`pd-press pd-glass-row inline-flex ${btnClass} items-center justify-center rounded-full cursor-pointer transition-colors ${
+          isRemoteControl || open
+            ? 'text-[var(--pd-accent)]'
+            : 'text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)]'
+        }`}
+      >
+        <Icon name="devices" size={iconSize} filled={isRemoteControl || open} />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="Output Device"
+          style={{ borderRadius: 'var(--r-lg)' }}
+          className={`pd-glass pd-pop-in absolute ${posClass} ${alignClass} z-50 w-56 p-2`}
+        >
+          <p className="pd-micro px-2.5 pt-1 pb-1.5 text-[var(--pd-ink-3)]">
+            Output Device
+          </p>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              void handoffPlayback('desktop');
+            }}
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className="pd-glass-row flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer"
+          >
+            <Icon
+              name="computer"
+              size={20}
+              filled={activeDevice === 'desktop'}
+              className={
+                activeDevice === 'desktop'
+                  ? 'text-[var(--pd-accent)]'
+                  : 'text-[var(--pd-ink-2)]'
+              }
+            />
+            <div className="min-w-0 flex-1">
+              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                PC (Desktop)
+              </p>
+              <p className="pd-micro truncate text-[var(--pd-ink-3)]">
+                {activeDevice === 'desktop' ? 'Active output' : 'Pull playback here'}
+              </p>
+            </div>
+            {activeDevice === 'desktop' && (
+              <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            disabled={activeDevice !== 'mobile' && !phoneConnected}
+            onClick={() => {
+              if (activeDevice !== 'mobile' && !phoneConnected) return;
+              setOpen(false);
+              void handoffPlayback('mobile');
+            }}
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors ${
+              activeDevice !== 'mobile' && !phoneConnected
+                ? 'cursor-not-allowed opacity-50'
+                : 'pd-glass-row cursor-pointer'
+            }`}
+          >
+            <div className="relative shrink-0">
+              <Icon
+                name="smartphone"
+                size={20}
+                filled={activeDevice === 'mobile'}
+                className={
+                  activeDevice === 'mobile'
+                    ? 'text-[var(--pd-accent)]'
+                    : 'text-[var(--pd-ink-2)]'
+                }
+              />
+              <span
+                style={{
+                  backgroundColor: phoneConnected
+                    ? 'var(--pd-ok)'
+                    : 'var(--pd-ink-3)',
+                }}
+                className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--pd-surface-2)]"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                Phone (Mobile)
+              </p>
+              <p className="pd-micro truncate text-[var(--pd-ink-3)]">
+                {activeDevice === 'mobile'
+                  ? 'Active output'
+                  : phoneConnected
+                    ? 'Connected · Hand off to phone'
+                    : 'Phone offline'}
+              </p>
+            </div>
+            {activeDevice === 'mobile' && (
+              <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * PD1 Floating Frosted Mini Player Capsule
  * - Wider Spotify-style (`max-w-[820px]`, `h-14`, `--r-pill`, `.pd-glass`)
  * - Full transport cluster: Previous / Play-Pause / Next / Stop (square `stop`, no far-right `×`)
@@ -576,8 +747,6 @@ export function MiniPlayerBar({
   const suppressTapRef = useRef(false);
   const [swipeOffset, setSwipeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [swiping, setSwiping] = useState(false);
-  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
-  const deviceMenuRef = useRef<HTMLDivElement | null>(null);
   const lastReportedSrcRef = useRef<string | null>(null);
   const resolvedPreviewCacheRef = useRef<Map<string, { url: string; expiresAt: number | null }>>(
     new Map(),
@@ -605,7 +774,6 @@ export function MiniPlayerBar({
     playing,
     progress,
     duration,
-    activeDevice,
     isRemoteControl,
     localDevice,
     togglePlay,
@@ -621,7 +789,6 @@ export function MiniPlayerBar({
   const remoteServerElapsed = useRemotePlayerStore((s) => s.serverElapsedAtReceipt);
   const pendingCommand = useRemotePlayerStore((s) => s.pendingCommand);
   const clearPendingCommand = useRemotePlayerStore((s) => s.clearPendingCommand);
-  const phoneConnected = Boolean(remoteState?.mobile_connected);
 
   if (current) {
     lastTrackRef.current = current;
@@ -684,25 +851,6 @@ export function MiniPlayerBar({
       activeAudioSeekHandler = null;
     };
   }, [localDevice]);
-
-  // Close Desktop Output Device popover on outside click or Escape
-  useEffect(() => {
-    if (!deviceMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (deviceMenuRef.current && !deviceMenuRef.current.contains(e.target as Node)) {
-        setDeviceMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDeviceMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [deviceMenuOpen]);
 
   // Report local playback state to Connect server on track/play changes & stop
   useEffect(() => {
@@ -1500,11 +1648,10 @@ export function MiniPlayerBar({
           maxWidth: '820px',
           width: 'min(820px, calc(100% - 48px))',
           borderRadius: 'var(--r-pill)',
-          padding: '0 10px 0 9px',
         }}
         className={`pd-glass ${
           closing ? 'pd-mini-out pointer-events-none' : 'pd-pop-in pointer-events-auto'
-        } flex items-center gap-3`}
+        } flex items-center gap-2.5 pl-[9px] pr-3 lg:pr-5`}
       >
         {/* 38x38 Cover Art + Separate Clickable Title (Album) & Artist (Artist Detail) */}
         {(() => {
@@ -1569,7 +1716,7 @@ export function MiniPlayerBar({
                   displayTrack.title,
                 )
               }
-              className="flex min-w-[120px] max-w-[196px] flex-[0_1_186px] items-center gap-2.5"
+              className="flex min-w-0 max-w-[196px] shrink items-center gap-2.5"
             >
               <button
                 type="button"
@@ -1584,7 +1731,6 @@ export function MiniPlayerBar({
                   width: '38px',
                   height: '38px',
                   borderRadius: 'var(--r-pill)',
-                  boxShadow: '0 2px 10px var(--pd-accent-glow)',
                 }}
                 className={`shrink-0 overflow-hidden bg-[var(--pd-surface-3)] transition-[filter,transform] ${
                   onExpand || canOpenAlbum
@@ -1616,34 +1762,25 @@ export function MiniPlayerBar({
               </button>
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  {canOpenAlbum ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAlbum!(displayTrack)}
-                      data-pd-tooltip={albumTooltip}
-                      className="selectable pd-body-sm min-w-0 truncate text-left font-semibold leading-tight text-[var(--pd-ink-1)] transition-[color,filter] hover:underline hover:brightness-110 cursor-pointer"
-                    >
+                {canOpenAlbum ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAlbum!(displayTrack)}
+                    data-pd-tooltip={albumTooltip}
+                    className="selectable pd-body-sm block w-full min-w-0 text-left font-semibold leading-tight text-[var(--pd-ink-1)] transition-[color,filter] hover:underline hover:brightness-110 cursor-pointer"
+                  >
+                    <MarqueeText as="span" className="block w-full">
                       {displayTrack.title}
-                    </button>
-                  ) : (
-                    <p className="selectable pd-body-sm truncate font-semibold leading-tight text-[var(--pd-ink-1)]">
-                      {displayTrack.title}
-                    </p>
-                  )}
-                  {displayTrack.isPreview && (
-                    <span
-                      style={{
-                        borderRadius: 'var(--r-pill)',
-                        backgroundColor: 'var(--pd-surface-3)',
-                        color: 'var(--pd-ink-2)',
-                      }}
-                      className="pd-micro pd-tabular shrink-0 px-1.5 py-0.5 text-[10px] leading-none"
-                    >
-                      30s
-                    </span>
-                  )}
-                </div>
+                    </MarqueeText>
+                  </button>
+                ) : (
+                  <MarqueeText
+                    as="p"
+                    className="selectable pd-body-sm font-semibold leading-tight text-[var(--pd-ink-1)]"
+                  >
+                    {displayTrack.title}
+                  </MarqueeText>
+                )}
                 {canOpenArtist ? (
                   <button
                     type="button"
@@ -1663,8 +1800,10 @@ export function MiniPlayerBar({
           );
         })()}
 
-        {/* Full Transport Cluster: Previous / Play-Pause / Next / Stop */}
+        {/* Full Transport Cluster: Output Device / Previous / Play-Pause / Next / Stop */}
         <div className="flex shrink-0 items-center gap-0.5">
+          <OutputDeviceSwitcher popoverDirection="up" popoverAlign="left" buttonSize="sm" />
+
           <button
             type="button"
             aria-label="Previous track"
@@ -1738,126 +1877,6 @@ export function MiniPlayerBar({
           <span className="pd-micro pd-tabular w-9 shrink-0 text-[var(--pd-ink-3)]">
             {fmtSec(duration)}
           </span>
-        </div>
-
-        {/* Desktop Output Device Switcher (Connect) */}
-        <div ref={deviceMenuRef} className="relative shrink-0">
-          <button
-            type="button"
-            aria-label="Output Device"
-            aria-expanded={deviceMenuOpen}
-            data-pd-tooltip={
-              isRemoteControl
-                ? 'Playing on Phone — click to switch output'
-                : 'Output Device (PC / Phone)'
-            }
-            onClick={() => setDeviceMenuOpen((v) => !v)}
-            className={`pd-press pd-glass-row inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors ${
-              isRemoteControl
-                ? 'text-[var(--pd-accent)]'
-                : 'text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)]'
-            }`}
-          >
-            <Icon name="devices" size={18} filled={isRemoteControl || deviceMenuOpen} />
-          </button>
-
-          {deviceMenuOpen && (
-            <div
-              role="menu"
-              aria-label="Output Device"
-              style={{ borderRadius: 'var(--r-lg)' }}
-              className="pd-glass pd-pop-in absolute bottom-[calc(100%+12px)] right-0 z-50 w-56 p-2"
-            >
-              <p className="pd-micro px-2.5 pt-1 pb-1.5 text-[var(--pd-ink-3)]">
-                Output Device
-              </p>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setDeviceMenuOpen(false);
-                  void handoffPlayback('desktop');
-                }}
-                style={{ borderRadius: 'var(--r-sm)' }}
-                className="pd-glass-row flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors cursor-pointer"
-              >
-                <Icon
-                  name="computer"
-                  size={20}
-                  filled={activeDevice === 'desktop'}
-                  className={
-                    activeDevice === 'desktop'
-                      ? 'text-[var(--pd-accent)]'
-                      : 'text-[var(--pd-ink-2)]'
-                  }
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                    PC (Desktop)
-                  </p>
-                  <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                    {activeDevice === 'desktop' ? 'Active output' : 'Pull playback here'}
-                  </p>
-                </div>
-                {activeDevice === 'desktop' && (
-                  <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                disabled={activeDevice !== 'mobile' && !phoneConnected}
-                onClick={() => {
-                  if (activeDevice !== 'mobile' && !phoneConnected) return;
-                  setDeviceMenuOpen(false);
-                  void handoffPlayback('mobile');
-                }}
-                style={{ borderRadius: 'var(--r-sm)' }}
-                className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors ${
-                  activeDevice !== 'mobile' && !phoneConnected
-                    ? 'cursor-not-allowed opacity-50'
-                    : 'pd-glass-row cursor-pointer'
-                }`}
-              >
-                <div className="relative shrink-0">
-                  <Icon
-                    name="smartphone"
-                    size={20}
-                    filled={activeDevice === 'mobile'}
-                    className={
-                      activeDevice === 'mobile'
-                        ? 'text-[var(--pd-accent)]'
-                        : 'text-[var(--pd-ink-2)]'
-                    }
-                  />
-                  <span
-                    style={{
-                      backgroundColor: phoneConnected
-                        ? 'var(--pd-ok)'
-                        : 'var(--pd-ink-3)',
-                    }}
-                    className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--pd-surface-2)]"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                    Phone (Mobile)
-                  </p>
-                  <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                    {activeDevice === 'mobile'
-                      ? 'Active output'
-                      : phoneConnected
-                        ? 'Connected · Hand off to phone'
-                        : 'Phone offline'}
-                  </p>
-                </div>
-                {activeDevice === 'mobile' && (
-                  <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
-                )}
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider; slider hides below lg) */}

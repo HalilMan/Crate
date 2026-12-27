@@ -26,6 +26,7 @@ import {
   Icon,
   IconButton,
   LiveMediaSurface,
+  OwnedCoverBadge,
   Segmented,
   Skeleton,
   TrackRow,
@@ -615,6 +616,7 @@ export function ArtistDetailPage({
                   radius="md"
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                 />
+                {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
                 {rel.inLibrary && rel.missingCount > 0 && (
                   <span
                     style={{
@@ -699,7 +701,7 @@ export function ArtistDetailPage({
             >
               <div
                 style={{ borderRadius: 'var(--r-sm)' }}
-                className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                className="relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
               >
                 <CoverImage
                   src={rel.coverPrimary}
@@ -708,6 +710,7 @@ export function ArtistDetailPage({
                   radius="sm"
                   className="h-full w-full object-cover"
                 />
+                {rel.inLibrary && rel.isComplete && <OwnedCoverBadge size="sm" />}
               </div>
 
               <div className="min-w-0 flex-1">
@@ -778,16 +781,18 @@ export function ArtistDetailPage({
 
   if (isInitialLoading) {
     return (
-      <div className="space-y-6">
-        <Skeleton className="h-[152px] w-full" radius="xl" />
-        <div className={`grid gap-4 ${gridClass}`}>
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="space-y-2">
-              <Skeleton className="aspect-square w-full" radius="md" />
-              <Skeleton className="h-3.5 w-3/4" radius="sm" />
-              <Skeleton className="h-3 w-1/2" radius="sm" />
-            </div>
-          ))}
+      <div>
+        <Skeleton className="h-[300px] w-full" radius="none" />
+        <div className="mx-auto max-w-[1440px] space-y-6 px-5 pt-6 lg:px-8">
+          <div className={`grid gap-4 ${gridClass}`}>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <Skeleton className="aspect-square w-full" radius="md" />
+                <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                <Skeleton className="h-3 w-1/2" radius="sm" />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -841,17 +846,15 @@ export function ArtistDetailPage({
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Artist Hero Header with matching subtle ambient artwork wash */}
-      <Card
-        radius="xl"
-        padding="lg"
+    <div>
+      {/* Full-Bleed Edge-to-Edge Desktop Artist Hero */}
+      <section
         style={{
           backgroundImage: ambientRgb
-            ? `radial-gradient(ellipse 80% 110% at 14% 0%, rgba(${ambientRgb}, 0.28), transparent 68%), linear-gradient(180deg, rgba(${ambientRgb}, 0.11) 0%, transparent 100%)`
-            : `radial-gradient(ellipse 80% 110% at 14% 0%, var(--pd-accent-soft), transparent 68%)`,
+            ? `radial-gradient(ellipse 75% 110% at 18% 12%, rgba(${ambientRgb}, 0.34), transparent 68%), linear-gradient(180deg, rgba(${ambientRgb}, 0.16) 0%, transparent 72%, var(--pd-surface-0) 100%)`
+            : `radial-gradient(ellipse 75% 110% at 18% 12%, var(--pd-accent-soft), transparent 68%), linear-gradient(180deg, transparent 60%, var(--pd-surface-0) 100%)`,
         }}
-        className="relative overflow-hidden"
+        className="relative flex min-h-[280px] w-full flex-col justify-end overflow-hidden sm:min-h-[300px] lg:min-h-[320px]"
         onContextMenu={(e) => openCrateContextMenu(e, artistMenuEntries, artistName)}
       >
         {showArtistBanner && artistBanner.url && (
@@ -862,101 +865,104 @@ export function ArtistDetailPage({
               active={showArtistBanner}
               onFallback={() => setBannerFailed(true)}
               className="h-full w-full"
-              mediaClassName="pd-live-video h-full w-full object-cover opacity-50"
+              mediaClassName="pd-live-video h-full w-full object-cover opacity-70"
             />
             <div className="pd-artist-banner-scrim-desktop absolute inset-0" />
           </div>
         )}
-        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-center">
-          <button
-            type="button"
-            disabled={!headerArtPrimary && !headerArtFallback}
-            onClick={() => (headerArtPrimary || headerArtFallback) && setAvatarLightboxOpen(true)}
-            data-pd-tooltip={headerArtPrimary || headerArtFallback ? 'View full size' : undefined}
-            aria-label={`View full size photo of ${artistName}`}
-            className="h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden rounded-full bg-[var(--pd-surface-3)] transition-all duration-200 hover:ring-2 hover:ring-[var(--pd-hairline-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] disabled:cursor-default disabled:hover:ring-0"
-          >
-            <CoverImage
-              src={headerArtPrimary}
-              fallbackSrc={headerArtFallback}
-              alt={artistName}
-              radius="pill"
-              loading="eager"
-              fallbackIconName="person"
-              fallbackIconSize={36}
-            />
-          </button>
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-5 pt-24 pb-6 lg:px-8 lg:pt-28 lg:pb-7">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
+            <button
+              type="button"
+              disabled={!headerArtPrimary && !headerArtFallback}
+              onClick={() => (headerArtPrimary || headerArtFallback) && setAvatarLightboxOpen(true)}
+              data-pd-tooltip={headerArtPrimary || headerArtFallback ? 'View full size' : undefined}
+              aria-label={`View full size photo of ${artistName}`}
+              className="aspect-square h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden rounded-full bg-[var(--pd-surface-3)] shadow-[0_12px_32px_rgba(0,0,0,0.42)] transition-all duration-200 hover:ring-2 hover:ring-[var(--pd-hairline-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] disabled:cursor-default disabled:hover:ring-0 lg:h-32 lg:w-32"
+            >
+              <CoverImage
+                src={headerArtPrimary}
+                fallbackSrc={headerArtFallback}
+                alt={artistName}
+                radius="pill"
+                loading="eager"
+                fallbackIconName="person"
+                fallbackIconSize={36}
+              />
+            </button>
 
-          <div className="min-w-0 flex-1">
-            <h1 className="pd-display-lg selectable truncate text-[var(--pd-ink-1)]">
-              {artistName}
-            </h1>
-            <p className="pd-caption pd-tabular mt-1.5 text-[var(--pd-ink-2)]">
-              {[
-                localData
-                  ? `${localData.artist.album_count} ${
-                      localData.artist.album_count === 1 ? 'release' : 'releases'
-                    } in library`
-                  : null,
-                localData ? `${localData.artist.track_count} tracks` : null,
-                unifiedReleases.length > 0
-                  ? `${unifiedReleases.length} total discography`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-            {(canFollow || effectiveLocalId) && (
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {canFollow && (
-                  <Button
+            <div className="min-w-0 flex-1 pb-0.5">
+              <h1 className="pd-display-lg selectable truncate text-[var(--pd-ink-1)]">
+                {artistName}
+              </h1>
+              <p className="pd-caption pd-tabular mt-1.5 text-[var(--pd-ink-2)]">
+                {[
+                  localData
+                    ? `${localData.artist.album_count} ${
+                        localData.artist.album_count === 1 ? 'release' : 'releases'
+                      } in library`
+                    : null,
+                  localData ? `${localData.artist.track_count} tracks` : null,
+                  unifiedReleases.length > 0
+                    ? `${unifiedReleases.length} total discography`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              {(canFollow || effectiveLocalId) && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {canFollow && (
+                    <Button
+                      size="sm"
+                      variant={isTracked ? 'primary' : 'secondary'}
+                      icon="favorite"
+                      iconFilled={isTracked}
+                      loading={followPending}
+                      onClick={handleToggleFollow}
+                      data-pd-tooltip="Follow this artist for new releases & missing discography tracking"
+                    >
+                      {isTracked ? 'Following' : 'Follow'}
+                    </Button>
+                  )}
+                  {effectiveLocalId && (
+                    <Button
+                      size="sm"
+                      variant={isLocalOnly ? 'secondary' : 'ghost'}
+                      icon="visibility_off"
+                      onClick={() => patchLocalMut.mutate({ is_local_only: !isLocalOnly })}
+                      data-pd-tooltip="Keep in your library without showing in Wanted"
+                    >
+                      {isLocalOnly ? 'Hidden from Wanted' : 'Hide from Wanted'}
+                    </Button>
+                  )}
+                  <IconButton
                     size="sm"
-                    variant={isTracked ? 'primary' : 'secondary'}
-                    icon="favorite"
-                    iconFilled={isTracked}
-                    loading={followPending}
-                    onClick={handleToggleFollow}
-                    data-pd-tooltip="Follow this artist for new releases & missing discography tracking"
-                  >
-                    {isTracked ? 'Following' : 'Follow'}
-                  </Button>
-                )}
-                {effectiveLocalId && (
-                  <Button
-                    size="sm"
-                    variant={isLocalOnly ? 'secondary' : 'ghost'}
-                    icon="visibility_off"
-                    onClick={() => patchLocalMut.mutate({ is_local_only: !isLocalOnly })}
-                    data-pd-tooltip="Keep in your library without showing in Wanted"
-                  >
-                    {isLocalOnly ? 'Hidden from Wanted' : 'Hide from Wanted'}
-                  </Button>
-                )}
-                <IconButton
-                  size="sm"
-                  variant="secondary"
-                  icon="more_horiz"
-                  label="Artist actions"
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    openCrateContextMenu(
-                      {
-                        preventDefault: () => {},
-                        stopPropagation: () => {},
-                        clientX: rect.left,
-                        clientY: rect.bottom + 6,
-                      } as unknown as MouseEvent,
-                      artistMenuEntries,
-                      artistName,
-                    );
-                  }}
-                />
-              </div>
-            )}
+                    variant="secondary"
+                    icon="more_horiz"
+                    label="Artist actions"
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      openCrateContextMenu(
+                        {
+                          preventDefault: () => {},
+                          stopPropagation: () => {},
+                          clientX: rect.left,
+                          clientY: rect.bottom + 6,
+                        } as unknown as MouseEvent,
+                        artistMenuEntries,
+                        artistName,
+                      );
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </Card>
+      </section>
 
+      <div className="mx-auto max-w-[1440px] space-y-6 px-5 pt-4 lg:px-8">
       {/* Unified Horizontal PD1 Tabs + Grid/List View Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Segmented<ArtistDiscographyTab>
@@ -1262,6 +1268,7 @@ export function ArtistDetailPage({
         subtitle="Artist"
         shape="square"
       />
+      </div>
     </div>
   );
 }

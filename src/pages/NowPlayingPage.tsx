@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl } from '../state/connection';
-import { useRemotePlayerStore } from '../state/remotePlayer';
 import {
   ArtworkLightbox,
   Button,
@@ -14,7 +13,7 @@ import {
 } from '../ui';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import {
-  handoffPlayback,
+  OutputDeviceSwitcher,
   useEffectivePlayback,
   usePlayerStore,
   type PlayerTrack,
@@ -56,7 +55,6 @@ export function NowPlayingPage({
     playing,
     progress,
     duration,
-    activeDevice,
     isRemoteControl,
     togglePlay,
     nextTrack,
@@ -69,14 +67,12 @@ export function NowPlayingPage({
   const muted = usePlayerStore((s) => s.muted);
   const setVolume = usePlayerStore((s) => s.setVolume);
   const toggleMute = usePlayerStore((s) => s.toggleMute);
-  const remoteState = useRemotePlayerStore((s) => s.remoteState);
-  const phoneConnected = Boolean(remoteState?.mobile_connected);
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(true);
   const [hoveredQueueIdx, setHoveredQueueIdx] = useState<number | null>(null);
   const [liveMediaFailed, setLiveMediaFailed] = useState(false);
-  const [switchingDevice, setSwitchingDevice] = useState(false);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
 
   const resolvedCover = mediaUrl(current?.coverUrl);
@@ -123,7 +119,7 @@ export function NowPlayingPage({
 
   if (!current) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+      <div className="flex h-full min-h-[60vh] flex-col items-center justify-center gap-4 px-6 text-center">
         <Icon name="graphic_eq" size={44} className="text-[var(--pd-ink-3)]" />
         <div>
           <h1 className="pd-heading-sm text-[var(--pd-ink-1)]">Nothing playing right now</h1>
@@ -154,29 +150,11 @@ export function NowPlayingPage({
   const volPct = muted ? 0 : Math.round(volume * 100);
   const volumeIconName =
     muted || volPct === 0 ? 'volume_off' : volPct < 50 ? 'volume_down' : 'volume_up';
-
-  const handleSwitchOutput = async (target: 'desktop' | 'mobile') => {
-    if (switchingDevice) return;
-    if (target === 'mobile' && activeDevice !== 'mobile' && !phoneConnected) return;
-    if (target === activeDevice) return;
-    setSwitchingDevice(true);
-    try {
-      await handoffPlayback(target);
-    } finally {
-      setSwitchingDevice(false);
-    }
-  };
+  const albumLabel = current.album?.trim() || '';
 
   return (
-    <div
-      style={{
-        borderRadius: 'var(--r-xl)',
-        backgroundColor: 'var(--pd-surface-1)',
-        border: '1px solid var(--pd-hairline)',
-      }}
-      className="relative flex min-h-[calc(100vh-112px)] flex-col overflow-hidden text-[var(--pd-ink-1)]"
-    >
-      {/* Full-bleed live cover video OR blurred album cover backdrop */}
+    <div className="relative flex min-h-full w-full flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
+      {/* Full-bleed live cover video OR blurred album cover ambient backdrop */}
       {showLiveBackdrop && liveMedia.url ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
           <LiveMediaSurface
@@ -186,13 +164,13 @@ export function NowPlayingPage({
             poster={resolvedCover}
             onFallback={handleLiveMediaFallback}
             className="h-full w-full"
-            mediaClassName="pd-live-video h-full w-full object-cover opacity-40"
+            mediaClassName="pd-live-video h-full w-full object-cover opacity-35"
             fallback={
               resolvedCover ? (
                 <img
                   src={resolvedCover}
                   alt=""
-                  className="h-full w-full scale-110 object-cover opacity-35 blur-[42px] saturate-150"
+                  className="h-full w-full scale-110 object-cover opacity-30 blur-[48px] saturate-150"
                 />
               ) : undefined
             }
@@ -200,7 +178,7 @@ export function NowPlayingPage({
           <div
             style={{
               background:
-                'linear-gradient(180deg, color-mix(in srgb, var(--pd-surface-0) 42%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 86%, transparent) 100%)',
+                'linear-gradient(180deg, color-mix(in srgb, var(--pd-surface-0) 44%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 86%, transparent) 100%)',
             }}
             className="absolute inset-0"
           />
@@ -210,131 +188,37 @@ export function NowPlayingPage({
           <img
             src={resolvedCover}
             alt=""
-            className="h-full w-full scale-110 object-cover opacity-35 blur-[42px] saturate-150"
+            className="h-full w-full scale-110 object-cover opacity-30 blur-[48px] saturate-150"
           />
           <div
             style={{
               background:
-                'linear-gradient(160deg, color-mix(in srgb, var(--pd-surface-0) 52%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 88%, transparent) 100%)',
+                'linear-gradient(160deg, color-mix(in srgb, var(--pd-surface-0) 52%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 90%, transparent) 100%)',
             }}
             className="absolute inset-0"
           />
         </div>
       ) : null}
 
-      {/* Top Navigation & Quick Actions */}
-      <div
-        style={{ borderBottom: '1px solid var(--pd-hairline)' }}
-        className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-6 py-4"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <Button size="sm" variant="ghost" icon="arrow_back" onClick={onBack}>
-            Back
-          </Button>
-          <span
-            aria-hidden="true"
-            style={{ backgroundColor: 'var(--pd-hairline-strong)' }}
-            className="h-4 w-px shrink-0"
-          />
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon name="graphic_eq" size={18} style={{ color: 'var(--pd-accent)' }} />
-            <span className="pd-caption shrink-0 font-semibold text-[var(--pd-ink-2)]">
-              {current.isPreview ? '30s Catalog Preview' : 'Now Playing'}
-            </span>
-            {current.album && (
-              <>
-                <span aria-hidden="true" className="text-[var(--pd-ink-3)]">
-                  ·
-                </span>
-                {canOpenAlbum ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAlbum!(current)}
-                    className="pd-caption truncate text-[var(--pd-ink-1)] hover:underline cursor-pointer"
-                  >
-                    {current.album}
-                  </button>
-                ) : (
-                  <span className="pd-caption truncate text-[var(--pd-ink-1)]">
-                    {current.album}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={switchingDevice}
-              onClick={() => void handleSwitchOutput('desktop')}
-              style={{
-                borderRadius: 'var(--r-pill)',
-                backgroundColor:
-                  activeDevice === 'desktop' ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                border:
-                  activeDevice === 'desktop'
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                color: activeDevice === 'desktop' ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-              }}
-              className="pd-press pd-caption inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors"
-            >
-              <Icon name="computer" size={16} filled={activeDevice === 'desktop'} />
-              <span>PC</span>
-            </button>
-            <button
-              type="button"
-              disabled={switchingDevice || (activeDevice !== 'mobile' && !phoneConnected)}
-              onClick={() => void handleSwitchOutput('mobile')}
-              style={{
-                borderRadius: 'var(--r-pill)',
-                backgroundColor:
-                  activeDevice === 'mobile' ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                border:
-                  activeDevice === 'mobile'
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                color: activeDevice === 'mobile' ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-              }}
-              className="pd-press pd-caption inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Icon name="smartphone" size={16} filled={activeDevice === 'mobile'} />
-              <span>{phoneConnected || activeDevice === 'mobile' ? 'Phone' : 'Phone Offline'}</span>
-            </button>
-          </div>
-
-          {canOpenAlbum && (
-            <Button size="sm" variant="secondary" icon="album" onClick={() => onOpenAlbum!(current)}>
-              Open Album
-            </Button>
-          )}
-          {canInspectCert && localTrackId && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="graphic_eq"
-              onClick={() =>
-                openForLocalTrack({
-                  localTrackId,
-                  title: current.title,
-                  artist: current.artist,
-                  album: current.album,
-                })
-              }
-            >
-              Mastering Certificate
-            </Button>
-          )}
-        </div>
+      {/* Ultra-clean top-right chrome: single Up Next toggle button */}
+      <div className="pointer-events-none absolute top-4 right-5 z-20 flex items-center lg:right-6">
+        <Button
+          size="sm"
+          variant={queueOpen ? 'secondary' : 'ghost'}
+          icon="queue_music"
+          iconFilled={queueOpen}
+          onClick={() => setQueueOpen((v) => !v)}
+          aria-expanded={queueOpen}
+          className="pointer-events-auto"
+        >
+          Up Next
+        </Button>
       </div>
 
-      {/* Main Two-Column Showcase: Left Cover + Controls | Right Up Next / Queue */}
-      <div className="relative z-10 grid flex-1 grid-cols-1 gap-8 p-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-10">
-        {/* Left Column: Crisp Square Cover + Track Info + Scrub + Transport */}
-        <div className="flex flex-col items-center justify-center gap-6">
+      {/* Main Full-Pane Stage: Center Canvas + Collapsible Right Up Next Panel */}
+      <div className="relative z-10 flex min-h-full flex-1 flex-col lg:flex-row">
+        {/* Center Stage: Larger Cover + Track Info + Scrub + Mathematically Centered Transport */}
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-7 px-6 py-12 lg:px-10">
           <button
             type="button"
             disabled={!resolvedCover}
@@ -344,10 +228,10 @@ export function NowPlayingPage({
             style={{
               borderRadius: 'var(--r-lg)',
               boxShadow: ambientRgb
-                ? `0 24px 60px rgba(0, 0, 0, 0.54), 0 10px 32px rgba(${ambientRgb}, 0.24)`
-                : '0 24px 60px rgba(0, 0, 0, 0.48)',
+                ? `0 28px 68px rgba(0, 0, 0, 0.54), 0 12px 36px rgba(${ambientRgb}, 0.24)`
+                : '0 28px 68px rgba(0, 0, 0, 0.48)',
             }}
-            className="pd-press aspect-square w-[min(340px,100%)] cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
+            className="pd-press aspect-square w-[min(410px,46vh,100%)] cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
             <LiveMediaSurface
               url={liveMedia.url}
@@ -365,31 +249,68 @@ export function NowPlayingPage({
                   radius="lg"
                   loading="eager"
                   fallbackIconName="album"
-                  fallbackIconSize={64}
+                  fallbackIconSize={72}
                   className="h-full w-full object-cover"
                 />
               }
             />
           </button>
 
-          <div className="w-full max-w-[460px] space-y-5">
-            <div className="space-y-1 text-center">
-              <h1 className="pd-display-md selectable line-clamp-2 text-[var(--pd-ink-1)]">
-                {current.title}
-              </h1>
-              <div className="flex items-center justify-center">
+          <div className="w-full max-w-[500px] space-y-5">
+            {/* Title + Artist · Album */}
+            <div className="space-y-1.5 text-center">
+              <div className="flex items-center justify-center gap-2.5">
+                {playing && (
+                  <span
+                    className="pd-eq-bars shrink-0"
+                    data-playing="true"
+                    aria-label="Playing"
+                  >
+                    <span className="pd-eq-bar" />
+                    <span className="pd-eq-bar" />
+                    <span className="pd-eq-bar" />
+                    <span className="pd-eq-bar" />
+                    <span className="pd-eq-bar" />
+                  </span>
+                )}
+                <h1 className="pd-display-md selectable line-clamp-2 text-[var(--pd-ink-1)]">
+                  {current.title}
+                </h1>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[var(--pd-ink-2)]">
                 {canOpenArtist ? (
                   <button
                     type="button"
                     onClick={() => onOpenArtist!(current)}
-                    className="pd-body-md cursor-pointer font-semibold text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)] hover:underline"
+                    className="pd-body-md cursor-pointer font-medium text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
                   >
                     {current.artist}
                   </button>
                 ) : (
-                  <span className="pd-body-md font-semibold text-[var(--pd-ink-2)]">
+                  <span className="pd-body-md font-medium text-[var(--pd-ink-2)]">
                     {current.artist}
                   </span>
+                )}
+                {albumLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--pd-ink-3)]">
+                      ·
+                    </span>
+                    {canOpenAlbum ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAlbum!(current)}
+                        className="pd-body-md max-w-[260px] truncate cursor-pointer text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] hover:underline"
+                      >
+                        {albumLabel}
+                      </button>
+                    ) : (
+                      <span className="pd-body-md max-w-[260px] truncate text-[var(--pd-ink-2)]">
+                        {albumLabel}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -414,9 +335,35 @@ export function NowPlayingPage({
               </div>
             </div>
 
-            {/* Transport + Volume */}
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-1.5">
+            {/* Mathematically Centered Transport: Play/Pause dead-center under cover */}
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              {/* Left Balanced Wing: Device Switcher (+ optional Cert) on far-left, Prev adjacent to center */}
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  <OutputDeviceSwitcher
+                    popoverDirection="up"
+                    popoverAlign="left"
+                    buttonSize="md"
+                  />
+                  {canInspectCert && localTrackId && (
+                    <IconButton
+                      size="md"
+                      variant="ghost"
+                      pill
+                      icon="verified"
+                      label="Mastering Certificate"
+                      onClick={() =>
+                        openForLocalTrack({
+                          localTrackId,
+                          title: current.title,
+                          artist: current.artist,
+                          album: current.album,
+                        })
+                      }
+                    />
+                  )}
+                </div>
+
                 <IconButton
                   size="md"
                   variant="ghost"
@@ -426,161 +373,181 @@ export function NowPlayingPage({
                   label="Previous track"
                   onClick={prevTrack}
                 />
-                <button
-                  type="button"
-                  aria-label={playing ? 'Pause' : 'Play'}
-                  onClick={togglePlay}
-                  style={{
-                    backgroundColor: 'var(--pd-accent)',
-                    color: 'var(--pd-accent-ink)',
-                    boxShadow: '0 8px 24px var(--pd-accent-glow)',
-                  }}
-                  className="pd-press inline-flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full hover:brightness-110"
-                >
-                  <Icon name={playing ? 'pause' : 'play_arrow'} size={28} filled />
-                </button>
-                <IconButton
-                  size="md"
-                  variant="ghost"
-                  pill
-                  icon="skip_next"
-                  filled
-                  label="Next track"
-                  disabled={!hasNext}
-                  onClick={nextTrack}
-                />
-                <IconButton
-                  size="md"
-                  variant="ghost"
-                  pill
-                  icon="stop"
-                  filled
-                  label="Stop playback"
-                  onClick={() => {
-                    stop();
-                    onBack();
-                  }}
-                />
               </div>
 
-              <div
-                ref={volumeZoneRef}
-                className={`flex items-center gap-2 ${
-                  isRemoteControl ? 'cursor-not-allowed opacity-45' : ''
-                }`}
+              {/* Dead-Center Circular Play/Pause */}
+              <button
+                type="button"
+                aria-label={playing ? 'Pause' : 'Play'}
+                onClick={togglePlay}
+                style={{
+                  backgroundColor: 'var(--pd-accent)',
+                  color: 'var(--pd-accent-ink)',
+                  boxShadow: '0 8px 24px var(--pd-accent-glow)',
+                }}
+                className="pd-press inline-flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full hover:brightness-110"
               >
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  pill
-                  icon={volumeIconName}
-                  label={muted ? 'Unmute' : 'Mute'}
-                  disabled={isRemoteControl}
-                  onClick={toggleMute}
-                />
-                <Slider
-                  aria-label="Volume"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={volPct}
-                  disabled={isRemoteControl}
-                  onChange={(v) => setVolume(v / 100)}
-                  className="w-24"
-                />
+                <Icon name={playing ? 'pause' : 'play_arrow'} size={28} filled />
+              </button>
+
+              {/* Right Balanced Wing: Next + Stop adjacent to center, Volume on far-right */}
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-0.5">
+                  <IconButton
+                    size="md"
+                    variant="ghost"
+                    pill
+                    icon="skip_next"
+                    filled
+                    label="Next track"
+                    disabled={!hasNext}
+                    onClick={nextTrack}
+                  />
+                  <IconButton
+                    size="md"
+                    variant="ghost"
+                    pill
+                    icon="stop"
+                    filled
+                    label="Stop playback"
+                    onClick={() => {
+                      stop();
+                      onBack();
+                    }}
+                  />
+                </div>
+
+                <div
+                  ref={volumeZoneRef}
+                  data-pd-tooltip={
+                    isRemoteControl
+                      ? 'Volume is controlled on Phone'
+                      : `Volume ${volPct}% — scroll mouse wheel to adjust`
+                  }
+                  className={`flex items-center gap-1.5 ${
+                    isRemoteControl ? 'cursor-not-allowed opacity-45' : ''
+                  }`}
+                >
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    pill
+                    icon={volumeIconName}
+                    label={muted ? 'Unmute' : 'Mute'}
+                    disabled={isRemoteControl}
+                    onClick={toggleMute}
+                  />
+                  <Slider
+                    aria-label="Volume"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={volPct}
+                    disabled={isRemoteControl}
+                    onChange={(v) => setVolume(v / 100)}
+                    className="hidden w-16 sm:block xl:w-20"
+                  />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Up Next / Queue */}
-        <div
-          style={{
-            borderRadius: 'var(--r-lg)',
-            backgroundColor: 'color-mix(in srgb, var(--pd-surface-2) 72%, transparent)',
-            border: '1px solid var(--pd-hairline)',
-          }}
-          className="flex min-h-[280px] max-h-[calc(100vh-220px)] flex-col overflow-hidden"
-        >
-          <div
-            style={{ borderBottom: '1px solid var(--pd-hairline)' }}
-            className="flex items-center justify-between gap-2 px-4 py-3"
+        {/* Collapsible Right Up Next Panel */}
+        {queueOpen && (
+          <aside
+            style={{
+              borderLeft: '1px solid var(--pd-hairline)',
+              backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 76%, transparent)',
+            }}
+            className="flex w-full shrink-0 flex-col backdrop-blur-md lg:w-[320px] xl:w-[360px]"
           >
-            <h2 className="pd-body-md font-semibold text-[var(--pd-ink-1)]">Up Next</h2>
-            <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
-              {queue.length} {queue.length === 1 ? 'track' : 'tracks'}
-            </span>
-          </div>
+            <div
+              style={{ borderBottom: '1px solid var(--pd-hairline)' }}
+              className="flex items-center justify-between gap-2 px-5 pt-16 pb-3 lg:pt-16"
+            >
+              <h2 className="pd-body-md font-semibold text-[var(--pd-ink-1)]">Up Next</h2>
+              <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
+                {queue.length} {queue.length === 1 ? 'track' : 'tracks'}
+              </span>
+            </div>
 
-          <div className="flex-1 overflow-y-auto p-1.5">
-            {queue.length === 0 ? (
-              <div className="flex h-full items-center justify-center p-6 text-center">
-                <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
-              </div>
-            ) : (
-              queue.map((item, idx) => {
-                const isCurrent = idx === queueIndex;
-                const hideTopSeparator =
-                  isCurrent ||
-                  idx - 1 === queueIndex ||
-                  hoveredQueueIdx === idx ||
-                  hoveredQueueIdx === idx - 1;
-                return (
-                  <div key={`${item.srcUrl}-${idx}`}>
-                    {idx > 0 && (
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          backgroundColor: 'var(--pd-hairline)',
-                          opacity: hideTopSeparator ? 0 : 1,
-                        }}
-                        className="mx-2.5 h-px transition-opacity"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => playTrack(item, queue)}
-                      onMouseEnter={() => setHoveredQueueIdx(idx)}
-                      onMouseLeave={() => setHoveredQueueIdx((cur) => (cur === idx ? null : cur))}
-                      style={{
-                        borderRadius: 'var(--r-sm)',
-                        backgroundColor: isCurrent ? 'var(--pd-accent-soft)' : undefined,
-                      }}
-                      className="pd-press flex w-full cursor-pointer items-center gap-3 px-2.5 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
-                    >
-                      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
-                        <CoverImage
-                          src={mediaUrl(item.coverUrl)}
-                          alt={item.title}
-                          radius="sm"
-                          fallbackIconSize={16}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`pd-body-sm truncate font-medium ${
-                            isCurrent ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
-                          }`}
-                        >
-                          {item.title}
-                        </p>
-                        <p className="pd-micro truncate text-[var(--pd-ink-2)]">{item.artist}</p>
-                      </div>
-                      {isCurrent && (
-                        <Icon
-                          name={playing ? 'graphic_eq' : 'pause'}
-                          size={18}
-                          className="shrink-0 text-[var(--pd-accent)]"
+            <div className="flex-1 overflow-y-auto p-2">
+              {queue.length === 0 ? (
+                <div className="flex h-full min-h-[180px] items-center justify-center p-6 text-center">
+                  <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
+                </div>
+              ) : (
+                queue.map((item, idx) => {
+                  const isCurrent = idx === queueIndex;
+                  const hideTopSeparator =
+                    isCurrent ||
+                    idx - 1 === queueIndex ||
+                    hoveredQueueIdx === idx ||
+                    hoveredQueueIdx === idx - 1;
+                  return (
+                    <div key={`${item.srcUrl}-${idx}`}>
+                      {idx > 0 && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            backgroundColor: 'var(--pd-hairline)',
+                            opacity: hideTopSeparator ? 0 : 1,
+                          }}
+                          className="mx-2.5 h-px transition-opacity"
                         />
                       )}
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+                      <button
+                        type="button"
+                        onClick={() => playTrack(item, queue)}
+                        onMouseEnter={() => setHoveredQueueIdx(idx)}
+                        onMouseLeave={() => setHoveredQueueIdx((cur) => (cur === idx ? null : cur))}
+                        style={{
+                          borderRadius: 'var(--r-sm)',
+                          backgroundColor: isCurrent ? 'var(--pd-accent-soft)' : undefined,
+                        }}
+                        className="pd-press flex w-full cursor-pointer items-center gap-3 px-2.5 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
+                      >
+                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
+                          <CoverImage
+                            src={mediaUrl(item.coverUrl)}
+                            alt={item.title}
+                            radius="sm"
+                            fallbackIconSize={16}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`pd-body-sm truncate font-medium ${
+                              isCurrent ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
+                            }`}
+                          >
+                            {item.title}
+                          </p>
+                          <p className="pd-micro truncate text-[var(--pd-ink-2)]">{item.artist}</p>
+                        </div>
+                        {isCurrent && playing && (
+                          <span
+                            className="pd-eq-bars shrink-0 pr-1"
+                            data-playing="true"
+                            aria-label="Playing"
+                          >
+                            <span className="pd-eq-bar" />
+                            <span className="pd-eq-bar" />
+                            <span className="pd-eq-bar" />
+                            <span className="pd-eq-bar" />
+                            <span className="pd-eq-bar" />
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
       </div>
 
       <ArtworkLightbox

@@ -32,6 +32,7 @@ import {
   IconButton,
   LiveMediaSurface,
   MarqueeText,
+  OwnedCoverBadge,
   Skeleton,
   copyTextWithToast,
 } from '../ui';
@@ -1997,13 +1998,16 @@ export function MobileArtistView({
                 onClick={() => openRelease(rel)}
                 className="pd-press flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left"
               >
-                <CoverImage
-                  src={rel.coverPrimary}
-                  fallbackSrc={rel.coverFallback}
-                  alt={rel.title}
-                  radius="sm"
-                  className="h-12 w-12 shrink-0"
-                />
+                <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[8px]">
+                  <CoverImage
+                    src={rel.coverPrimary}
+                    fallbackSrc={rel.coverFallback}
+                    alt={rel.title}
+                    radius="sm"
+                    className="h-full w-full"
+                  />
+                  {rel.inLibrary && rel.isComplete && <OwnedCoverBadge size="sm" />}
+                </div>
                 <div className="min-w-0 flex-1">
                   <p className="pd-body-md min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
                     {rel.title}
@@ -2063,6 +2067,7 @@ export function MobileArtistView({
                   radius="md"
                   className="h-full w-full object-cover"
                 />
+                {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
                 {rel.inLibrary && rel.missingCount > 0 && (
                   <span
                     style={{

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
+import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import {
   albumOptimisticKey,
   findJobsForAlbum,
@@ -14,6 +15,7 @@ import {
   CoverImage,
   EmptyState,
   Icon,
+  OwnedCoverBadge,
   Skeleton,
   copyTextWithToast,
   openCrateContextMenu,
@@ -40,6 +42,7 @@ export function ExplorePage({
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
+  const isAlbumOwned = useOwnedAlbumMatcher();
 
   const {
     data: explore,
@@ -203,6 +206,7 @@ export function ExplorePage({
                     radius="md"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                   />
+                  {isAlbumOwned(item) && <OwnedCoverBadge />}
                 </div>
                 <p className="pd-body-md mt-2.5 w-full truncate font-medium text-[var(--pd-ink-1)]">
                   {item.title}

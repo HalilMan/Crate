@@ -2,6 +2,7 @@ import { useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
+import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
 import {
   albumOptimisticKey,
   findJobsForAlbum,
@@ -9,7 +10,7 @@ import {
   useEnqueueDownloads,
   useLiveDownloadJobs,
 } from '../state/downloadsUi';
-import { Button, CoverImage, EmptyState, Icon, Skeleton } from '../ui';
+import { Button, CoverImage, EmptyState, Icon, OwnedCoverBadge, Skeleton } from '../ui';
 import { hapticMedium } from './mobileNative';
 import { useElasticRail } from './useElasticRail';
 import { usePullToRefresh } from './usePullToRefresh';
@@ -35,6 +36,7 @@ export function MobileExploreView({
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
+  const isAlbumOwned = useOwnedAlbumMatcher();
 
   const artistsRail = useElasticRail();
   const heavyRail = useElasticRail();
@@ -166,6 +168,7 @@ export function MobileExploreView({
               className="aspect-square w-full"
             />
           </button>
+          {isAlbumOwned(item) && <OwnedCoverBadge />}
           <button
             type="button"
             aria-label={isQueued ? `View ${item.title} in Downloads` : `Grab ${item.title}`}
