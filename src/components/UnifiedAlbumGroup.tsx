@@ -6,6 +6,8 @@ export type UnifiedGroupDensity = 'standard' | 'compact';
 
 export interface UnifiedAlbumGroupRowItem {
   id: string;
+  /** Optional leading control (e.g. Wanted selection checkbox) aligned on left X-axis */
+  leadingSlot?: ReactNode;
   /** Optional track number displayed in Compact Grouped mode instead of duplicate cover art */
   trackNumber?: number | null;
   /** Optional semantic dot color displayed in Compact Grouped mode when no trackNumber is available */
@@ -38,9 +40,14 @@ export interface UnifiedAlbumGroupRowItem {
 }
 
 export interface UnifiedAlbumGroupProps {
+  /** Optional leading control (e.g. Wanted album checkbox) aligned on left X-axis */
+  headerLeading?: ReactNode;
   /** Optional subtle eyebrow label (e.g. Sandbox specimens) */
   kindLabel?: string;
   title: string;
+  /** Optional click handler on the album title (e.g. open Album detail) without toggling expand */
+  onTitleClick?: () => void;
+  titleTooltip?: string;
   subtitle: string;
   coverUrl?: string | null;
   /** Optional explicit ambient RGB triplet (e.g. '124, 92, 230') for vector/sample covers */
@@ -65,8 +72,11 @@ export interface UnifiedAlbumGroupProps {
  * - Standard Grouped keeps aligned child covers; Compact Grouped is genuinely dense (34-36px desktop rows, zero duplicate covers).
  */
 export function UnifiedAlbumGroup({
+  headerLeading,
   kindLabel,
   title,
+  onTitleClick,
+  titleTooltip,
   subtitle,
   coverUrl,
   ambientRgb,
@@ -182,6 +192,16 @@ export function UnifiedAlbumGroup({
           </div>
         )}
 
+        {/* Optional Leading Slot (e.g. Wanted Selection Checkbox) */}
+        {headerLeading && (
+          <div
+            className="flex shrink-0 items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {headerLeading}
+          </div>
+        )}
+
         {/* Flush-Left 44x44 Album Cover on Shared X-Axis + Desktop Cover-Hover Chevron */}
         <div
           style={{ borderRadius: 'var(--r-sm)' }}
@@ -216,13 +236,29 @@ export function UnifiedAlbumGroup({
         {/* Title + Artist / Summary */}
         <div className="min-w-0 flex-1">
           {kindLabel && <p className="pd-micro text-[var(--pd-ink-3)]">{kindLabel}</p>}
-          <p
-            className={`${
-              mobile ? 'pd-body-sm' : 'pd-body-md'
-            } truncate font-semibold text-[var(--pd-ink-1)]`}
-          >
-            {title}
-          </p>
+          {onTitleClick ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTitleClick();
+              }}
+              data-pd-tooltip={mobile ? undefined : titleTooltip}
+              className={`${
+                mobile ? 'pd-body-sm' : 'pd-body-md'
+              } block max-w-full truncate text-left font-semibold text-[var(--pd-ink-1)] cursor-pointer hover:underline`}
+            >
+              {title}
+            </button>
+          ) : (
+            <p
+              className={`${
+                mobile ? 'pd-body-sm' : 'pd-body-md'
+              } truncate font-semibold text-[var(--pd-ink-1)]`}
+            >
+              {title}
+            </p>
+          )}
           <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">{subtitle}</p>
         </div>
 
@@ -300,6 +336,16 @@ export function UnifiedAlbumGroup({
                         : 'min-h-[52px] px-2 py-2'
                   }`}
                 >
+                  {/* Optional Leading Slot (e.g. Wanted Track Checkbox) */}
+                  {row.leadingSlot && (
+                    <div
+                      className="flex shrink-0 items-center"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {row.leadingSlot}
+                    </div>
+                  )}
+
                   {/* Fixed 44px Left X-Axis Slot matching the 44x44 header cover above */}
                   <div className="flex w-11 shrink-0 items-center justify-center">
                     {isCompact ? (

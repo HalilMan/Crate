@@ -303,36 +303,33 @@ export function NowPlayingPage({
         }}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        {/* Sleek layered blurred ambient cover wash (honors Reduce Motion; never stretches pixelated video) */}
-        {resolvedCover && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-            <img
-              src={resolvedCover}
-              alt=""
-              className="pd-ambient-mesh-a absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] max-w-none object-cover opacity-[0.34] blur-[72px] saturate-[1.65]"
-            />
-            <img
-              src={resolvedCover}
-              alt=""
-              className="pd-ambient-mesh-b absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover opacity-[0.22] blur-[96px] saturate-[1.9]"
-            />
-            {ambientRgb && (
-              <div
-                style={{
-                  background: `radial-gradient(circle at 38% 36%, rgba(${ambientRgb}, 0.24) 0%, transparent 62%)`,
-                }}
-                className="absolute inset-0"
+        {/* Layered atmospheric ambient backdrop (rich even on monochrome/white covers; honors Reduce Motion; zero stretched video) */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          {resolvedCover && (
+            <>
+              <img
+                src={resolvedCover}
+                alt=""
+                className="pd-ambient-mesh-a absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] max-w-none object-cover opacity-[0.38] blur-[72px] saturate-[1.75]"
               />
-            )}
+              <img
+                src={resolvedCover}
+                alt=""
+                className="pd-ambient-mesh-b absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover opacity-[0.26] blur-[96px] saturate-[1.95]"
+              />
+            </>
+          )}
+          <div className="pd-now-playing-glow absolute inset-0" />
+          {ambientRgb && (
             <div
               style={{
-                background:
-                  'linear-gradient(165deg, color-mix(in srgb, var(--pd-surface-1) 48%, transparent) 0%, color-mix(in srgb, var(--pd-surface-1) 88%, transparent) 100%)',
+                background: `radial-gradient(circle at 38% 34%, rgba(${ambientRgb}, 0.28) 0%, transparent 58%), radial-gradient(circle at 68% 66%, rgba(${ambientRgb}, 0.16) 0%, transparent 56%)`,
               }}
               className="absolute inset-0"
             />
-          </div>
-        )}
+          )}
+          <div className="pd-now-playing-vignette absolute inset-0" />
+        </div>
 
         {/* Quiet Floating Up Next Toggle (Rendered ONLY when Up Next is closed) */}
         {!queueOpen && (
@@ -351,7 +348,7 @@ export function NowPlayingPage({
         )}
 
         {/* Center Stage: Cover + Track Info + Scrub + Mathematically Centered Transport */}
-        <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-6 px-6 py-8 lg:px-10">
+        <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-5 px-6 py-6 lg:px-10">
           <button
             type="button"
             disabled={!resolvedCover}
@@ -361,10 +358,10 @@ export function NowPlayingPage({
             style={{
               borderRadius: 'var(--r-lg)',
               boxShadow: ambientRgb
-                ? `0 28px 68px rgba(0, 0, 0, 0.54), 0 12px 36px rgba(${ambientRgb}, 0.24)`
-                : '0 28px 68px rgba(0, 0, 0, 0.48)',
+                ? `0 32px 76px rgba(0, 0, 0, 0.56), 0 14px 40px rgba(${ambientRgb}, 0.28), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)`
+                : '0 32px 76px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)',
             }}
-            className="pd-press aspect-square w-[min(390px,42vh,100%)] shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
+            className="pd-press aspect-square w-[min(480px,54vh,100%)] shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
             <LiveMediaSurface
               url={liveMedia.url}

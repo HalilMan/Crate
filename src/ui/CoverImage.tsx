@@ -110,6 +110,23 @@ export function CoverImage({
     }
   }, [activeUrl]);
 
+  // Guard against cached images that finish decoding right after mount without re-firing onLoad
+  useEffect(() => {
+    if (!activeUrl || loaded) return;
+    let cancelled = false;
+    const raf = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const img = imgRef.current;
+      if (img && img.complete && img.naturalWidth > 0) {
+        setLoaded(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [activeUrl, loaded]);
+
   const handleError = () => {
     if (stage === 0 && primary) {
       const isLocalArtwork = primary.includes('/api/v1/artwork/');

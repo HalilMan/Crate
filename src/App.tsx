@@ -1040,9 +1040,6 @@ function Shell() {
           aggregateDownloadPct={aggregateDownloadPct}
           totalLiveSpeedBps={totalLiveSpeed}
           appIconId={settingsData?.app_icon ?? 'icon1'}
-          showCustomTitlebar={showCustomTitlebar}
-          onDragMouseDown={dragHandlers.onMouseDown}
-          onDragDoubleClick={dragHandlers.onDoubleClick}
         />
 
         {/* Right Stage Container: Main Stage Panel (+ Peer Up Next Panel in Now Playing) + Floating Mini Player */}

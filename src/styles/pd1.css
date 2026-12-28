@@ -854,6 +854,11 @@ html[data-pd-theme="light"] .pd-btn-glass,
   color: var(--pd-ink-2);
 }
 
+.pd-volume-pill {
+  background-color: transparent;
+  border: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .pd-btn-secondary:hover:not(:disabled) {
     background-color: color-mix(in srgb, var(--pd-surface-3) 86%, var(--pd-ink-1) 14%);
@@ -867,6 +872,10 @@ html[data-pd-theme="light"] .pd-btn-glass,
   .pd-glass-row:hover,
   .pd1-root .pd-glass-row:hover {
     background-color: var(--pd-glass-hover);
+  }
+
+  .pd-volume-pill:not([data-disabled="true"]):hover {
+    background-color: color-mix(in srgb, var(--pd-surface-3) 68%, transparent);
   }
 
   .pd-sidebar-item:hover {
@@ -1049,6 +1058,76 @@ html[data-pd-theme="light"] .p1a-player-backdrop-scrim,
 .pd-ambient-mesh-b {
   animation: pd-ambient-drift-b 34s ease-in-out infinite;
   will-change: transform;
+}
+
+.pd-now-playing-glow {
+  background:
+    radial-gradient(
+      ellipse 64% 58% at 50% 40%,
+      color-mix(in srgb, var(--pd-accent) 16%, transparent) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      circle at 22% 24%,
+      color-mix(in srgb, var(--pd-ink-1) 9%, transparent) 0%,
+      transparent 52%
+    ),
+    radial-gradient(
+      circle at 80% 76%,
+      color-mix(in srgb, var(--pd-accent) 11%, transparent) 0%,
+      transparent 56%
+    );
+}
+
+.pd-now-playing-vignette {
+  background:
+    radial-gradient(
+      ellipse 78% 74% at 50% 42%,
+      transparent 28%,
+      color-mix(in srgb, var(--pd-surface-0) 68%, transparent) 100%
+    ),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--pd-surface-1) 36%, transparent) 0%,
+      color-mix(in srgb, var(--pd-surface-1) 52%, transparent) 52%,
+      color-mix(in srgb, var(--pd-surface-1) 88%, transparent) 100%
+    );
+}
+
+html[data-pd-theme="light"] .pd-now-playing-glow,
+.pd1-root[data-pd-theme="light"] .pd-now-playing-glow {
+  background:
+    radial-gradient(
+      ellipse 64% 58% at 50% 40%,
+      color-mix(in srgb, var(--pd-accent) 13%, transparent) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      circle at 22% 24%,
+      color-mix(in srgb, var(--pd-ink-1) 6%, transparent) 0%,
+      transparent 52%
+    ),
+    radial-gradient(
+      circle at 80% 76%,
+      color-mix(in srgb, var(--pd-accent) 9%, transparent) 0%,
+      transparent 56%
+    );
+}
+
+html[data-pd-theme="light"] .pd-now-playing-vignette,
+.pd1-root[data-pd-theme="light"] .pd-now-playing-vignette {
+  background:
+    radial-gradient(
+      ellipse 78% 74% at 50% 42%,
+      transparent 28%,
+      color-mix(in srgb, var(--pd-surface-0) 56%, transparent) 100%
+    ),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--pd-surface-1) 46%, transparent) 0%,
+      color-mix(in srgb, var(--pd-surface-1) 64%, transparent) 52%,
+      color-mix(in srgb, var(--pd-surface-1) 92%, transparent) 100%
+    );
 }
 
 /* Live Covers & Artist Video Banners — suppress Chromium/WebView native play overlays */

@@ -1916,9 +1916,10 @@ export function MiniPlayerBar({
           </span>
         </div>
 
-        {/* Connected Noctis-Style Volume Pill (symmetric 9px right margin matching left cover; wheel anywhere adjusts ±5%) */}
+        {/* Connected Hover-Only Borderless Volume Pill (symmetric 9px right margin matching left cover; wheel anywhere adjusts ±5%) */}
         <div
           ref={volumeZoneRef}
+          data-disabled={isRemoteControl ? 'true' : undefined}
           data-pd-tooltip={
             isRemoteControl
               ? 'Volume is controlled on Phone'
@@ -1927,13 +1928,9 @@ export function MiniPlayerBar({
           style={{
             height: '38px',
             borderRadius: 'var(--r-pill)',
-            backgroundColor: 'color-mix(in srgb, var(--pd-surface-3) 68%, transparent)',
-            border: '1px solid var(--pd-hairline)',
           }}
-          className={`flex shrink-0 items-center gap-1.5 pl-1 pr-1 lg:pr-3 transition-colors ${
-            isRemoteControl
-              ? 'opacity-40 cursor-not-allowed'
-              : 'hover:border-[var(--pd-hairline-strong)]'
+          className={`pd-volume-pill flex shrink-0 items-center gap-1.5 pl-1 pr-1 lg:pr-3 transition-colors ${
+            isRemoteControl ? 'opacity-40 cursor-not-allowed' : ''
           }`}
         >
           <button
@@ -1945,7 +1942,7 @@ export function MiniPlayerBar({
             className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
               isRemoteControl
                 ? 'cursor-not-allowed'
-                : 'pd-press pd-glass-row hover:text-[var(--pd-ink-1)] cursor-pointer'
+                : 'pd-press hover:text-[var(--pd-ink-1)] cursor-pointer'
             }`}
           >
             <Icon name={volumeIconName} size={18} />

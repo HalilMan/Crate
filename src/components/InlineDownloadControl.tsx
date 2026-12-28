@@ -24,6 +24,7 @@ export function InlineTrackAction({
   job,
   optimisticQueued = false,
   idleLabel = 'Grab',
+  compact = false,
   onDownload,
   onChooseSource,
 }: {
@@ -32,6 +33,7 @@ export function InlineTrackAction({
   job?: DownloadJob;
   optimisticQueued?: boolean;
   idleLabel?: string;
+  compact?: boolean;
   onDownload: () => void;
   onChooseSource?: () => void;
 }) {
@@ -391,6 +393,10 @@ export function InlineTrackAction({
     );
   }
 
+  const compactBtnStyle = compact
+    ? { height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }
+    : undefined;
+
   return wrap(
     <>
       {onChooseSource && (
@@ -399,6 +405,7 @@ export function InlineTrackAction({
           variant="secondary"
           icon="tune"
           label="Choose Soulseek source"
+          style={compactBtnStyle}
           onClick={onChooseSource}
         />
       )}
@@ -409,6 +416,7 @@ export function InlineTrackAction({
         label={idleTooltip}
         onClick={onDownload}
         style={{
+          ...compactBtnStyle,
           backgroundColor: 'var(--pd-accent-soft)',
           color: 'var(--pd-accent)',
         }}

@@ -166,6 +166,8 @@ interface PersistedUiPrefs {
   mobileAlbumSort: PersistedMobileAlbumSort;
   libraryArtistSort: PersistedArtistSort;
   wantedSort: PersistedWantedSort;
+  wantedCompactGrouped: boolean;
+  wantedCollapsedGroups: string[];
   autoCheckUpdates: boolean;
   skippedUpdateVersion: string | null;
 }
@@ -212,6 +214,8 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   mobileAlbumSort: 'recent',
   libraryArtistSort: 'name',
   wantedSort: 'fewest',
+  wantedCompactGrouped: false,
+  wantedCollapsedGroups: [],
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
 };
@@ -470,6 +474,11 @@ function readStoredPrefs(): PersistedUiPrefs {
         parsed.wantedSort === 'title'
           ? parsed.wantedSort
           : DEFAULT_PREFS.wantedSort,
+      wantedCompactGrouped:
+        typeof parsed.wantedCompactGrouped === 'boolean'
+          ? parsed.wantedCompactGrouped
+          : DEFAULT_PREFS.wantedCompactGrouped,
+      wantedCollapsedGroups: sanitizeBoundedIdList(parsed.wantedCollapsedGroups),
       autoCheckUpdates:
         typeof parsed.autoCheckUpdates === 'boolean'
           ? parsed.autoCheckUpdates
@@ -668,6 +677,9 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setMobileAlbumSort: (s: PersistedMobileAlbumSort) => void;
   setLibraryArtistSort: (s: PersistedArtistSort) => void;
   setWantedSort: (s: PersistedWantedSort) => void;
+  setWantedCompactGrouped: (v: boolean) => void;
+  toggleWantedGroupCollapsed: (key: string) => void;
+  setWantedCollapsedGroups: (keys: string[]) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   setSettingsTab: (tab: SettingsTab) => void;
@@ -731,6 +743,8 @@ function persistUpdate(
     mobileAlbumSort: patch.mobileAlbumSort ?? cur.mobileAlbumSort,
     libraryArtistSort: patch.libraryArtistSort ?? cur.libraryArtistSort,
     wantedSort: patch.wantedSort ?? cur.wantedSort,
+    wantedCompactGrouped: patch.wantedCompactGrouped ?? cur.wantedCompactGrouped,
+    wantedCollapsedGroups: patch.wantedCollapsedGroups ?? cur.wantedCollapsedGroups,
     autoCheckUpdates: patch.autoCheckUpdates ?? cur.autoCheckUpdates,
     skippedUpdateVersion:
       patch.skippedUpdateVersion !== undefined
@@ -901,6 +915,18 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   setMobileAlbumSort: (mobileAlbumSort) => persistUpdate(set, get, { mobileAlbumSort }),
   setLibraryArtistSort: (libraryArtistSort) => persistUpdate(set, get, { libraryArtistSort }),
   setWantedSort: (wantedSort) => persistUpdate(set, get, { wantedSort }),
+  setWantedCompactGrouped: (wantedCompactGrouped) =>
+    persistUpdate(set, get, { wantedCompactGrouped }),
+  toggleWantedGroupCollapsed: (key) => {
+    const cur = get().wantedCollapsedGroups;
+    const exists = cur.includes(key);
+    const next = exists
+      ? cur.filter((k) => k !== key)
+      : sanitizeBoundedIdList([...cur, key]);
+    persistUpdate(set, get, { wantedCollapsedGroups: next });
+  },
+  setWantedCollapsedGroups: (keys) =>
+    persistUpdate(set, get, { wantedCollapsedGroups: sanitizeBoundedIdList(keys) }),
 
   openSettings: (tab) =>
     set((s) => ({

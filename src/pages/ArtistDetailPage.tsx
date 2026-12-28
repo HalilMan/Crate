@@ -97,6 +97,31 @@ function formatTelemetrySpec(t: LocalTrack): string {
   return t.codec ? t.codec.toUpperCase() : 'FLAC';
 }
 
+function resolveReleaseCovers(
+  localAlbum: LocalAlbum | null,
+  catalogAlbum: CatalogAlbumResult | null,
+): { coverPrimary: string | null; coverFallback: string | null } {
+  const localArt = localAlbum
+    ? mediaUrl(`/api/v1/artwork/album/${localAlbum.id}?size=320`)
+    : null;
+  const catalogArt = mediaUrl(catalogAlbum?.cover_url);
+  const localFallbackArt = mediaUrl(localAlbum?.cover_url);
+
+  if (localArt) {
+    return {
+      coverPrimary: localArt,
+      coverFallback: catalogArt ?? localFallbackArt ?? null,
+    };
+  }
+  return {
+    coverPrimary: catalogArt ?? localFallbackArt ?? null,
+    coverFallback:
+      catalogArt && localFallbackArt && localFallbackArt !== catalogArt
+        ? localFallbackArt
+        : null,
+  };
+}
+
 function coerceTab(raw?: string): ArtistDiscographyTab {
   if (
     raw === 'overview' ||
@@ -390,12 +415,7 @@ export function ArtistDetailPage({
           (totalTracks > 0 && ownedTracks >= totalTracks) ||
           (Boolean(matchedLocal) && missingCount === 0);
 
-        const coverPrimary = matchedLocal
-          ? mediaUrl(`/api/v1/artwork/album/${matchedLocal.id}?size=320`)
-          : cat.cover_url;
-        const coverFallback = matchedLocal
-          ? (cat.cover_url ?? matchedLocal.cover_url ?? null)
-          : null;
+        const { coverPrimary, coverFallback } = resolveReleaseCovers(matchedLocal, cat);
 
         result.push({
           key: `cat:${cat.provider}:${cat.id}`,
@@ -428,6 +448,8 @@ export function ArtistDetailPage({
       const bucket: 'album' | 'single_ep' =
         loc.release_type === 'ep' || loc.release_type === 'single' ? 'single_ep' : 'album';
 
+      const { coverPrimary, coverFallback } = resolveReleaseCovers(loc, null);
+
       result.push({
         key: `local:${loc.id}`,
         title: loc.title,
@@ -435,8 +457,8 @@ export function ArtistDetailPage({
         bucket,
         releaseTypeLabel: formatReleaseType(loc.release_type),
         year: loc.release_year ? String(loc.release_year) : null,
-        coverPrimary: mediaUrl(`/api/v1/artwork/album/${loc.id}?size=320`),
-        coverFallback: loc.cover_url ?? null,
+        coverPrimary,
+        coverFallback,
         localAlbum: loc,
         catalogAlbum: null,
         inLibrary: true,
@@ -753,7 +775,8 @@ export function ArtistDetailPage({
                   fallbackSrc={rel.coverFallback}
                   alt={rel.title}
                   radius="sm"
-                  className="h-full w-full object-cover"
+                  loading="eager"
+                  className="h-10 w-10 object-cover"
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge size="sm" />}
               </div>

@@ -6,6 +6,7 @@ import {
   Card,
   ConfirmModal,
   CoverImage,
+  Icon,
   IconButton,
   MarqueeText,
   Modal,
@@ -400,27 +401,25 @@ export function OverlaysSection({
               </span>
             </div>
 
-            {/* Connected Noctis-Style Volume Pill (symmetric 9px right margin matching left cover) */}
+            {/* Connected Hover-Only Borderless Volume Pill (symmetric 9px right margin matching left cover) */}
             <div
               ref={specimenVolRef}
               data-pd-tooltip={`Volume ${volPct}% — scroll mouse wheel to adjust`}
               style={{
                 height: '38px',
                 borderRadius: 'var(--r-pill)',
-                backgroundColor: 'color-mix(in srgb, var(--pd-surface-3) 68%, transparent)',
-                border: '1px solid var(--pd-hairline)',
               }}
-              className="flex shrink-0 items-center gap-1.5 pl-1 pr-3 transition-colors hover:border-[var(--pd-hairline-strong)]"
+              className="pd-volume-pill flex shrink-0 items-center gap-1.5 pl-1 pr-3 transition-colors"
             >
-              <IconButton
-                size="sm"
-                variant="ghost"
-                pill
-                icon={volIcon}
-                label={miniMuted ? 'Unmute' : 'Mute'}
-                style={{ width: '30px', height: '30px' }}
+              <button
+                type="button"
+                aria-label={miniMuted ? 'Unmute' : 'Mute'}
+                data-pd-tooltip={miniMuted ? 'Unmute' : 'Mute'}
                 onClick={() => setMiniMuted((v) => !v)}
-              />
+                className="pd-press inline-flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name={volIcon} size={18} />
+              </button>
               <Slider
                 value={miniMuted ? 0 : miniVolume}
                 min={0}

@@ -11,7 +11,7 @@ export interface ParsedArtistCredits {
   hasMultiple: boolean;
 }
 
-const KNOWN_COMMA_ARTISTS = [
+const PROTECTED_ARTIST_NAMES = new Set([
   'tyler, the creator',
   'earth, wind & fire',
   'crosby, stills & nash',
@@ -20,7 +20,29 @@ const KNOWN_COMMA_ARTISTS = [
   'emerson, lake & palmer',
   'blood, sweat & tears',
   'black country, new road',
-];
+  'simon & garfunkel',
+  'hall & oates',
+  'daryl hall & john oates',
+  'mumford & sons',
+  'of monsters and men',
+  'above & beyond',
+  'coheed and cambria',
+  'tears for fears',
+  'belle and sebastian',
+  'run the jewels',
+  'florence + the machine',
+  'nick cave & the bad seeds',
+  'tom petty & the heartbreakers',
+  'echo & the bunnymen',
+  'kool & the gang',
+  'hootie & the blowfish',
+  'brooks & dunn',
+  'angus & julia stone',
+  'chase & status',
+  'sly & the family stone',
+  'bob marley & the wailers',
+  'tegan and sara',
+]);
 
 function cleanCreditName(raw: string): string {
   return raw
@@ -29,12 +51,12 @@ function cleanCreditName(raw: string): string {
     .trim();
 }
 
-function splitCreditChunk(raw: string, allowAmpersand = false): string[] {
+function splitCreditChunk(raw: string, allowAndKeyword = false): string[] {
   const trimmed = cleanCreditName(raw);
   if (!trimmed) return [];
 
   const lower = trimmed.toLowerCase();
-  if (KNOWN_COMMA_ARTISTS.includes(lower)) {
+  if (PROTECTED_ARTIST_NAMES.has(lower)) {
     return [trimmed];
   }
 
@@ -46,16 +68,17 @@ function splitCreditChunk(raw: string, allowAmpersand = false): string[] {
     const part = cleanCreditName(byFeat[i] ?? '');
     if (!part) continue;
     const partLower = part.toLowerCase();
-    if (KNOWN_COMMA_ARTISTS.includes(partLower)) {
+    if (PROTECTED_ARTIST_NAMES.has(partLower)) {
       out.push(part);
       continue;
     }
 
-    // Inside featuring clauses (i > 0) or when explicitly enabled, also split on `&` / `and`
+    // Split primary & collab delimiters (`,` excluding `, the`, `;`, ` x `, and ` & `);
+    // inside featuring clauses (i > 0) or when explicitly enabled, also split on `/` and ` and `.
     const subParts =
-      i > 0 || allowAmpersand
+      i > 0 || allowAndKeyword
         ? part.split(/\s*(?:,|;|\/|\s+&\s+|\s+x\s+|\s+and\s+)\s*/i)
-        : part.split(/\s*(?:,(?!\s*the\b)|;|\s+x\s+)\s*/i);
+        : part.split(/\s*(?:,(?!\s*the\b)|;|\s+&\s+|\s+x\s+)\s*/i);
 
     for (const sp of subParts) {
       const cleaned = cleanCreditName(sp);

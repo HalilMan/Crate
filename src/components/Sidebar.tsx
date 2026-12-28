@@ -26,9 +26,6 @@ export interface SidebarProps {
   aggregateDownloadPct: number;
   totalLiveSpeedBps: number;
   appIconId?: string;
-  showCustomTitlebar?: boolean;
-  onDragMouseDown?: (e: React.MouseEvent<HTMLElement>) => void;
-  onDragDoubleClick?: (e: React.MouseEvent<HTMLElement>) => void;
 }
 
 const COLLAPSED_WIDTH = 68;
@@ -87,9 +84,6 @@ export function Sidebar({
   activeDownloadCount,
   aggregateDownloadPct,
   totalLiveSpeedBps,
-  showCustomTitlebar = false,
-  onDragMouseDown,
-  onDragDoubleClick,
 }: SidebarProps) {
   const {
     sidebarCollapsed,
@@ -152,7 +146,6 @@ export function Sidebar({
 
   const hiddenSet = new Set<SidebarNavId>(sidebarHidden);
   const visibleItems = sidebarOrder.filter((id) => !hiddenSet.has(id));
-  const dragProps = showCustomTitlebar ? { 'data-tauri-drag-region': '' } : {};
 
   const expandedWidth = isResizing ? liveWidth : sidebarWidth;
   const layoutWidth = baseCollapsed ? COLLAPSED_WIDTH : expandedWidth;
@@ -261,13 +254,6 @@ export function Sidebar({
       >
         {/* Main Customizable Navigation List — symmetric 15px inset gives an exact 38px circle inside the 68px rail (68 - 30 = 38px) */}
         <nav
-          {...dragProps}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) onDragMouseDown?.(e);
-          }}
-          onDoubleClick={(e) => {
-            if (e.target === e.currentTarget) onDragDoubleClick?.(e);
-          }}
           style={{ paddingLeft: '15px', paddingRight: '15px' }}
           className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-3 pb-2"
         >

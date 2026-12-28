@@ -77,10 +77,15 @@ export function MasteringHealthStrip({
   ];
 
   const activeSegments = segments.filter((s) => s.count > 0);
-  const segmentRadiusClass = (index: number, count: number) => {
+  const segmentRadiusClass = (index: number, count: number, slim: boolean) => {
     if (count <= 1) return 'rounded-full';
-    if (index === 0) return 'rounded-l-full rounded-r-[3px]';
-    if (index === count - 1) return 'rounded-l-[3px] rounded-r-full';
+    if (slim) {
+      if (index === 0) return 'rounded-l-[3px] rounded-r-[2px]';
+      if (index === count - 1) return 'rounded-l-[2px] rounded-r-[3px]';
+      return 'rounded-[2px]';
+    }
+    if (index === 0) return 'rounded-l-[4px] rounded-r-[3px]';
+    if (index === count - 1) return 'rounded-l-[3px] rounded-r-[4px]';
     return 'rounded-[3px]';
   };
 
@@ -129,7 +134,7 @@ export function MasteringHealthStrip({
             style={{
               backgroundColor: activeSegments.length === 0 ? 'var(--pd-surface-3)' : 'transparent',
             }}
-            className={`flex h-1.5 w-full items-center gap-[3px] ${
+            className={`flex h-1.5 w-full items-center gap-[2px] ${
               activeSegments.length === 0 ? 'rounded-full' : ''
             }`}
           >
@@ -144,7 +149,7 @@ export function MasteringHealthStrip({
                       minWidth: '6px',
                       backgroundColor: seg.color,
                     }}
-                    className={`h-full transition-[width] duration-300 ${segmentRadiusClass(idx, activeSegments.length)}`}
+                    className={`h-full transition-[width] duration-300 ${segmentRadiusClass(idx, activeSegments.length, true)}`}
                   />
                 );
               })}
@@ -157,14 +162,14 @@ export function MasteringHealthStrip({
             <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">{summaryText}</span>
           </div>
 
-          {/* M3E connected multi-segment horizontal bar */}
+          {/* M3E connected multi-segment horizontal bar (8px tall, exact 4px outer / 3px inner radii to avoid W3C clamping) */}
           <div
             role="img"
             aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
             style={{
               backgroundColor: activeSegments.length === 0 ? 'var(--pd-surface-3)' : 'transparent',
             }}
-            className={`mt-2.5 flex h-2.5 w-full items-center gap-[3px] ${
+            className={`mt-2.5 flex h-2 w-full items-center gap-[3px] ${
               activeSegments.length === 0 ? 'rounded-full' : ''
             }`}
           >
@@ -191,7 +196,7 @@ export function MasteringHealthStrip({
                       backgroundColor: seg.color,
                       opacity: activeFilter === 'all' || isHighlighted ? 1 : 0.42,
                     }}
-                    className={`h-full cursor-pointer transition-[width,opacity,filter] duration-300 hover:brightness-110 ${segmentRadiusClass(idx, activeSegments.length)}`}
+                    className={`h-full cursor-pointer transition-[width,opacity,filter] duration-300 hover:brightness-110 ${segmentRadiusClass(idx, activeSegments.length, false)}`}
                   />
                 );
               })}

@@ -3,8 +3,11 @@ import { api } from '../api/client';
 import type { DownloadJob } from '../api/types';
 import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { Badge, Button, Icon, IconButton } from '../ui';
+import { Badge, Icon, IconButton } from '../ui';
 import { useCandidatePickerStore } from './CandidatePickerModal';
+
+const COMPACT_ROW_BTN_CLASS =
+  'pd-press pd-btn-secondary inline-flex h-[28px] shrink-0 cursor-pointer items-center gap-1.5 px-2.5 text-[12px] font-medium text-[var(--pd-ink-1)] whitespace-nowrap transition-[background-color,filter,transform] disabled:cursor-not-allowed disabled:opacity-45';
 
 /**
  * Single decluttered action control for Desktop Mastering track rows.
@@ -53,14 +56,14 @@ export function MasteringRowAction({
     return (
       <span
         style={{
-          height: 'var(--pd-h-sm)',
+          height: '28px',
           borderRadius: 'var(--r-sm)',
           backgroundColor: 'var(--pd-surface-3)',
           color: 'var(--pd-ink-2)',
         }}
-        className="pd-caption pd-tabular inline-flex shrink-0 items-center gap-1.5 px-3"
+        className="pd-caption pd-tabular inline-flex shrink-0 items-center gap-1.5 px-2.5"
       >
-        <Icon name="progress_activity" size={16} className="animate-spin text-[var(--pd-accent)]" />
+        <Icon name="progress_activity" size={15} className="animate-spin text-[var(--pd-accent)]" />
         Queued
       </span>
     );
@@ -71,16 +74,16 @@ export function MasteringRowAction({
       <div className="flex shrink-0 items-center gap-1.5">
         <span
           style={{
-            height: 'var(--pd-h-sm)',
+            height: '28px',
             borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
             color: 'var(--pd-ink-1)',
           }}
-          className="pd-caption inline-flex items-center gap-1.5 px-3"
+          className="pd-caption inline-flex items-center gap-1.5 px-2.5"
         >
           <Icon
             name="progress_activity"
-            size={16}
+            size={15}
             className="animate-spin text-[var(--pd-accent)]"
           />
           {job.status === 'searching' ? 'Searching' : 'Queued'}
@@ -91,6 +94,7 @@ export function MasteringRowAction({
           icon="close"
           label="Cancel download"
           disabled={cancelMut.isPending}
+          style={{ height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }}
           onClick={() => cancelMut.mutate(job.id)}
         />
       </div>
@@ -109,11 +113,11 @@ export function MasteringRowAction({
           aria-label={`Downloading ${pct}%, click to pick source`}
           data-pd-tooltip="Click to change Soulseek source"
           style={{
-            height: 'var(--pd-h-sm)',
+            height: '28px',
             borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
           }}
-          className="pd-press flex min-w-[132px] cursor-pointer flex-col justify-center px-2.5 text-left transition-colors hover:brightness-110"
+          className="pd-press flex min-w-[126px] cursor-pointer flex-col justify-center px-2.5 text-left transition-colors hover:brightness-110"
         >
           <div className="pd-micro pd-tabular flex items-center justify-between gap-2">
             <span className="text-[var(--pd-ink-1)]">{pct}%</span>
@@ -121,7 +125,7 @@ export function MasteringRowAction({
           </div>
           <div
             style={{ backgroundColor: 'var(--pd-hairline-strong)' }}
-            className="mt-1 h-1 w-full overflow-hidden rounded-full"
+            className="mt-0.5 h-1 w-full overflow-hidden rounded-full"
           >
             <div
               style={{
@@ -138,6 +142,7 @@ export function MasteringRowAction({
           icon="close"
           label="Cancel download"
           disabled={cancelMut.isPending}
+          style={{ height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }}
           onClick={() => cancelMut.mutate(job.id)}
         />
       </div>
@@ -149,16 +154,16 @@ export function MasteringRowAction({
     return (
       <span
         style={{
-          height: 'var(--pd-h-sm)',
+          height: '28px',
           borderRadius: 'var(--r-sm)',
           backgroundColor: isImporting
             ? 'color-mix(in srgb, var(--pd-ok) 12%, transparent)'
             : 'color-mix(in srgb, var(--pd-hires) 12%, transparent)',
           color: isImporting ? 'var(--pd-ok)' : 'var(--pd-hires)',
         }}
-        className="pd-caption inline-flex shrink-0 items-center gap-1.5 px-3"
+        className="pd-caption inline-flex shrink-0 items-center gap-1.5 px-2.5"
       >
-        <Icon name="progress_activity" size={16} className="animate-spin" />
+        <Icon name="progress_activity" size={15} className="animate-spin" />
         {isImporting ? 'Importing' : 'Verifying'}
       </span>
     );
@@ -166,42 +171,60 @@ export function MasteringRowAction({
 
   if (job?.status === 'awaiting_selection') {
     return (
-      <Button size="sm" variant="secondary" icon="tune" onClick={() => openPicker(job)}>
-        Pick Source
-      </Button>
+      <button
+        type="button"
+        style={{ borderRadius: 'var(--r-sm)' }}
+        className={COMPACT_ROW_BTN_CLASS}
+        onClick={() => openPicker(job)}
+      >
+        <Icon name="tune" size={16} />
+        <span>Pick Source</span>
+      </button>
     );
   }
 
   if (job?.status === 'needs_review') {
     return (
-      <Button size="sm" variant="secondary" icon="warning" onClick={onInspectCert}>
-        Review
-      </Button>
+      <button
+        type="button"
+        style={{ borderRadius: 'var(--r-sm)' }}
+        className={COMPACT_ROW_BTN_CLASS}
+        onClick={onInspectCert}
+      >
+        <Icon name="warning" size={16} />
+        <span>Review</span>
+      </button>
     );
   }
 
   if (job?.status === 'failed') {
     return (
-      <Button
-        size="sm"
-        variant="secondary"
-        icon="refresh"
-        loading={retryMut.isPending}
+      <button
+        type="button"
+        disabled={retryMut.isPending}
+        style={{ borderRadius: 'var(--r-sm)' }}
+        className={COMPACT_ROW_BTN_CLASS}
         onClick={() => retryMut.mutate(job.id)}
       >
-        Retry
-      </Button>
+        <Icon
+          name={retryMut.isPending ? 'progress_activity' : 'refresh'}
+          size={16}
+          className={retryMut.isPending ? 'animate-spin' : undefined}
+        />
+        <span>Retry</span>
+      </button>
     );
   }
 
   return (
-    <Button
-      size="sm"
-      variant="secondary"
-      icon={kind === 'suspect' ? 'swap_horiz' : 'upgrade'}
+    <button
+      type="button"
+      style={{ borderRadius: 'var(--r-sm)' }}
+      className={COMPACT_ROW_BTN_CLASS}
       onClick={onAction}
     >
-      {kind === 'suspect' ? 'Replace' : 'Upgrade'}
-    </Button>
+      <Icon name={kind === 'suspect' ? 'swap_horiz' : 'upgrade'} size={16} />
+      <span>{kind === 'suspect' ? 'Replace' : 'Upgrade'}</span>
+    </button>
   );
 }
