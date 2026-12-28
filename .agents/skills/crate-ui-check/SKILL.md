@@ -32,8 +32,8 @@ Authoritative specs: **`DESIGN_SYSTEM.md`** (Desktop P1D) and **`PLATTER_ADAPTIV
 - **Instant Seeded Detail Navigation:** When opening an album or artist detail view from a card/row, immediately render known hero data (cover, title, artist, year) from route state/cache and only skeletonize missing tracklists while loading.
 - **Highlights Cards:** Borderless `16px` (`--r-lg`) cover-tinted tonal gradient cards with whole-card click targets and crisp art hierarchy.
 - **Concentric Card Radii:** Strictly enforce `outer_radius = inner_radius + padding` on all nested rounded containers (e.g., `8px` button/cover + `8px` pad = `16px` outer).
-- **Radius & Height Tokens:**
-  - Radii: `--r-sm` (`8px`), `--r-md` (`12px`), `--r-lg` (`16px`), `--r-xl` (`20px`), `--r-pill` (`9999px`).
+- **Radius & Height Tokens (Locked 3-Tier System):**
+  - Radii: `--r-sm` (`8px` subtle/inner), `--r-lg` (`16px` ALL cards/panels/modals/sheets/Recommended cards via `8px` inner + `8px` pad), `--r-pill` (`9999px` buttons, segmented tracks/thumbs, toggles, search inputs, connected volume pill, Mini Player capsule), plus `3px` micro-corners (`--r-joint`) strictly for M3E connected inner joints.
   - Control heights: `sm` (`32px`), `md` (`38px`), `lg` (`44px`). Sibling controls on the same horizontal row/toolbar MUST share the exact same height token, vertical center alignment, and uniform `gap-2` (`8px`) or `gap-3` (`12px`).
   - Reserve solid `--pd-accent` fill strictly for **one** primary CTA per view/section; repeated row actions stay secondary/ghost.
 - **Desktop `TrackRow` Duration:** Duration MUST sit flush far-right (`tabular-nums`, `Rethink Sans`).
