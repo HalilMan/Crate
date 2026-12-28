@@ -77,6 +77,12 @@ export function MasteringHealthStrip({
   ];
 
   const activeSegments = segments.filter((s) => s.count > 0);
+  const segmentRadiusClass = (index: number, count: number) => {
+    if (count <= 1) return 'rounded-full';
+    if (index === 0) return 'rounded-l-full rounded-r-[3px]';
+    if (index === count - 1) return 'rounded-l-[3px] rounded-r-full';
+    return 'rounded-[3px]';
+  };
 
   const showBreakdown = !collapsible || expanded;
   const summaryText =
@@ -116,25 +122,29 @@ export function MasteringHealthStrip({
             </div>
           </div>
 
-          {/* Slim proportional multi-segment bar preview */}
+          {/* Slim 6px M3E connected multi-segment bar */}
           <div
             role="img"
             aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
-            style={{ backgroundColor: 'var(--pd-surface-3)' }}
-            className="flex h-1.5 w-full overflow-hidden rounded-full gap-0.5"
+            style={{
+              backgroundColor: activeSegments.length === 0 ? 'var(--pd-surface-3)' : 'transparent',
+            }}
+            className={`flex h-1.5 w-full items-center gap-[3px] ${
+              activeSegments.length === 0 ? 'rounded-full' : ''
+            }`}
           >
             {total > 0 &&
-              activeSegments.map((seg) => {
+              activeSegments.map((seg, idx) => {
                 const pct = (seg.count / total) * 100;
                 return (
                   <div
                     key={seg.key}
                     style={{
                       width: `${pct}%`,
-                      minWidth: '4px',
+                      minWidth: '6px',
                       backgroundColor: seg.color,
                     }}
-                    className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+                    className={`h-full transition-[width] duration-300 ${segmentRadiusClass(idx, activeSegments.length)}`}
                   />
                 );
               })}
@@ -147,28 +157,41 @@ export function MasteringHealthStrip({
             <span className="pd-caption pd-tabular text-[var(--pd-ink-2)]">{summaryText}</span>
           </div>
 
-          {/* Proportional multi-segment horizontal bar */}
+          {/* M3E connected multi-segment horizontal bar */}
           <div
             role="img"
             aria-label={`Library health: ${hiresCount} Hi-Res, ${cdCount} Verified Lossless, ${lossyCount} Lossy Upgrades, ${suspectCount} Suspect`}
-            style={{ backgroundColor: 'var(--pd-surface-3)' }}
-            className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full gap-0.5"
+            style={{
+              backgroundColor: activeSegments.length === 0 ? 'var(--pd-surface-3)' : 'transparent',
+            }}
+            className={`mt-2.5 flex h-2.5 w-full items-center gap-[3px] ${
+              activeSegments.length === 0 ? 'rounded-full' : ''
+            }`}
           >
             {total > 0 &&
-              activeSegments.map((seg) => {
+              activeSegments.map((seg, idx) => {
                 const pct = (seg.count / total) * 100;
+                const isHighlighted =
+                  (seg.key === 'suspect' && activeFilter === 'suspect') ||
+                  (seg.key === 'lossy' && activeFilter === 'lossy');
                 return (
-                  <div
+                  <button
                     key={seg.key}
+                    type="button"
+                    onClick={() => onSelectFilter(seg.target)}
+                    aria-label={`${seg.label}: ${seg.count.toLocaleString()}`}
                     data-pd-tooltip={
-                      compact ? undefined : `${seg.label}: ${seg.count.toLocaleString()}`
+                      compact
+                        ? undefined
+                        : `${seg.label}: ${seg.count.toLocaleString()} (${Math.round(pct)}%)`
                     }
                     style={{
                       width: `${pct}%`,
-                      minWidth: '4px',
+                      minWidth: '8px',
                       backgroundColor: seg.color,
+                      opacity: activeFilter === 'all' || isHighlighted ? 1 : 0.42,
                     }}
-                    className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+                    className={`h-full cursor-pointer transition-[width,opacity,filter] duration-300 hover:brightness-110 ${segmentRadiusClass(idx, activeSegments.length)}`}
                   />
                 );
               })}

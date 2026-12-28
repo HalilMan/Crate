@@ -156,6 +156,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
     autoCheckUpdates,
     setAutoCheckUpdates,
     startTour,
+    openWhatsNew,
   } = useUiPrefsStore();
 
   const isOpen = inline || settingsOpen;
@@ -1996,6 +1997,14 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                 />
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="auto_awesome"
+                    onClick={() => openWhatsNew()}
+                  >
+                    What&apos;s New
+                  </Button>
                   <Button
                     size="sm"
                     variant="secondary"

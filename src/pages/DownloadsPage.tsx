@@ -6,11 +6,18 @@ import { humanizeJobError } from '../lib/jobError';
 import { useCandidatePickerStore } from '../components/CandidatePickerModal';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import {
+  UnifiedAlbumGroup,
+  type UnifiedAlbumGroupRowItem,
+} from '../components/UnifiedAlbumGroup';
+import {
   formatSpeed,
   useDownloadsUiStore,
   useLiveDownloadJobs,
 } from '../state/downloadsUi';
-import { useUiPrefsStore } from '../state/uiPrefs';
+import {
+  useUiPrefsStore,
+  type PersistedDownloadsFilter,
+} from '../state/uiPrefs';
 import {
   Badge,
   Button,
@@ -28,7 +35,26 @@ import {
   type ContextMenuEntry,
 } from '../ui';
 
-type StatusFilter = 'all' | 'active' | 'needs_action' | 'done';
+type StatusFilter = PersistedDownloadsFilter;
+
+function statusDotColor(status: DownloadJob['status']): string {
+  switch (status) {
+    case 'completed':
+    case 'importing':
+      return 'var(--pd-ok)';
+    case 'verifying':
+      return 'var(--pd-hires)';
+    case 'downloading':
+    case 'awaiting_selection':
+      return 'var(--pd-accent)';
+    case 'needs_review':
+      return 'var(--pd-warn)';
+    case 'failed':
+      return 'var(--pd-err)';
+    default:
+      return 'var(--pd-ink-3)';
+  }
+}
 
 const ACTIVE_STATUSES = new Set<DownloadJob['status']>([
   'downloading',
@@ -95,15 +121,19 @@ export function DownloadsPage() {
   const openFromReport = useCertificateModalStore((s) => s.openFromReport);
   const { pinnedJobIds, togglePinJob, pushToast } = useDownloadsUiStore();
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
-  const theme = useUiPrefsStore((s) => s.theme);
-  const isLight = theme === 'linen';
   const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
   const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
+  const compactGrouped = useUiPrefsStore((s) => s.downloadsCompactGrouped);
+  const setCompactGrouped = useUiPrefsStore((s) => s.setDownloadsCompactGrouped);
+  const filter = useUiPrefsStore((s) => s.downloadsFilter);
+  const setFilter = useUiPrefsStore((s) => s.setDownloadsFilter);
+  const collapsedGroupsList = useUiPrefsStore((s) => s.downloadsCollapsedGroups);
+  const toggleDownloadsGroupCollapsed = useUiPrefsStore((s) => s.toggleDownloadsGroupCollapsed);
+  const setDownloadsCollapsedGroups = useUiPrefsStore((s) => s.setDownloadsCollapsedGroups);
 
-  const [filter, setFilter] = useState<StatusFilter>('all');
+  const collapsedAlbumsSet = useMemo(() => new Set(collapsedGroupsList), [collapsedGroupsList]);
   const [search, setSearch] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
-  const [collapsedAlbums, setCollapsedAlbums] = useState<Record<string, boolean>>({});
   const [expandedErrors, setExpandedErrors] = useState<Record<string, boolean>>({});
   const [confirmAction, setConfirmAction] = useState<
     null | 'clear_done' | 'clear_failed' | 'approve_suspect'
@@ -354,16 +384,14 @@ export function DownloadsPage() {
   const allGroupsCollapsed =
     !!groupedJobs &&
     groupedJobs.length > 0 &&
-    groupedJobs.every(([key]) => !!collapsedAlbums[key]);
+    groupedJobs.every(([key]) => collapsedAlbumsSet.has(key));
 
   const toggleAllGroupsCollapsed = () => {
     if (!groupedJobs) return;
     if (allGroupsCollapsed) {
-      setCollapsedAlbums({});
+      setDownloadsCollapsedGroups([]);
     } else {
-      const next: Record<string, boolean> = {};
-      for (const [key] of groupedJobs) next[key] = true;
-      setCollapsedAlbums(next);
+      setDownloadsCollapsedGroups(groupedJobs.map(([key]) => key));
     }
   };
 
@@ -748,7 +776,7 @@ export function DownloadsPage() {
                   menuEntries.push({
                     type: 'item',
                     label: `Clear Done (${counts.done})`,
-                    icon: 'clear_all',
+                    icon: 'done_all',
                     onSelect: () => setConfirmAction('clear_done'),
                   });
                 }
@@ -846,6 +874,19 @@ export function DownloadsPage() {
           onClick={() => setGroupByAlbum(!groupByAlbum)}
         />
 
+        {groupByAlbum && (
+          <IconButton
+            size="md"
+            variant={compactGrouped ? 'secondary' : 'ghost'}
+            icon={compactGrouped ? 'view_headline' : 'view_agenda'}
+            active={compactGrouped}
+            filled={compactGrouped}
+            aria-pressed={compactGrouped}
+            label={compactGrouped ? 'Switch to Standard Grouped' : 'Switch to Compact Grouped'}
+            onClick={() => setCompactGrouped(!compactGrouped)}
+          />
+        )}
+
         {groupByAlbum && groupedJobs && groupedJobs.length > 1 && (
           <IconButton
             size="md"
@@ -890,103 +931,234 @@ export function DownloadsPage() {
           />
         </Card>
       ) : groupedJobs ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {groupedJobs.map(([key, grp]) => {
-            const isCollapsed = !!collapsedAlbums[key];
+            const isCollapsed = collapsedAlbumsSet.has(key);
             const pct = Math.max(0, Math.min(100, Math.round(grp.avgProgress)));
             const cleanAlbum = grp.album.trim();
             const cleanArtist = grp.artist.trim();
             const groupTitle = cleanAlbum || cleanArtist || 'Single / Standalone';
-            const groupSubtitlePrefix = cleanAlbum && cleanArtist ? `${cleanArtist} · ` : !cleanAlbum && cleanArtist ? 'Single / Standalone · ' : '';
-            return (
-              <Card key={key} radius="xl" padding="none" className="overflow-hidden">
-                <div className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden px-5 py-3.5">
-                  {/* Intentional, contrast-clamped ambient cover strip on collapsed group headers */}
-                  {grp.coverUrl && (
-                    <>
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          maskImage:
-                            'linear-gradient(to right, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.46) 46%, rgba(0,0,0,0.08) 100%)',
-                          WebkitMaskImage:
-                            'linear-gradient(to right, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.46) 46%, rgba(0,0,0,0.08) 100%)',
-                        }}
-                        className={`pointer-events-none absolute inset-0 z-0 overflow-hidden transition-opacity duration-300 ${
-                          isCollapsed
-                            ? isLight
-                              ? 'opacity-[0.22]'
-                              : 'opacity-[0.30]'
-                            : 'opacity-0'
-                        }`}
-                      >
-                        <CoverImage
-                          src={grp.coverUrl}
-                          alt=""
-                          radius="none"
-                          ratio="none"
-                          className="h-full w-full scale-115 object-cover blur-[18px] saturate-150"
-                        />
-                      </div>
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          background: isLight
-                            ? 'linear-gradient(90deg, rgba(244,242,237,0.52) 0%, rgba(244,242,237,0.78) 54%, rgba(244,242,237,0.96) 100%)'
-                            : 'linear-gradient(90deg, rgba(24,24,29,0.48) 0%, rgba(24,24,29,0.78) 54%, rgba(24,24,29,0.95) 100%)',
-                        }}
-                        className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-300 ${
-                          isCollapsed ? 'opacity-100' : 'opacity-0'
-                        }`}
-                      />
-                    </>
-                  )}
+            const groupSubtitlePrefix =
+              cleanAlbum && cleanArtist
+                ? `${cleanArtist} · `
+                : !cleanAlbum && cleanArtist
+                  ? 'Single / Standalone · '
+                  : '';
+            const groupSubtitle = `${groupSubtitlePrefix}${grp.completedCount}/${grp.items.length} completed (${pct}%)${
+              studioTelemetry && grp.totalSpeedBps > 0
+                ? ` · ${formatSpeed(grp.totalSpeedBps)}`
+                : ''
+            }`;
+            const completedIds = grp.items
+              .filter((it) => it.status === 'completed')
+              .map((it) => it.id);
 
-                  <button
-                    type="button"
-                    aria-expanded={!isCollapsed}
-                    onClick={() =>
-                      setCollapsedAlbums((prev) => ({ ...prev, [key]: !prev[key] }))
-                    }
-                    className="relative z-10 flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
-                  >
-                    <Icon
-                      name="expand_more"
-                      size={20}
-                      className={`shrink-0 text-[var(--pd-ink-3)] transition-transform duration-200 ${
-                        isCollapsed ? '-rotate-90' : 'rotate-0'
-                      }`}
+            const groupRows: UnifiedAlbumGroupRowItem[] = grp.items.map((job) => {
+              const report = parseReport(job);
+              const meta = statusMeta(job.status);
+              const isPinned = !!pinnedJobIds[job.id];
+              const showProgress =
+                (job.status === 'downloading' || job.progress > 0) &&
+                job.status !== 'completed';
+              const jobPct = Math.min(100, Math.max(0, Math.round(job.progress || 0)));
+              const isSuspect = job.status === 'needs_review';
+              const errInfo = job.error_msg
+                ? humanizeJobError(job.error_msg, job.status, {
+                    studioTelemetry,
+                    chosenPeer: job.chosen_peer,
+                  })
+                : null;
+              const isErrExpanded = !!expandedErrors[job.id];
+
+              const primaryBtn =
+                job.status === 'needs_review' ? (
+                  <IconButton
+                    size="sm"
+                    variant="secondary"
+                    icon="check_circle"
+                    label="Approve and import"
+                    disabled={approveMut.isPending}
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--pd-ok) 14%, transparent)',
+                      color: 'var(--pd-ok)',
+                    }}
+                    onClick={() => approveMut.mutate(job.id)}
+                  />
+                ) : job.status === 'failed' ? (
+                  <IconButton
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh"
+                    label="Retry download"
+                    disabled={retryMut.isPending}
+                    onClick={() => retryMut.mutate(job.id)}
+                  />
+                ) : job.status === 'awaiting_selection' ? (
+                  <IconButton
+                    size="sm"
+                    variant="secondary"
+                    icon="tune"
+                    label="Pick Soulseek source"
+                    onClick={() => openPicker(job)}
+                  />
+                ) : job.status === 'completed' ? (
+                  report ? (
+                    <IconButton
+                      size="sm"
+                      variant="secondary"
+                      icon={report.verdict === 'Pass' ? 'verified' : 'graphic_eq'}
+                      label="Inspect Mastering Certificate"
+                      onClick={() =>
+                        openFromReport({
+                          title: job.target_track,
+                          artist: job.target_artist,
+                          album: job.target_album,
+                          peerSource: job.chosen_peer,
+                          report,
+                        })
+                      }
                     />
-                    <div className="h-10 w-10 aspect-square shrink-0 overflow-hidden rounded-[8px] shadow-sm">
-                      <CoverImage
-                        src={grp.coverUrl}
-                        alt={groupTitle}
-                        radius="sm"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-md truncate font-semibold text-[var(--pd-ink-1)]">
-                        {groupTitle}
-                      </p>
-                      <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                        {groupSubtitlePrefix}
-                        {grp.completedCount}/{grp.items.length} completed ({pct}%)
-                        {studioTelemetry && grp.totalSpeedBps > 0
-                          ? ` · ${formatSpeed(grp.totalSpeedBps)}`
-                          : ''}
-                      </p>
-                    </div>
-                  </button>
+                  ) : (
+                    <IconButton
+                      size="sm"
+                      variant="secondary"
+                      icon="refresh"
+                      label="Trash and repick source"
+                      disabled={trashRepickMut.isPending}
+                      onClick={() => trashRepickMut.mutate(job.id)}
+                    />
+                  )
+                ) : (
+                  <IconButton
+                    size="sm"
+                    variant="secondary"
+                    icon="tune"
+                    label="Pick Soulseek source"
+                    onClick={() => openPicker(job)}
+                  />
+                );
 
-                  <div className="relative z-10 flex shrink-0 items-center gap-2">
+              return {
+                id: job.id,
+                trackNumber: job.target_track_number,
+                statusDotColor: statusDotColor(job.status),
+                coverUrl: job.cover_url ?? grp.coverUrl,
+                pinned: isPinned,
+                title: job.target_track,
+                subtitle: job.target_artist || 'Unknown artist',
+                telemetry:
+                  studioTelemetry && job.chosen_peer ? `Peer: ${job.chosen_peer}` : null,
+                errorSlot: errInfo ? (
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Icon
+                        name={isSuspect ? 'warning' : 'error'}
+                        size={14}
+                        className={
+                          isSuspect
+                            ? 'shrink-0 text-[var(--pd-warn)]'
+                            : 'shrink-0 text-[var(--pd-err)]'
+                        }
+                      />
+                      <span className="pd-caption text-[var(--pd-ink-2)]">{errInfo.summary}</span>
+                      {errInfo.showDetails && (
+                        <button
+                          type="button"
+                          data-pd-tooltip={
+                            isErrExpanded ? 'Hide raw error' : 'Show raw error details'
+                          }
+                          onClick={() =>
+                            setExpandedErrors((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
+                          }
+                          className="pd-caption cursor-pointer font-medium text-[var(--pd-ink-3)] underline decoration-[var(--pd-hairline-strong)] underline-offset-2 transition-colors hover:text-[var(--pd-ink-1)]"
+                        >
+                          {isErrExpanded ? 'Hide details' : 'Details'}
+                        </button>
+                      )}
+                    </div>
+                    {errInfo.showDetails && isErrExpanded && (
+                      <p
+                        style={{
+                          backgroundColor: 'var(--pd-surface-3)',
+                          borderRadius: 'var(--r-sm)',
+                        }}
+                        className="selectable pd-tabular break-all px-2.5 py-1.5 text-[11px] leading-snug text-[var(--pd-ink-2)]"
+                      >
+                        {errInfo.raw}
+                      </p>
+                    )}
+                  </div>
+                ) : null,
+                statusSlot: (
+                  <div className="flex shrink-0 items-center justify-end gap-2">
+                    {showProgress && (job.status === 'downloading' || studioTelemetry) && (
+                      <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">
+                        {jobPct}%
+                        {studioTelemetry && job.status === 'downloading' && job.speed_bps > 0
+                          ? ` · ${formatSpeed(job.speed_bps)}`
+                          : ''}
+                      </span>
+                    )}
+                    <Badge tone={meta.tone} icon={meta.icon}>
+                      {meta.label}
+                    </Badge>
+                  </div>
+                ),
+                actionSlot: (
+                  <div className="flex shrink-0 items-center justify-end gap-1.5">
+                    {primaryBtn}
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      icon="more_horiz"
+                      label="Download actions"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openJobContextMenu(
+                          {
+                            preventDefault: () => {},
+                            stopPropagation: () => {},
+                            clientX: rect.left,
+                            clientY: rect.bottom + 6,
+                          } as unknown as React.MouseEvent,
+                          job,
+                        );
+                      }}
+                    />
+                  </div>
+                ),
+                progressPct: showProgress ? jobPct : null,
+                progressColor: isSuspect ? 'var(--pd-warn)' : 'var(--pd-accent)',
+                onContextMenu: (e) => openJobContextMenu(e, job),
+              };
+            });
+
+            return (
+              <UnifiedAlbumGroup
+                key={key}
+                title={groupTitle}
+                subtitle={groupSubtitle}
+                coverUrl={grp.coverUrl}
+                expanded={!isCollapsed}
+                onToggleExpand={() => toggleDownloadsGroupCollapsed(key)}
+                density={compactGrouped ? 'compact' : 'standard'}
+                rows={groupRows}
+                headerRight={
+                  <>
+                    {grp.completedCount === grp.items.length && grp.items.length > 0 && (
+                      <Badge tone="ok" icon="check_circle">
+                        {grp.completedCount}/{grp.items.length} Done
+                      </Badge>
+                    )}
                     {grp.suspectIds.length > 0 && (
                       <Button
                         size="sm"
                         variant="secondary"
                         icon="check_circle"
                         onClick={async () => {
-                          await Promise.all(grp.suspectIds.map((id) => api.approveSuspectJob(id)));
+                          await Promise.all(
+                            grp.suspectIds.map((id) => api.approveSuspectJob(id)),
+                          );
                           qc.invalidateQueries({ queryKey: ['downloads'] });
                           qc.invalidateQueries({ queryKey: ['library'] });
                           qc.invalidateQueries({ queryKey: ['missing'] });
@@ -1021,8 +1193,8 @@ export function DownloadsPage() {
                           Retry ({grp.retryIds.length})
                         </Button>
                       ))}
-                    {grp.cancellableIds.length > 0 &&
-                      (grp.suspectIds.length > 0 ? (
+                    {grp.cancellableIds.length > 0 ? (
+                      grp.suspectIds.length > 0 ? (
                         <IconButton
                           size="sm"
                           variant="ghost"
@@ -1044,25 +1216,22 @@ export function DownloadsPage() {
                         >
                           Cancel
                         </Button>
-                      ))}
-                  </div>
-                </div>
-                <div
-                  style={{
-                    transition: 'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
-                  }}
-                  className={`grid ${isCollapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
-                >
-                  <div className="overflow-hidden">
-                    <div
-                      style={{ borderTop: '1px solid var(--pd-hairline)' }}
-                      className="divide-y divide-[var(--pd-hairline)]"
-                    >
-                      {grp.items.map(renderJobRow)}
-                    </div>
-                  </div>
-                </div>
-              </Card>
+                      )
+                    ) : completedIds.length > 0 ? (
+                      <IconButton
+                        size="sm"
+                        variant="secondary"
+                        icon="done_all"
+                        label="Clear completed group"
+                        onClick={async () => {
+                          await Promise.all(completedIds.map((id) => api.cancelJob(id)));
+                          qc.invalidateQueries({ queryKey: ['downloads'] });
+                        }}
+                      />
+                    ) : null}
+                  </>
+                }
+              />
             );
           })}
         </div>

@@ -133,7 +133,7 @@ function normalizeView(view: ViewState): ViewState {
         tab: 'shelf',
         sub: view.sub,
         collectionView: view.collectionView ?? useUiPrefsStore.getState().defaultShelfView,
-        albumSort: view.albumSort ?? 'recent',
+        albumSort: view.albumSort ?? useUiPrefsStore.getState().libraryAlbumSort,
         collectionScope: view.collectionScope ?? 'all',
         searchText: view.searchText ?? '',
       };

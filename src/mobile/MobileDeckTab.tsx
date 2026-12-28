@@ -3,15 +3,18 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
 import { humanizeJobError } from '../lib/jobError';
+import {
+  UnifiedAlbumGroup,
+  type UnifiedAlbumGroupRowItem,
+} from '../components/UnifiedAlbumGroup';
 import { useConnectionStore } from '../state/connection';
 import { formatSpeed, useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
-import { useUiPrefsStore } from '../state/uiPrefs';
+import { useUiPrefsStore, type PersistedDownloadsFilter } from '../state/uiPrefs';
 import {
   Badge,
   Button,
   Card,
-  CoverImage,
   EmptyState,
   Icon,
   IconButton,
@@ -43,6 +46,50 @@ function isActiveStatus(s: DownloadJob['status']): boolean {
 
 function isActionStatus(s: DownloadJob['status']): boolean {
   return s === 'awaiting_selection' || s === 'failed' || s === 'needs_review';
+}
+
+function jobDotColor(status: DownloadJob['status']): string {
+  switch (status) {
+    case 'completed':
+    case 'importing':
+      return 'var(--pd-ok)';
+    case 'verifying':
+      return 'var(--pd-hires)';
+    case 'downloading':
+    case 'awaiting_selection':
+      return 'var(--pd-accent)';
+    case 'needs_review':
+      return 'var(--pd-warn)';
+    case 'failed':
+      return 'var(--pd-err)';
+    default:
+      return 'var(--pd-ink-3)';
+  }
+}
+
+function jobBadgeTone(status: DownloadJob['status']): 'accent' | 'ok' | 'warn' | 'err' | 'neutral' {
+  switch (status) {
+    case 'completed':
+    case 'importing':
+      return 'ok';
+    case 'downloading':
+    case 'awaiting_selection':
+      return 'accent';
+    case 'needs_review':
+      return 'warn';
+    case 'failed':
+      return 'err';
+    default:
+      return 'neutral';
+  }
+}
+
+function toDeckFilter(f: PersistedDownloadsFilter): DeckFilter {
+  return f === 'needs_action' ? 'action' : f;
+}
+
+function toPersistedDownloadsFilter(f: DeckFilter): PersistedDownloadsFilter {
+  return f === 'action' ? 'needs_action' : f;
 }
 
 function formatJobStatus(status: DownloadJob['status'], pct: number): string {
@@ -230,11 +277,18 @@ export function MobileDeckTab({
   const removeOffline = useOfflineQueueStore((s) => s.removeItem);
   const flushToPc = useOfflineQueueStore((s) => s.flushToPc);
 
-  const [filter, setFilter] = useState<DeckFilter>('active');
+  const persistedFilter = useUiPrefsStore((s) => s.downloadsFilter);
+  const setPersistedFilter = useUiPrefsStore((s) => s.setDownloadsFilter);
+  const filter: DeckFilter = toDeckFilter(persistedFilter);
+  const setFilter = (next: DeckFilter) => setPersistedFilter(toPersistedDownloadsFilter(next));
   const [search, setSearch] = useState('');
   const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
   const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
-  const [collapsedAlbums, setCollapsedAlbums] = useState<Record<string, boolean>>({});
+  const compactGrouped = useUiPrefsStore((s) => s.downloadsCompactGrouped);
+  const setCompactGrouped = useUiPrefsStore((s) => s.setDownloadsCompactGrouped);
+  const collapsedGroupsList = useUiPrefsStore((s) => s.downloadsCollapsedGroups);
+  const toggleDownloadsGroupCollapsed = useUiPrefsStore((s) => s.toggleDownloadsGroupCollapsed);
+  const collapsedAlbumsSet = useMemo(() => new Set(collapsedGroupsList), [collapsedGroupsList]);
   const [expandedErrors, setExpandedErrors] = useState<Record<string, boolean>>({});
   const [confirmAction, setConfirmAction] = useState<
     null | 'clear_done' | 'clear_failed' | 'approve_suspect'
@@ -434,7 +488,7 @@ export function MobileDeckTab({
     if (counts.done > 0) {
       actions.push({
         label: `Clear Done (${counts.done})`,
-        icon: 'delete_sweep',
+        icon: 'done_all',
         destructive: true,
         onSelect: () => setConfirmAction('clear_done'),
       });
@@ -855,6 +909,28 @@ export function MobileDeckTab({
             >
               <Icon name="layers" size={20} filled={groupByAlbum} />
             </button>
+            {groupByAlbum && (
+              <>
+                <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
+                <button
+                  type="button"
+                  aria-label={compactGrouped ? 'Standard Grouped' : 'Compact Grouped'}
+                  aria-pressed={compactGrouped}
+                  onClick={() => setCompactGrouped(!compactGrouped)}
+                  style={{
+                    backgroundColor: compactGrouped ? 'var(--pd-accent-soft)' : 'transparent',
+                    color: compactGrouped ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                  }}
+                  className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
+                >
+                  <Icon
+                    name={compactGrouped ? 'view_headline' : 'view_agenda'}
+                    size={20}
+                    filled={compactGrouped}
+                  />
+                </button>
+              </>
+            )}
             <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
             <button
               type="button"
@@ -885,114 +961,243 @@ export function MobileDeckTab({
       ) : grouped ? (
         <div className="space-y-3">
           {grouped.map(([key, grp]) => {
-            const isCollapsed = !!collapsedAlbums[key];
+            const isCollapsed = collapsedAlbumsSet.has(key);
             const pct = Math.max(0, Math.min(100, Math.round(grp.avgProgress)));
-            return (
-              <section key={key} className="space-y-2">
-                <div className="flex min-h-[60px] items-center gap-2 rounded-[16px] bg-[var(--pd-surface-1)] p-3.5">
-                  <button
-                    type="button"
-                    aria-expanded={!isCollapsed}
+            const completedIds = grp.items
+              .filter((it) => it.status === 'completed')
+              .map((it) => it.id);
+            const groupSubtitle = `${grp.artist || 'Various'} · ${grp.completed}/${grp.items.length} (${pct}%)${
+              studioTelemetry && grp.totalSpeedBps > 0
+                ? ` · ${formatSpeed(grp.totalSpeedBps)}`
+                : ''
+            }`;
+
+            const rows: UnifiedAlbumGroupRowItem[] = grp.items.map((j) => {
+              const jobPct = Math.max(0, Math.min(100, Math.round(j.progress || 0)));
+              let report: ForensicsReport | null = null;
+              if (j.forensics_json) {
+                try {
+                  report = JSON.parse(j.forensics_json) as ForensicsReport;
+                } catch {
+                  report = null;
+                }
+              }
+              const isRetryable = j.status === 'failed' || j.status === 'awaiting_selection';
+              const canNext = j.status !== 'completed' && !isRetryable;
+              const isSuspect = j.status === 'needs_review';
+              const showErrSummary = j.error_msg
+                ? humanizeJobError(j.error_msg, j.status, {
+                    studioTelemetry,
+                    chosenPeer: j.chosen_peer,
+                  })
+                : null;
+
+              const openJobMenu = () => {
+                const actions: MobileActionSheetItem[] = [];
+                if (report) {
+                  actions.push({
+                    label: 'Mastering Details',
+                    icon: 'verified',
+                    onSelect: () =>
+                      onOpenCert({
+                        title: j.target_track,
+                        artist: j.target_artist,
+                        album: j.target_album,
+                        peerSource: j.chosen_peer,
+                        report: report!,
+                      }),
+                  });
+                }
+                if (j.status === 'needs_review') {
+                  actions.push({
+                    label: 'Approve & Import',
+                    icon: 'check_circle',
+                    onSelect: () => approveMut.mutate(j.id),
+                  });
+                }
+                if (isRetryable || j.status === 'needs_review') {
+                  actions.push({
+                    label: 'Retry Download',
+                    icon: 'refresh',
+                    onSelect: () => retryMut.mutate(j.id),
+                  });
+                }
+                if (j.status !== 'completed') {
+                  actions.push({
+                    label: 'Pick Soulseek Source',
+                    icon: 'tune',
+                    onSelect: () => onOpenPicker(j),
+                  });
+                  if (canNext) {
+                    actions.push({
+                      label: 'Switch to Next Peer',
+                      icon: 'skip_next',
+                      onSelect: () => nextPeerMut.mutate(j.id),
+                    });
+                  }
+                } else {
+                  actions.push({
+                    label: 'Trash & Repick Source',
+                    icon: 'refresh',
+                    onSelect: () => trashRepickMut.mutate(j.id),
+                  });
+                }
+                actions.push({
+                  label: j.status === 'completed' ? 'Remove from List' : 'Cancel Download',
+                  icon: 'delete',
+                  destructive: true,
+                  onSelect: () => {
+                    hapticMedium();
+                    cancelMut.mutate(j.id);
+                  },
+                });
+                setMenuTarget({
+                  title: j.target_track,
+                  subtitle: `${j.target_artist}${j.target_album ? ` · ${j.target_album}` : ''}`,
+                  coverUrl: j.cover_url,
+                  actions,
+                });
+              };
+
+              const primaryAction =
+                j.status === 'needs_review' ? (
+                  <IconButton
+                    icon="check_circle"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Approve ${j.target_track}`}
+                    onClick={() => approveMut.mutate(j.id)}
+                  />
+                ) : j.status === 'failed' ? (
+                  <IconButton
+                    icon="refresh"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Retry ${j.target_track}`}
+                    onClick={() => retryMut.mutate(j.id)}
+                  />
+                ) : j.status === 'awaiting_selection' ? (
+                  <IconButton
+                    icon="tune"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Pick source for ${j.target_track}`}
+                    onClick={() => onOpenPicker(j)}
+                  />
+                ) : j.status === 'completed' && report ? (
+                  <IconButton
+                    icon="verified"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Mastering details for ${j.target_track}`}
                     onClick={() =>
-                      setCollapsedAlbums((prev) => ({ ...prev, [key]: !prev[key] }))
+                      onOpenCert({
+                        title: j.target_track,
+                        artist: j.target_artist,
+                        album: j.target_album,
+                        peerSource: j.chosen_peer,
+                        report: report!,
+                      })
                     }
-                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
-                  >
-                    <Icon
-                      name="expand_more"
-                      size={20}
-                      className={`shrink-0 text-[var(--pd-ink-2)] transition-transform duration-200 ${
-                        isCollapsed ? '-rotate-90' : 'rotate-0'
-                      }`}
-                    />
-                    <CoverImage
-                      src={grp.coverUrl}
-                      alt={grp.album || 'Singles'}
-                      radius="sm"
-                      className="h-9 w-9 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                        {grp.album || 'Singles'}
-                      </p>
-                      <div className="pd-micro pd-tabular mt-0.5 flex items-center gap-2 text-[var(--pd-ink-2)]">
-                        <span>
-                          {grp.completed}/{grp.items.length}
-                        </span>
-                        <span>{pct}%</span>
-                        {studioTelemetry && grp.totalSpeedBps > 0 && (
-                          <span className="text-[var(--pd-ok)]">
-                            {formatSpeed(grp.totalSpeedBps)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-2">
+                  />
+                ) : (
+                  <IconButton
+                    icon="tune"
+                    size="lg"
+                    variant="secondary"
+                    pill
+                    label={`Source options for ${j.target_track}`}
+                    onClick={() => onOpenPicker(j)}
+                  />
+                );
+
+              return {
+                id: j.id,
+                trackNumber: j.target_track_number,
+                statusDotColor: jobDotColor(j.status),
+                coverUrl: j.cover_url ?? grp.coverUrl,
+                title: j.target_track,
+                subtitle: j.target_artist,
+                telemetry:
+                  studioTelemetry && j.status === 'downloading' && j.speed_bps > 0
+                    ? `${jobPct}% · ${formatSpeed(j.speed_bps)}`
+                    : null,
+                errorSlot: showErrSummary ? (
+                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                    {showErrSummary.summary}
+                  </p>
+                ) : null,
+                statusSlot: (
+                  <Badge tone={jobBadgeTone(j.status)}>{formatJobStatus(j.status, jobPct)}</Badge>
+                ),
+                actionSlot: primaryAction,
+                progressPct: j.status === 'downloading' ? jobPct : null,
+                progressColor: isSuspect ? 'var(--pd-warn)' : 'var(--pd-accent)',
+                renderWrapper: (children) => (
+                  <LongPressDeckCard onLongPress={openJobMenu}>
+                    {children}
+                  </LongPressDeckCard>
+                ),
+              };
+            });
+
+            return (
+              <UnifiedAlbumGroup
+                key={key}
+                mobile
+                title={grp.album || 'Singles'}
+                subtitle={groupSubtitle}
+                coverUrl={grp.coverUrl}
+                expanded={!isCollapsed}
+                onToggleExpand={() => toggleDownloadsGroupCollapsed(key)}
+                density={compactGrouped ? 'compact' : 'standard'}
+                rows={rows}
+                headerRight={
+                  grp.cancellableIds.length === 0 && completedIds.length > 0 ? (
                     <IconButton
-                      icon="more_vert"
+                      icon="done_all"
                       size="lg"
-                      variant="ghost"
+                      variant="secondary"
                       pill
-                      onClick={() => {
-                      const actions: MobileActionSheetItem[] = [];
-                      if (grp.suspectIds.length > 0) {
-                        actions.push({
-                          label: `Approve Suspect (${grp.suspectIds.length})`,
-                          icon: 'check_circle',
-                          onSelect: async () => {
-                            await Promise.all(
-                              grp.suspectIds.map((id) => api.approveSuspectJob(id)),
-                            );
-                            qc.invalidateQueries({ queryKey: ['downloads'] });
-                            qc.invalidateQueries({ queryKey: ['library'] });
-                            qc.invalidateQueries({ queryKey: ['missing'] });
-                          },
-                        });
-                      }
-                      if (grp.retryIds.length > 0) {
-                        actions.push({
-                          label: `Retry Failed (${grp.retryIds.length})`,
-                          icon: 'refresh',
-                          onSelect: async () => {
-                            await Promise.all(grp.retryIds.map((id) => api.retryJob(id)));
-                            qc.invalidateQueries({ queryKey: ['downloads'] });
-                          },
-                        });
-                      }
-                      if (grp.cancellableIds.length > 0) {
-                        actions.push({
-                          label: `Cancel Album (${grp.cancellableIds.length})`,
-                          icon: 'close',
-                          destructive: true,
-                          onSelect: async () => {
-                            await Promise.all(grp.cancellableIds.map((id) => api.cancelJob(id)));
-                            qc.invalidateQueries({ queryKey: ['downloads'] });
-                          },
-                        });
-                      }
-                      setMenuTarget({
-                        title: grp.album || 'Singles',
-                        subtitle: `${grp.artist} · ${grp.completed}/${grp.items.length} done`,
-                        coverUrl: grp.coverUrl,
-                        actions,
-                      });
-                    }}
-                      label={`Actions for ${grp.album || 'album'}`}
+                      label={`Clear ${grp.album || 'completed group'}`}
+                      onClick={async () => {
+                        await Promise.all(completedIds.map((id) => api.cancelJob(id)));
+                        qc.invalidateQueries({ queryKey: ['downloads'] });
+                      }}
                     />
-                  </div>
-                </div>
-                <div
-                  style={{
-                    transition: 'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
-                  }}
-                  className={`grid ${isCollapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="space-y-2">{grp.items.map(renderJobCard)}</div>
-                  </div>
-                </div>
-              </section>
+                  ) : grp.suspectIds.length > 0 ? (
+                    <IconButton
+                      icon="check_circle"
+                      size="lg"
+                      variant="secondary"
+                      pill
+                      label={`Approve ${grp.suspectIds.length} suspect tracks`}
+                      onClick={async () => {
+                        await Promise.all(grp.suspectIds.map((id) => api.approveSuspectJob(id)));
+                        qc.invalidateQueries({ queryKey: ['downloads'] });
+                        qc.invalidateQueries({ queryKey: ['library'] });
+                        qc.invalidateQueries({ queryKey: ['missing'] });
+                      }}
+                    />
+                  ) : grp.retryIds.length > 0 ? (
+                    <IconButton
+                      icon="refresh"
+                      size="lg"
+                      variant="secondary"
+                      pill
+                      label={`Retry ${grp.retryIds.length} failed tracks`}
+                      onClick={async () => {
+                        await Promise.all(grp.retryIds.map((id) => api.retryJob(id)));
+                        qc.invalidateQueries({ queryKey: ['downloads'] });
+                      }}
+                    />
+                  ) : null
+                }
+              />
             );
           })}
         </div>

@@ -1027,7 +1027,24 @@ export function MobileShell() {
       <MobileCertSheet cert={certTarget} onClose={() => setCertTarget(null)} />
       <WhatsNewModal />
       <QuickTourOverlay />
-      <UpdateToastBanner mobile onViewUpdate={openSettings} />
+      <UpdateToastBanner
+        mobile
+        onViewUpdate={() => {
+          const upd = useUpdaterStore.getState().androidUpdate;
+          const url = upd?.apkUrl || upd?.releaseUrl;
+          if (url) {
+            const link = document.createElement('a');
+            link.href = url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            return;
+          }
+          openSettings();
+        }}
+      />
     </div>
   );
 }

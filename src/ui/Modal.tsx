@@ -9,8 +9,10 @@ export interface ModalProps {
   onClose: () => void;
   title?: string;
   subtitle?: string;
+  ariaLabel?: string;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl';
   glass?: boolean;
+  className?: string;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -27,8 +29,10 @@ export function Modal({
   onClose,
   title,
   subtitle,
+  ariaLabel,
   maxWidth = 'md',
   glass = true,
+  className = '',
   children,
   footer,
 }: ModalProps) {
@@ -59,7 +63,7 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-label={ariaLabel ?? title}
         onClick={(e) => e.stopPropagation()}
         style={{
           borderRadius: 'var(--r-lg)',
@@ -73,7 +77,7 @@ export function Modal({
         }}
         className={`${glass ? 'pd-glass' : ''} ${
           closing ? 'pd-pop-out' : 'pd-pop-in'
-        } flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden ${WIDTH_MAP[maxWidth]}`}
+        } flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden ${WIDTH_MAP[maxWidth]} ${className}`}
       >
         {(title || subtitle) && (
           <div

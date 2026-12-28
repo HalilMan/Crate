@@ -25,6 +25,29 @@ export type TapeDeckDensity = 'compact' | 'detailed';
 export type SurfaceTheme = 'obsidian' | 'linen';
 export type UiDensity = 'comfortable' | 'compact';
 export type CollectionLayout = 'grid' | 'list';
+export type PersistedAlbumSort = 'recent' | 'alpha' | 'year' | 'incomplete';
+export type PersistedMobileAlbumSort = 'recent' | 'title' | 'artist' | 'year';
+export type PersistedArtistSort = 'name' | 'albums' | 'tracks';
+export type PersistedWantedSort = 'fewest' | 'most' | 'title';
+export type PersistedMasteringSort = 'artist' | 'title' | 'bitrate';
+export type PersistedMasteringFilter = 'suspect' | 'lossy' | 'all' | null;
+export type PersistedMasteringViewMode = 'album' | 'tracks';
+export type PersistedDownloadsFilter = 'all' | 'active' | 'needs_action' | 'done';
+
+const MAX_PERSISTED_GROUP_IDS = 150;
+
+function sanitizeBoundedIdList(raw: unknown, max = MAX_PERSISTED_GROUP_IDS): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim() && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out.length > max ? out.slice(out.length - max) : out;
+}
 
 export const DEFAULT_SIDEBAR_ORDER = [
   'home',
@@ -131,6 +154,18 @@ interface PersistedUiPrefs {
   tapeDeckExpanded: boolean;
   tapeDeckFollowActive: boolean;
   tapeDeckGroupByAlbum: boolean;
+  downloadsCompactGrouped: boolean;
+  downloadsFilter: PersistedDownloadsFilter;
+  downloadsCollapsedGroups: string[];
+  masteringViewMode: PersistedMasteringViewMode;
+  masteringCompactGrouped: boolean;
+  masteringFilter: PersistedMasteringFilter;
+  masteringExpandedGroups: string[];
+  masteringSort: PersistedMasteringSort;
+  libraryAlbumSort: PersistedAlbumSort;
+  mobileAlbumSort: PersistedMobileAlbumSort;
+  libraryArtistSort: PersistedArtistSort;
+  wantedSort: PersistedWantedSort;
   autoCheckUpdates: boolean;
   skippedUpdateVersion: string | null;
 }
@@ -164,7 +199,19 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   tapeDeckPinned: false,
   tapeDeckExpanded: false,
   tapeDeckFollowActive: true,
-  tapeDeckGroupByAlbum: false,
+  tapeDeckGroupByAlbum: true,
+  downloadsCompactGrouped: false,
+  downloadsFilter: 'all',
+  downloadsCollapsedGroups: [],
+  masteringViewMode: 'album',
+  masteringCompactGrouped: false,
+  masteringFilter: null,
+  masteringExpandedGroups: [],
+  masteringSort: 'artist',
+  libraryAlbumSort: 'recent',
+  mobileAlbumSort: 'recent',
+  libraryArtistSort: 'name',
+  wantedSort: 'fewest',
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
 };
@@ -366,6 +413,63 @@ function readStoredPrefs(): PersistedUiPrefs {
         typeof parsed.tapeDeckGroupByAlbum === 'boolean'
           ? parsed.tapeDeckGroupByAlbum
           : DEFAULT_PREFS.tapeDeckGroupByAlbum,
+      downloadsCompactGrouped:
+        typeof parsed.downloadsCompactGrouped === 'boolean'
+          ? parsed.downloadsCompactGrouped
+          : DEFAULT_PREFS.downloadsCompactGrouped,
+      downloadsFilter:
+        parsed.downloadsFilter === 'all' ||
+        parsed.downloadsFilter === 'active' ||
+        parsed.downloadsFilter === 'needs_action' ||
+        parsed.downloadsFilter === 'done'
+          ? parsed.downloadsFilter
+          : DEFAULT_PREFS.downloadsFilter,
+      downloadsCollapsedGroups: sanitizeBoundedIdList(parsed.downloadsCollapsedGroups),
+      masteringViewMode:
+        parsed.masteringViewMode === 'tracks' ? 'tracks' : DEFAULT_PREFS.masteringViewMode,
+      masteringCompactGrouped:
+        typeof parsed.masteringCompactGrouped === 'boolean'
+          ? parsed.masteringCompactGrouped
+          : DEFAULT_PREFS.masteringCompactGrouped,
+      masteringFilter:
+        parsed.masteringFilter === 'suspect' ||
+        parsed.masteringFilter === 'lossy' ||
+        parsed.masteringFilter === 'all'
+          ? parsed.masteringFilter
+          : null,
+      masteringExpandedGroups: sanitizeBoundedIdList(parsed.masteringExpandedGroups),
+      masteringSort:
+        parsed.masteringSort === 'artist' ||
+        parsed.masteringSort === 'title' ||
+        parsed.masteringSort === 'bitrate'
+          ? parsed.masteringSort
+          : DEFAULT_PREFS.masteringSort,
+      libraryAlbumSort:
+        parsed.libraryAlbumSort === 'recent' ||
+        parsed.libraryAlbumSort === 'alpha' ||
+        parsed.libraryAlbumSort === 'year' ||
+        parsed.libraryAlbumSort === 'incomplete'
+          ? parsed.libraryAlbumSort
+          : DEFAULT_PREFS.libraryAlbumSort,
+      mobileAlbumSort:
+        parsed.mobileAlbumSort === 'recent' ||
+        parsed.mobileAlbumSort === 'title' ||
+        parsed.mobileAlbumSort === 'artist' ||
+        parsed.mobileAlbumSort === 'year'
+          ? parsed.mobileAlbumSort
+          : DEFAULT_PREFS.mobileAlbumSort,
+      libraryArtistSort:
+        parsed.libraryArtistSort === 'name' ||
+        parsed.libraryArtistSort === 'albums' ||
+        parsed.libraryArtistSort === 'tracks'
+          ? parsed.libraryArtistSort
+          : DEFAULT_PREFS.libraryArtistSort,
+      wantedSort:
+        parsed.wantedSort === 'fewest' ||
+        parsed.wantedSort === 'most' ||
+        parsed.wantedSort === 'title'
+          ? parsed.wantedSort
+          : DEFAULT_PREFS.wantedSort,
       autoCheckUpdates:
         typeof parsed.autoCheckUpdates === 'boolean'
           ? parsed.autoCheckUpdates
@@ -550,6 +654,20 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setTapeDeckExpanded: (v: boolean) => void;
   setTapeDeckFollowActive: (v: boolean) => void;
   setTapeDeckGroupByAlbum: (v: boolean) => void;
+  setDownloadsCompactGrouped: (v: boolean) => void;
+  setDownloadsFilter: (f: PersistedDownloadsFilter) => void;
+  toggleDownloadsGroupCollapsed: (key: string) => void;
+  setDownloadsCollapsedGroups: (keys: string[]) => void;
+  setMasteringViewMode: (m: PersistedMasteringViewMode) => void;
+  setMasteringCompactGrouped: (v: boolean) => void;
+  setMasteringFilter: (f: PersistedMasteringFilter) => void;
+  toggleMasteringGroupExpanded: (key: string) => void;
+  setMasteringExpandedGroups: (keys: string[]) => void;
+  setMasteringSort: (s: PersistedMasteringSort) => void;
+  setLibraryAlbumSort: (s: PersistedAlbumSort) => void;
+  setMobileAlbumSort: (s: PersistedMobileAlbumSort) => void;
+  setLibraryArtistSort: (s: PersistedArtistSort) => void;
+  setWantedSort: (s: PersistedWantedSort) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   setSettingsTab: (tab: SettingsTab) => void;
@@ -600,6 +718,19 @@ function persistUpdate(
     tapeDeckExpanded: patch.tapeDeckExpanded ?? cur.tapeDeckExpanded,
     tapeDeckFollowActive: patch.tapeDeckFollowActive ?? cur.tapeDeckFollowActive,
     tapeDeckGroupByAlbum: patch.tapeDeckGroupByAlbum ?? cur.tapeDeckGroupByAlbum,
+    downloadsCompactGrouped: patch.downloadsCompactGrouped ?? cur.downloadsCompactGrouped,
+    downloadsFilter: patch.downloadsFilter ?? cur.downloadsFilter,
+    downloadsCollapsedGroups: patch.downloadsCollapsedGroups ?? cur.downloadsCollapsedGroups,
+    masteringViewMode: patch.masteringViewMode ?? cur.masteringViewMode,
+    masteringCompactGrouped: patch.masteringCompactGrouped ?? cur.masteringCompactGrouped,
+    masteringFilter:
+      patch.masteringFilter !== undefined ? patch.masteringFilter : cur.masteringFilter,
+    masteringExpandedGroups: patch.masteringExpandedGroups ?? cur.masteringExpandedGroups,
+    masteringSort: patch.masteringSort ?? cur.masteringSort,
+    libraryAlbumSort: patch.libraryAlbumSort ?? cur.libraryAlbumSort,
+    mobileAlbumSort: patch.mobileAlbumSort ?? cur.mobileAlbumSort,
+    libraryArtistSort: patch.libraryArtistSort ?? cur.libraryArtistSort,
+    wantedSort: patch.wantedSort ?? cur.wantedSort,
     autoCheckUpdates: patch.autoCheckUpdates ?? cur.autoCheckUpdates,
     skippedUpdateVersion:
       patch.skippedUpdateVersion !== undefined
@@ -738,6 +869,38 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
     persistUpdate(set, get, { tapeDeckFollowActive }),
   setTapeDeckGroupByAlbum: (tapeDeckGroupByAlbum) =>
     persistUpdate(set, get, { tapeDeckGroupByAlbum }),
+  setDownloadsCompactGrouped: (downloadsCompactGrouped) =>
+    persistUpdate(set, get, { downloadsCompactGrouped }),
+  setDownloadsFilter: (downloadsFilter) => persistUpdate(set, get, { downloadsFilter }),
+  toggleDownloadsGroupCollapsed: (key) => {
+    const cur = get().downloadsCollapsedGroups;
+    const exists = cur.includes(key);
+    const next = exists
+      ? cur.filter((k) => k !== key)
+      : sanitizeBoundedIdList([...cur, key]);
+    persistUpdate(set, get, { downloadsCollapsedGroups: next });
+  },
+  setDownloadsCollapsedGroups: (keys) =>
+    persistUpdate(set, get, { downloadsCollapsedGroups: sanitizeBoundedIdList(keys) }),
+  setMasteringViewMode: (masteringViewMode) => persistUpdate(set, get, { masteringViewMode }),
+  setMasteringCompactGrouped: (masteringCompactGrouped) =>
+    persistUpdate(set, get, { masteringCompactGrouped }),
+  setMasteringFilter: (masteringFilter) => persistUpdate(set, get, { masteringFilter }),
+  toggleMasteringGroupExpanded: (key) => {
+    const cur = get().masteringExpandedGroups;
+    const exists = cur.includes(key);
+    const next = exists
+      ? cur.filter((k) => k !== key)
+      : sanitizeBoundedIdList([...cur, key]);
+    persistUpdate(set, get, { masteringExpandedGroups: next });
+  },
+  setMasteringExpandedGroups: (keys) =>
+    persistUpdate(set, get, { masteringExpandedGroups: sanitizeBoundedIdList(keys) }),
+  setMasteringSort: (masteringSort) => persistUpdate(set, get, { masteringSort }),
+  setLibraryAlbumSort: (libraryAlbumSort) => persistUpdate(set, get, { libraryAlbumSort }),
+  setMobileAlbumSort: (mobileAlbumSort) => persistUpdate(set, get, { mobileAlbumSort }),
+  setLibraryArtistSort: (libraryArtistSort) => persistUpdate(set, get, { libraryArtistSort }),
+  setWantedSort: (wantedSort) => persistUpdate(set, get, { wantedSort }),
 
   openSettings: (tab) =>
     set((s) => ({

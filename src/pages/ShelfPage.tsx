@@ -9,6 +9,10 @@ import { LiveCardCover } from '../components/LiveCardCover';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
+import {
+  UnifiedAlbumGroup,
+  type UnifiedAlbumGroupRowItem,
+} from '../components/UnifiedAlbumGroup';
 import { MasteringRowAction } from '../components/MasteringRowAction';
 import { useRealtimeStore } from '../api/ws';
 import {
@@ -135,8 +139,23 @@ export function ShelfPage({
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
-  const { defaultShelfView, cardSize, studioTelemetry, libraryLayout, setLibraryLayout } =
-    useUiPrefsStore();
+  const {
+    defaultShelfView,
+    cardSize,
+    studioTelemetry,
+    libraryLayout,
+    setLibraryLayout,
+    libraryAlbumSort,
+    setLibraryAlbumSort,
+    masteringViewMode: labViewMode,
+    setMasteringViewMode: setLabViewMode,
+    masteringCompactGrouped: labCompactGrouped,
+    setMasteringCompactGrouped: setLabCompactGrouped,
+    masteringFilter: labFilter,
+    setMasteringFilter: setLabFilter,
+    masteringExpandedGroups,
+    toggleMasteringGroupExpanded,
+  } = useUiPrefsStore();
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
 
@@ -144,7 +163,7 @@ export function ShelfPage({
     controlledCollectionView ?? defaultShelfView,
   );
   const [localAlbumSort, setLocalAlbumSort] = useState<AlbumSortMode>(
-    controlledAlbumSort ?? 'recent',
+    controlledAlbumSort ?? libraryAlbumSort,
   );
   const [localSearchText, setLocalSearchText] = useState(controlledSearchText ?? '');
   const [localCollectionScope, setLocalCollectionScope] = useState<CollectionFilter>(
@@ -162,6 +181,7 @@ export function ShelfPage({
   };
   const setAlbumSort = (next: AlbumSortMode) => {
     setLocalAlbumSort(next);
+    setLibraryAlbumSort(next);
     onPatchCollectionState?.({ albumSort: next });
   };
   const setSearchText = (next: string) => {
@@ -175,10 +195,8 @@ export function ShelfPage({
 
   const [selectedMissing, setSelectedMissing] = useState<Record<string, boolean>>({});
   const [collapsedWanted, setCollapsedWanted] = useState<Record<string, boolean>>({});
-  const [labFilter, setLabFilter] = useState<MasteringFilter | null>(null);
   const [labSearch, setLabSearch] = useState('');
-  const [labViewMode, setLabViewMode] = useState<MasteringViewMode>('album');
-  const [expandedLabAlbums, setExpandedLabAlbums] = useState<Record<string, boolean>>({});
+  const expandedLabSet = useMemo(() => new Set(masteringExpandedGroups), [masteringExpandedGroups]);
   const [diagCopied, setDiagCopied] = useState(false);
   const [confirmApproveSuspectOpen, setConfirmApproveSuspectOpen] = useState(false);
   const dismissedMasteringIds = useMasteringUiStore((s) => s.dismissedIds);
@@ -1573,6 +1591,23 @@ export function ShelfPage({
                     },
                   ]}
                 />
+
+                {labViewMode === 'album' && (
+                  <IconButton
+                    size="md"
+                    variant={labCompactGrouped ? 'secondary' : 'ghost'}
+                    icon={labCompactGrouped ? 'view_headline' : 'view_agenda'}
+                    active={labCompactGrouped}
+                    filled={labCompactGrouped}
+                    aria-pressed={labCompactGrouped}
+                    label={
+                      labCompactGrouped
+                        ? 'Switch to Standard Grouped'
+                        : 'Switch to Compact Grouped'
+                    }
+                    onClick={() => setLabCompactGrouped(!labCompactGrouped)}
+                  />
+                )}
               </div>
 
               {/* 3. Issue List: Grouped By Album (default) or Flat Tracks */}
@@ -1602,20 +1637,10 @@ export function ShelfPage({
                     />
                   </Card>
                 ) : labViewMode === 'album' ? (
-                  <div className="space-y-[3px]">
-                    {masteringData.albumGroups.map((group, groupIdx) => {
-                      const totalGroups = masteringData.albumGroups.length;
-                      const groupRadius =
-                        totalGroups === 1
-                          ? '16px'
-                          : groupIdx === 0
-                            ? '16px 16px 4px 4px'
-                            : groupIdx === totalGroups - 1
-                              ? '4px 4px 16px 16px'
-                              : '4px';
-                      const isExpanded = Boolean(expandedLabAlbums[group.key]);
-                      const toggleExpand = () =>
-                        setExpandedLabAlbums((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                  <div className="space-y-3">
+                    {masteringData.albumGroups.map((group) => {
+                      const isExpanded = expandedLabSet.has(group.key);
+                      const toggleExpand = () => toggleMasteringGroupExpanded(group.key);
 
                       const groupActiveJobs = group.items
                         .map((it) => {
@@ -1642,79 +1667,176 @@ export function ShelfPage({
                         group.suspectCount > 0 ? 'Fix Album' : 'Upgrade All';
                       const albumActionIcon =
                         group.suspectCount > 0 ? 'swap_horiz' : 'upgrade';
+                      const albumCoverUrl = mediaUrl(
+                        `/api/v1/artwork/album/${group.albumId}?size=160`,
+                      );
+
+                      const groupRows: UnifiedAlbumGroupRowItem[] = group.items.map((item) => {
+                        const tr = item.track;
+                        const rawJob = findJobForTrack(jobs, {
+                          replaceLocalTrackId: tr.id,
+                          artist: tr.artist_name,
+                          track: tr.title,
+                        });
+                        const job =
+                          rawJob &&
+                          (rawJob.status !== 'completed' ||
+                            rawJob.replace_local_track_id === tr.id)
+                            ? rawJob
+                            : undefined;
+                        const isReplacementCompleted = job?.status === 'completed';
+                        const tKey = trackOptimisticKey({
+                          replaceLocalTrackId: tr.id,
+                          artist: tr.artist_name,
+                          track: tr.title,
+                        });
+                        const specSuffix =
+                          studioTelemetry && item.kind === 'suspect' && tr.bit_depth && tr.sample_rate
+                            ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
+                            : studioTelemetry && item.kind === 'lossy' && tr.codec
+                              ? ` · ${tr.codec.toUpperCase()}${tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''}`
+                              : '';
+
+                        return {
+                          id: String(tr.id),
+                          trackNumber: tr.track_number,
+                          statusDotColor:
+                            item.kind === 'suspect' ? 'var(--pd-err)' : 'var(--pd-warn)',
+                          coverUrl: mediaUrl(`/api/v1/artwork/album/${tr.album_id}?size=160`),
+                          onCoverClick: () => onOpenLocalAlbum(tr.album_id),
+                          coverTooltip: `Open ${tr.album_title}`,
+                          title: tr.title,
+                          subtitle: `${tr.artist_name} · ${tr.album_title}`,
+                          statusSlot: !isReplacementCompleted ? (
+                            <Badge
+                              tone={item.kind === 'suspect' ? 'err' : 'warn'}
+                              icon={item.kind === 'suspect' ? 'warning' : 'upgrade'}
+                            >
+                              {item.kind === 'suspect' ? 'Suspect' : 'Lossy'}
+                              {specSuffix}
+                            </Badge>
+                          ) : null,
+                          actionSlot: (
+                            <MasteringRowAction
+                              kind={item.kind}
+                              job={job}
+                              optimisticQueued={!!optimisticKeys[tKey]}
+                              onInspectCert={() => openMasteringCertForItem(item)}
+                              onAction={() =>
+                                enqueueMut.mutate({
+                                  items: [
+                                    toUpgradeInput(
+                                      tr,
+                                      settings?.manual_source_selection ?? false,
+                                    ),
+                                  ],
+                                  openPickerIfManual: true,
+                                })
+                              }
+                            />
+                          ),
+                          onClick: () => openMasteringCertForItem(item),
+                          onContextMenu: (e) => {
+                            pdOpenCrateContextMenu(
+                              e,
+                              [
+                                {
+                                  label: 'Mastering Certificate',
+                                  icon: 'graphic_eq',
+                                  onSelect: () => openMasteringCertForItem(item),
+                                },
+                                {
+                                  label:
+                                    item.kind === 'suspect'
+                                      ? 'Replace Track'
+                                      : 'Upgrade to Lossless',
+                                  icon: item.kind === 'suspect' ? 'swap_horiz' : 'upgrade',
+                                  onSelect: () =>
+                                    enqueueMut.mutate({
+                                      items: [
+                                        toUpgradeInput(
+                                          tr,
+                                          settings?.manual_source_selection ?? false,
+                                        ),
+                                      ],
+                                      openPickerIfManual: true,
+                                    }),
+                                },
+                                {
+                                  label: 'Manual Peer Pick…',
+                                  icon: 'tune',
+                                  onSelect: () =>
+                                    enqueueMut.mutate({
+                                      items: [toUpgradeInput(tr, true)],
+                                      openPickerIfManual: true,
+                                    }),
+                                },
+                                {
+                                  label: 'Open Album',
+                                  icon: 'album',
+                                  onSelect: () => onOpenLocalAlbum(tr.album_id),
+                                },
+                                { type: 'separator' },
+                                {
+                                  label: 'Mark as Verified / Dismiss',
+                                  icon: 'check_circle',
+                                  onSelect: () => {
+                                    dismissMasteringTrack(tr.id);
+                                    pushToast({
+                                      title: 'Marked as verified',
+                                      subtitle: `${tr.artist_name} — ${tr.title}`,
+                                    });
+                                  },
+                                },
+                              ],
+                              tr.title,
+                            );
+                          },
+                        };
+                      });
 
                       return (
-                        <Card
+                        <UnifiedAlbumGroup
                           key={group.key}
-                          radius="lg"
-                          padding="none"
-                          style={{ borderRadius: groupRadius }}
-                          className="overflow-hidden"
-                        >
-                          {/* Album Summary Header Row */}
-                          <div
-                            onClick={toggleExpand}
-                            onContextMenu={(e) => {
-                              pdOpenCrateContextMenu(
-                                e,
-                                [
-                                  {
-                                    label: isExpanded ? 'Collapse Tracks' : 'Expand Tracks',
-                                    icon: isExpanded ? 'expand_less' : 'expand_more',
-                                    onSelect: toggleExpand,
-                                  },
-                                  {
-                                    label: albumActionLabel,
-                                    icon: albumActionIcon,
-                                    onSelect: () =>
-                                      enqueueMut.mutate({
-                                        items: group.items.map((it) => toUpgradeInput(it.track)),
-                                        toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
-                                        toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
-                                      }),
-                                  },
-                                  {
-                                    label: 'Open Album',
-                                    icon: 'album',
-                                    onSelect: () => onOpenLocalAlbum(group.albumId),
-                                  },
-                                ],
-                                group.albumTitle,
-                              );
-                            }}
-                            className="flex min-h-[64px] cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[var(--pd-surface-3)]/40"
-                          >
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenLocalAlbum(group.albumId);
-                              }}
-                              data-pd-tooltip={`Open ${group.albumTitle}`}
-                              className="pd-press h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
-                            >
-                              <PdCoverImage
-                                src={mediaUrl(`/api/v1/artwork/album/${group.albumId}?size=160`)}
-                                alt={group.albumTitle}
-                                radius="sm"
-                                className="h-11 w-11 object-cover"
-                              />
-                            </button>
-
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-md truncate font-semibold text-[var(--pd-ink-1)]">
-                                {group.albumTitle}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {group.artistName}
-                              </p>
-                            </div>
-
-                            {/* Dedicated right-aligned summary badges + album action + chevron */}
-                            <div
-                              className="flex shrink-0 items-center gap-2"
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                          title={group.albumTitle}
+                          subtitle={`${group.artistName} · ${group.items.length} ${
+                            group.items.length === 1 ? 'track' : 'tracks'
+                          }`}
+                          coverUrl={albumCoverUrl}
+                          expanded={isExpanded}
+                          onToggleExpand={toggleExpand}
+                          density={labCompactGrouped ? 'compact' : 'standard'}
+                          rows={groupRows}
+                          onHeaderContextMenu={(e) => {
+                            pdOpenCrateContextMenu(
+                              e,
+                              [
+                                {
+                                  label: isExpanded ? 'Collapse Tracks' : 'Expand Tracks',
+                                  icon: isExpanded ? 'expand_less' : 'expand_more',
+                                  onSelect: toggleExpand,
+                                },
+                                {
+                                  label: albumActionLabel,
+                                  icon: albumActionIcon,
+                                  onSelect: () =>
+                                    enqueueMut.mutate({
+                                      items: group.items.map((it) => toUpgradeInput(it.track)),
+                                      toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
+                                      toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
+                                    }),
+                                },
+                                {
+                                  label: 'Open Album',
+                                  icon: 'album',
+                                  onSelect: () => onOpenLocalAlbum(group.albumId),
+                                },
+                              ],
+                              group.albumTitle,
+                            );
+                          }}
+                          headerRight={
+                            <>
                               {group.suspectCount > 0 && (
                                 <Badge tone="err" icon="warning">
                                   {group.suspectCount} Suspect
@@ -1760,215 +1882,9 @@ export function ShelfPage({
                                   {albumActionLabel}
                                 </Button>
                               )}
-
-                              <button
-                                type="button"
-                                aria-expanded={isExpanded}
-                                aria-label={isExpanded ? 'Collapse album tracks' : 'Expand album tracks'}
-                                data-pd-tooltip={isExpanded ? 'Collapse tracks' : 'Expand tracks'}
-                                onClick={toggleExpand}
-                                style={{
-                                  width: 'var(--pd-h-sm)',
-                                  height: 'var(--pd-h-sm)',
-                                  borderRadius: 'var(--r-pill)',
-                                }}
-                                className="pd-press inline-flex shrink-0 cursor-pointer items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)]"
-                              >
-                                <Icon
-                                  name="expand_more"
-                                  size={18}
-                                  className={`transition-transform duration-200 ${
-                                    isExpanded ? 'rotate-0' : '-rotate-90'
-                                  }`}
-                                />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Smooth Grid-Row Accordion (honors Reduce Motion via --pd-dur-decel) */}
-                          <div
-                            style={{
-                              transition:
-                                'grid-template-rows var(--pd-dur-decel) var(--pd-ease-decel)',
-                            }}
-                            className={`grid ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
-                          >
-                            <div className="overflow-hidden">
-                              <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
-                              <div className="px-2 py-1.5">
-                                {group.items.map((item, idx) => {
-                                  const tr = item.track;
-                                  const rawJob = findJobForTrack(jobs, {
-                                    replaceLocalTrackId: tr.id,
-                                    artist: tr.artist_name,
-                                    track: tr.title,
-                                  });
-                                  const job =
-                                    rawJob &&
-                                    (rawJob.status !== 'completed' ||
-                                      rawJob.replace_local_track_id === tr.id)
-                                      ? rawJob
-                                      : undefined;
-                                  const isReplacementCompleted = job?.status === 'completed';
-                                  const tKey = trackOptimisticKey({
-                                    replaceLocalTrackId: tr.id,
-                                    artist: tr.artist_name,
-                                    track: tr.title,
-                                  });
-                                  const specSuffix =
-                                    studioTelemetry && item.kind === 'suspect' && tr.bit_depth && tr.sample_rate
-                                      ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
-                                      : studioTelemetry && item.kind === 'lossy' && tr.codec
-                                        ? ` · ${tr.codec.toUpperCase()}${tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''}`
-                                        : '';
-
-                                  return (
-                                    <div key={tr.id}>
-                                      {idx > 0 && (
-                                        <div
-                                          aria-hidden="true"
-                                          className="mx-3 h-px bg-[var(--pd-hairline)]"
-                                        />
-                                      )}
-                                      <div
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={() => openMasteringCertForItem(item)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            openMasteringCertForItem(item);
-                                          }
-                                        }}
-                                        onContextMenu={(e) => {
-                                          pdOpenCrateContextMenu(
-                                            e,
-                                            [
-                                              {
-                                                label: 'Mastering Certificate',
-                                                icon: 'graphic_eq',
-                                                onSelect: () => openMasteringCertForItem(item),
-                                              },
-                                              {
-                                                label:
-                                                  item.kind === 'suspect'
-                                                    ? 'Replace Track'
-                                                    : 'Upgrade to Lossless',
-                                                icon:
-                                                  item.kind === 'suspect'
-                                                    ? 'swap_horiz'
-                                                    : 'upgrade',
-                                                onSelect: () =>
-                                                  enqueueMut.mutate({
-                                                    items: [
-                                                      toUpgradeInput(
-                                                        tr,
-                                                        settings?.manual_source_selection ?? false,
-                                                      ),
-                                                    ],
-                                                    openPickerIfManual: true,
-                                                  }),
-                                              },
-                                              {
-                                                label: 'Manual Peer Pick…',
-                                                icon: 'tune',
-                                                onSelect: () =>
-                                                  enqueueMut.mutate({
-                                                    items: [toUpgradeInput(tr, true)],
-                                                    openPickerIfManual: true,
-                                                  }),
-                                              },
-                                              {
-                                                label: 'Open Album',
-                                                icon: 'album',
-                                                onSelect: () => onOpenLocalAlbum(tr.album_id),
-                                              },
-                                              { type: 'separator' },
-                                              {
-                                                label: 'Mark as Verified / Dismiss',
-                                                icon: 'check_circle',
-                                                onSelect: () => {
-                                                  dismissMasteringTrack(tr.id);
-                                                  pushToast({
-                                                    title: 'Marked as verified',
-                                                    subtitle: `${tr.artist_name} — ${tr.title}`,
-                                                  });
-                                                },
-                                              },
-                                            ],
-                                            tr.title,
-                                          );
-                                        }}
-                                        style={{ borderRadius: 'var(--r-md)' }}
-                                        className="flex min-h-[54px] cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/55"
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onOpenLocalAlbum(tr.album_id);
-                                          }}
-                                          data-pd-tooltip={`Open ${tr.album_title}`}
-                                          className="pd-press h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-[var(--r-sm)] bg-[var(--pd-surface-3)]"
-                                        >
-                                          <PdCoverImage
-                                            src={mediaUrl(
-                                              `/api/v1/artwork/album/${tr.album_id}?size=160`,
-                                            )}
-                                            alt={tr.album_title}
-                                            radius="sm"
-                                            className="h-9 w-9 object-cover"
-                                          />
-                                        </button>
-
-                                        <div className="min-w-0 flex-1">
-                                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                            {tr.title}
-                                          </p>
-                                          <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                            {tr.artist_name} · {tr.album_title}
-                                          </p>
-                                        </div>
-
-                                        <div
-                                          className="flex shrink-0 items-center justify-end gap-2.5"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          {!isReplacementCompleted && (
-                                            <Badge
-                                              tone={item.kind === 'suspect' ? 'err' : 'warn'}
-                                              icon={item.kind === 'suspect' ? 'warning' : 'upgrade'}
-                                            >
-                                              {item.kind === 'suspect' ? 'Suspect' : 'Lossy'}
-                                              {specSuffix}
-                                            </Badge>
-                                          )}
-                                          <MasteringRowAction
-                                            kind={item.kind}
-                                            job={job}
-                                            optimisticQueued={!!optimisticKeys[tKey]}
-                                            onInspectCert={() => openMasteringCertForItem(item)}
-                                            onAction={() =>
-                                              enqueueMut.mutate({
-                                                items: [
-                                                  toUpgradeInput(
-                                                    tr,
-                                                    settings?.manual_source_selection ?? false,
-                                                  ),
-                                                ],
-                                                openPickerIfManual: true,
-                                              })
-                                            }
-                                          />
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        </Card>
+                            </>
+                          }
+                        />
                       );
                     })}
                   </div>

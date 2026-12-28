@@ -3,11 +3,19 @@ export interface ChangelogSection {
   items: string[];
 }
 
+export interface ChangelogHighlight {
+  icon: string;
+  tone?: 'accent' | 'ok' | 'warn' | 'hires';
+  title: string;
+  description: string;
+}
+
 export interface ChangelogRelease {
   version: string;
   date: string;
   headline: string;
   summary: string;
+  highlights?: ChangelogHighlight[];
   sections: ChangelogSection[];
 }
 
@@ -18,6 +26,36 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     headline: 'Instant Discographies, Fix Match Overrides, Noctis Bridge & Linux Tray Fix',
     summary:
       'Delivers a much faster SQLite SWR discography engine, 1-click Fix Match and Apple Music Link overrides, the local Noctis Bridge API with the native C# Noctis Companion Plugin, portaled dialogs, and the Ubuntu GNOME tray menu fix.',
+    highlights: [
+      {
+        icon: 'bolt',
+        tone: 'ok',
+        title: 'Instant discography loading',
+        description:
+          'Single-shot lookups, persistent provider maps, and SQLite SWR caching open artist catalogs immediately.',
+      },
+      {
+        icon: 'link',
+        tone: 'accent',
+        title: '1-click Fix Match & Apple Music links',
+        description:
+          'Pin the exact artist or album match from any menu so metadata and live artwork stay locked across rescans.',
+      },
+      {
+        icon: 'hub',
+        tone: 'hires',
+        title: 'Local Noctis Bridge & companion plugin',
+        description:
+          'Sync live imports, artwork, and playback telemetry directly with Noctis over the local bridge API.',
+      },
+      {
+        icon: 'layers',
+        tone: 'warn',
+        title: 'Portaled dialogs & GNOME tray fix',
+        description:
+          'All modals center cleanly above the Mini Player, and Linux trays now use Tauri’s native ksni backend.',
+      },
+    ],
     sections: [
       {
         category: 'Speed & Engine',
@@ -47,6 +85,29 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     headline: 'Animated Covers, Full-Pane Now Playing, Live Watcher & Transfer Resilience',
     summary:
       'Brings animated Apple Music album covers and artist video banners, a true full-pane Desktop Now Playing experience, live filesystem watching, per-peer serialized Soulseek transfers, reliable 30s catalog previews, two-way Phone <-> PC Connect, and a redesigned Mastering workflow.',
+    highlights: [
+      {
+        icon: 'motion_photos_on',
+        tone: 'hires',
+        title: 'Animated covers & artist banners',
+        description:
+          'Apple Music animated artwork and full-bleed artist motion headers bring your collection to life.',
+      },
+      {
+        icon: 'album',
+        tone: 'accent',
+        title: 'Full-pane Desktop Now Playing',
+        description:
+          'Ambient cover lighting, centered transport controls, and a collapsible Up Next queue.',
+      },
+      {
+        icon: 'sync',
+        tone: 'ok',
+        title: 'Live watcher & resilient transfers',
+        description:
+          'Instant filesystem indexing paired with per-peer serialized Soulseek lanes and smart failover.',
+      },
+    ],
     sections: [
       {
         category: 'New',

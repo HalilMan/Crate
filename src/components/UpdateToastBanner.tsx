@@ -3,6 +3,16 @@ import { Button, Icon, IconButton } from '../ui';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
 
+function openExternalUpdateUrl(url: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 export function UpdateToastBanner({
   onViewUpdate,
   mobile = false,
@@ -41,10 +51,34 @@ export function UpdateToastBanner({
     return null;
   }
 
+  const directMobileUrl = mobile ? androidUpdate?.apkUrl || androidUpdate?.releaseUrl || null : null;
+
+  const triggerPrimaryAction = () => {
+    setDismissedForSession(true);
+    if (directMobileUrl) {
+      openExternalUpdateUrl(directMobileUrl);
+      return;
+    }
+    onViewUpdate();
+  };
+
   return (
     <div
+      role={directMobileUrl ? 'button' : undefined}
+      tabIndex={directMobileUrl ? 0 : undefined}
+      onClick={directMobileUrl ? triggerPrimaryAction : undefined}
+      onKeyDown={
+        directMobileUrl
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                triggerPrimaryAction();
+              }
+            }
+          : undefined
+      }
       style={{
-        borderRadius: 'var(--r-xl)',
+        borderRadius: 'var(--r-lg)',
         ...(mobile
           ? {
               bottom:
@@ -56,7 +90,7 @@ export function UpdateToastBanner({
       }}
       className={
         mobile
-          ? 'pd-glass pd-pop-in fixed z-[85] mx-auto max-w-lg p-4'
+          ? 'pd-glass pd-pop-in fixed z-[85] mx-auto max-w-lg cursor-pointer p-4'
           : 'pd-glass pd-pop-in fixed bottom-20 left-4 right-4 z-[85] mx-auto max-w-sm p-4 md:bottom-5 md:left-auto md:right-5 md:mx-0 md:w-[340px]'
       }
     >
@@ -70,7 +104,7 @@ export function UpdateToastBanner({
             }}
             className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center"
           >
-            <Icon name="upgrade" size={18} filled />
+            <Icon name={directMobileUrl ? 'download' : 'upgrade'} size={18} filled />
           </div>
           <div className="min-w-0">
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
@@ -81,7 +115,9 @@ export function UpdateToastBanner({
               available
             </p>
             <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-              Install when ready — restarts cleanly without losing your queue.
+              {directMobileUrl
+                ? 'Tap to download the Android APK directly.'
+                : 'Install when ready — restarts cleanly without losing your queue.'}
             </p>
           </div>
         </div>
@@ -91,11 +127,17 @@ export function UpdateToastBanner({
           icon="close"
           label="Close update notice"
           pill
-          onClick={() => setDismissedForSession(true)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDismissedForSession(true);
+          }}
         />
       </div>
 
-      <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+      <div
+        className="mt-3.5 flex flex-wrap items-center justify-end gap-2"
+        onClick={(e) => e.stopPropagation()}
+      >
         <Button
           size="sm"
           variant="ghost"
@@ -109,12 +151,10 @@ export function UpdateToastBanner({
         <Button
           size="sm"
           variant="primary"
-          onClick={() => {
-            setDismissedForSession(true);
-            onViewUpdate();
-          }}
+          icon={directMobileUrl ? 'download' : undefined}
+          onClick={triggerPrimaryAction}
         >
-          View &amp; Install
+          {directMobileUrl ? 'Install' : 'View & Install'}
         </Button>
       </div>
     </div>
