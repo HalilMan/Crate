@@ -2,8 +2,8 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.2.0`** (v2.0.0 P1D redesign + v2.0.1 Windows ICO & tooltip polish + v2.0.2 narrow-width UI, Artist Follow & calm Downloads polish + v2.0.3 unified Artist discographies, Artwork Lightbox & persistent catalog cache + v2.1.0 Platter 1 Adaptive Android overhaul, live adaptive icons, cover-extracted Highlights & catalog reliability fixes + v2.1.1 Android splash/actionbar & adaptive icon safe-zone fix + v2.2.0 animated covers, full-pane Now Playing, live watcher & transfer resilience)
-> Release Prep: **`v2.3.0`** (fast discography engine, Fix Match overrides, local Noctis Bridge API + `Noctis.Plugins.Crate` v1.0.0, portaled modals/sheets, Linux `linux-ksni` tray fix #1)
+> Shipped Baseline: **`v2.3.0`** (v2.0.0 P1D redesign + v2.0.1 Windows ICO & tooltip polish + v2.0.2 narrow-width UI, Artist Follow & calm Downloads polish + v2.0.3 unified Artist discographies, Artwork Lightbox & persistent catalog cache + v2.1.0 Platter 1 Adaptive Android overhaul, live adaptive icons, cover-extracted Highlights & catalog reliability fixes + v2.1.1 Android splash/actionbar & adaptive icon safe-zone fix + v2.2.0 animated covers, full-pane Now Playing, live watcher & transfer resilience + v2.3.0 fast discography engine, Fix Match overrides, Noctis Bridge API & Linux ksni tray fix)
+> Release Prep: **`v2.4.0`** (sub-150ms streaming NDJSON search & typo tolerance, separated 16px rounded panels desktop shell, unified album groups across Downloads/Mastering/Wanted, Platter primitives, Beets-style canonical dedup, ListenBrainz similar artists, Apple WebPlayKid fast path, 1-tap Mobile update, redesigned What's New card)
 
 ---
 

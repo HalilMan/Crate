@@ -21,6 +21,66 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.4.0',
+    date: 'December 2026',
+    headline: 'Sub-150ms Streaming Search, Rounded Panels Shell, Unified Groups & Platter Primitives',
+    summary:
+      'Brings progressive Axum NDJSON search with FTS5 trigram and Levenshtein typo tolerance, a separated 16px rounded panels desktop shell with a 44px borderless topbar, unified album groups across Downloads, Mastering, and Wanted, and polished Platter primitives with smarter discovery.',
+    highlights: [
+      {
+        icon: 'bolt',
+        tone: 'ok',
+        title: 'Sub-150ms Streaming Search & Typo Tolerance',
+        description:
+          'Axum NDJSON progressive search, SQLite FTS5 trigram + Levenshtein typo matching, Singleflight coalescing, and direct Spotify/Apple Music/Deezer URL pasting.',
+      },
+      {
+        icon: 'dashboard',
+        tone: 'accent',
+        title: 'Separated Rounded Panels Desktop Shell',
+        description:
+          'Clean 44px borderless topbar, 16px rounded Sidebar, Main, and Up Next panels, single-row Up Next header, and narrow-window slide-over drawer.',
+      },
+      {
+        icon: 'layers',
+        tone: 'hires',
+        title: 'Unified Groups Across Downloads, Mastering & Wanted',
+        description:
+          'Shared album group layout with aligned covers, cover-hover expand chevrons, dense Compact Grouped mode, M3E Library Health bar, and persistent view/collapse state.',
+      },
+      {
+        icon: 'auto_awesome',
+        tone: 'warn',
+        title: 'Platter Primitives & Smarter Discovery',
+        description:
+          'True sliding Segmented pills, B1 center-pop icons, hover-only connected Volume pill, Beets-style canonical release deduplication, ListenBrainz similar artists, Apple WebPlayKid fast path, 1-tap Mobile update, and sleek What\'s New card.',
+      },
+    ],
+    sections: [
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Axum NDJSON progressive search with SQLite FTS5 trigram + Levenshtein typo matching, Singleflight coalescing, and direct Spotify/Apple Music/Deezer URL pasting',
+          'Beets-style canonical release deduplication, ListenBrainz similar artists, and Apple WebPlayKid fast path',
+        ],
+      },
+      {
+        category: 'Design',
+        items: [
+          'Clean 44px borderless topbar, 16px rounded Sidebar, Main, and Up Next panels, single-row Up Next header, and narrow-window slide-over drawer',
+          'Unified album group layout across Downloads, Mastering, and Wanted with aligned covers, cover-hover expand chevrons, dense Compact Grouped mode, M3E Library Health bar, and persistent view/collapse state',
+          'True sliding Segmented pills, B1 center-pop icons, hover-only connected Volume pill, and sleek What\'s New card',
+        ],
+      },
+      {
+        category: 'New',
+        items: [
+          '1-tap Mobile update flow inside the Android companion',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.3.0',
     date: 'December 2026',
     headline: 'Instant Discographies, Fix Match Overrides, Noctis Bridge & Linux Tray Fix',
