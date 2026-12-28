@@ -7,6 +7,7 @@ import {
 import type {
   AlbumPairsResponse,
   AppSettings,
+  ArtistStreamChunk,
   AuditSummary,
   CatalogAlbumDetail,
   CatalogArtistDetail,
@@ -284,9 +285,9 @@ export const api = {
   streamCatalogSearch: async (
     q: string,
     onChunk: (chunk: SearchStreamChunk) => void,
-    opts?: { signal?: AbortSignal; refresh?: boolean },
+    opts?: { signal?: AbortSignal; refresh?: boolean; localOnly?: boolean },
   ): Promise<CatalogSearchResponse | null> => {
-    const path = `/api/v1/catalog/search/stream?q=${encodeURIComponent(q)}${opts?.refresh ? '&refresh=true' : ''}`;
+    const path = `/api/v1/catalog/search/stream?q=${encodeURIComponent(q)}${opts?.refresh ? '&refresh=true' : ''}${opts?.localOnly ? '&local_only=true' : ''}`;
     const res = await fetch(apiUrl(path), {
       headers: {
         ...getAuthHeaders(),
@@ -392,6 +393,98 @@ export const api = {
     apiFetch<CatalogArtistDetail>(
       `/api/v1/catalog/artist/${encodeURIComponent(provider)}/${encodeURIComponent(id)}?include_extras=${includeExtras}${refresh ? '&refresh=true' : ''}`,
     ),
+  streamCatalogArtist: async (
+    provider: string,
+    id: string,
+    onChunk: (chunk: ArtistStreamChunk) => void,
+    opts?: { signal?: AbortSignal; refresh?: boolean },
+  ): Promise<CatalogArtistDetail> => {
+    const path = `/api/v1/catalog/artist/${encodeURIComponent(provider)}/${encodeURIComponent(id)}/stream${opts?.refresh ? '?refresh=true' : ''}`;
+    let res: Response;
+    try {
+      res = await fetch(apiUrl(path), {
+        headers: {
+          ...getAuthHeaders(),
+          Accept: 'application/x-ndjson',
+        },
+        signal: opts?.signal,
+        cache: 'no-store',
+      });
+    } catch (err) {
+      if (opts?.signal?.aborted) throw err;
+      return api.getCatalogArtist(provider, id, true, opts?.refresh ?? false);
+    }
+
+    if (res.status === 401) {
+      useConnectionStore.getState().setAuthError(true);
+    }
+    if (!res.ok) {
+      if (opts?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      return api.getCatalogArtist(provider, id, true, opts?.refresh ?? false);
+    }
+
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('ndjson') && !contentType.includes('json')) {
+      const fallback = await api.getCatalogArtist(provider, id, true, opts?.refresh ?? false);
+      onChunk({ stage: 'merged', detail: fallback, done: true, elapsed_ms: 0 });
+      return fallback;
+    }
+
+    let latest: CatalogArtistDetail | null = null;
+    let streamError: string | null = null;
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const chunk = JSON.parse(trimmed) as ArtistStreamChunk;
+        if (chunk.detail) {
+          latest = chunk.detail;
+        }
+        if (chunk.error) {
+          streamError = chunk.error;
+        }
+        onChunk(chunk);
+      } catch {
+        // ignore malformed partial line
+      }
+    };
+
+    if (!res.body) {
+      const text = await res.text();
+      for (const line of text.split('\n')) {
+        processLine(line);
+      }
+    } else {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            processLine(line);
+            nl = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processLine(buffer);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    if (latest) return latest;
+    if (streamError) throw new Error(streamError);
+    if (opts?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return api.getCatalogArtist(provider, id, true, opts?.refresh ?? false);
+  },
   getCatalogAlbum: (
     provider: string,
     id: string,

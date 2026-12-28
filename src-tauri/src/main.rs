@@ -61,6 +61,8 @@ fn start_backend_services(
 
     // Quiet non-blocking boot pre-warm for Deezer & iTunes TLS/HTTP/2 pools
     state.catalog.spawn_boot_prewarm();
+    state.catalog.spawn_local_lookup_invalidator();
+    state.catalog.spawn_idle_artist_prewarmer();
 
     rt.spawn({
         let db = db.clone();
@@ -69,6 +71,7 @@ fn start_backend_services(
         let catalog = state.catalog.clone();
         async move {
             if scan_library(db, cfg, events).await.is_ok() {
+                catalog.invalidate_local_lookup();
                 catalog.refresh_explore_in_background();
             }
         }

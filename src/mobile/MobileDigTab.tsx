@@ -487,7 +487,7 @@ export function MobileDigTab({
     query: input,
     enabled: effectiveMode === 'catalog' && (isOnline || isOffline),
     isOffline,
-    debounceMs: 150,
+    debounceMs: 80,
     submitNonce,
   });
 

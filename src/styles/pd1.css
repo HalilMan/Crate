@@ -1376,3 +1376,14 @@ video::-webkit-media-controls-overlay-play-button {
   display: none !important;
   -webkit-appearance: none;
 }
+
+/* Off-screen paint/layout skipping for large discography & library grids/lists */
+.pd-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+.pd-cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}

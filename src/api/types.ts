@@ -263,6 +263,14 @@ export interface CatalogArtistDetail {
   extras: CatalogAlbumResult[];
 }
 
+export interface ArtistStreamChunk {
+  stage: 'cache' | 'local' | 'deezer' | 'itunes' | 'merged' | 'error' | string;
+  detail?: CatalogArtistDetail | null;
+  error?: string | null;
+  done: boolean;
+  elapsed_ms: number;
+}
+
 export interface MissingTrackItem {
   catalog_track_id: string;
   catalog_album_id: string;

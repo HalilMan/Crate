@@ -486,6 +486,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::catalog::get_catalog_artist),
         )
         .route(
+            "/api/v1/catalog/artist/{provider}/{id}/stream",
+            get(routes::catalog::get_catalog_artist_stream),
+        )
+        .route(
             "/api/v1/catalog/album/{provider}/{id}",
             get(routes::catalog::get_catalog_album),
         )

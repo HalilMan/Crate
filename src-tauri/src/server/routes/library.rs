@@ -364,6 +364,7 @@ pub async fn patch_artist(
             Ok(artist)
         })
         .await?;
+    st.catalog.invalidate_local_lookup();
     Ok(Json(artist))
 }
 
@@ -525,6 +526,7 @@ pub async fn follow_catalog_artist(
             Ok(artist)
         })
         .await?;
+    st.catalog.invalidate_local_lookup();
     Ok(Json(artist))
 }
 
@@ -962,6 +964,7 @@ pub async fn patch_album(
             Ok(())
         })
         .await?;
+    st.catalog.invalidate_local_lookup();
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -1063,6 +1066,7 @@ pub async fn add_album_pair(
             load_album_pairs_payload(conn, id)
         })
         .await?;
+    st.catalog.invalidate_local_lookup();
     Ok(Json(serde_json::json!({ "pairs": pairs, "candidates": candidates })))
 }
 
@@ -1077,6 +1081,7 @@ pub async fn remove_album_pair(
             load_album_pairs_payload(conn, id)
         })
         .await?;
+    st.catalog.invalidate_local_lookup();
     Ok(Json(serde_json::json!({ "pairs": pairs, "candidates": candidates })))
 }
 

@@ -3,8 +3,8 @@ use crate::catalog::preview::{
     resolve_track_preview, ResolvePreviewRequest, ResolvePreviewResponse,
 };
 use crate::catalog::{
-    encode_ndjson_line, CatalogAlbumDetail, CatalogArtistDetail, CatalogSearchResponse,
-    ExploreResponse, HomeRecommendationsResponse,
+    encode_artist_ndjson_line, encode_ndjson_line, CatalogAlbumDetail, CatalogArtistDetail,
+    CatalogSearchResponse, ExploreResponse, HomeRecommendationsResponse,
 };
 use crate::config::media_cache_dir;
 use crate::db::provider_map::{
@@ -39,6 +39,7 @@ pub async fn import_playlist(
 pub struct SearchQuery {
     pub q: String,
     pub refresh: Option<bool>,
+    pub local_only: Option<bool>,
 }
 
 pub async fn search_catalog(
@@ -56,9 +57,11 @@ pub async fn search_catalog_stream(
     State(st): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> Response {
-    let rx = st
-        .catalog
-        .stream_search(query.q, query.refresh.unwrap_or(false));
+    let rx = st.catalog.stream_search_with_options(
+        query.q,
+        query.refresh.unwrap_or(false),
+        query.local_only.unwrap_or(false),
+    );
     let body_stream = stream::unfold(rx, |mut rx| async move {
         let chunk = rx.recv().await?;
         let line = encode_ndjson_line(&chunk).unwrap_or_else(|_| "{\"done\":true}\n".to_string());
@@ -111,6 +114,35 @@ pub async fn get_catalog_artist(
         .artist_detail_with_refresh(&provider, &id, q.refresh.unwrap_or(false))
         .await?;
     Ok(Json(res))
+}
+
+pub async fn get_catalog_artist_stream(
+    State(st): State<AppState>,
+    Path((provider, id)): Path<(String, String)>,
+    Query(q): Query<RefreshQuery>,
+) -> Response {
+    let rx = st
+        .catalog
+        .stream_artist_detail(provider, id, q.refresh.unwrap_or(false));
+    let body_stream = stream::unfold(rx, |mut rx| async move {
+        let chunk = rx.recv().await?;
+        let line =
+            encode_artist_ndjson_line(&chunk).unwrap_or_else(|_| "{\"done\":true}\n".to_string());
+        Some((Ok::<String, std::convert::Infallible>(line), rx))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+        )
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, no-transform"),
+        )
+        .header("x-accel-buffering", HeaderValue::from_static("no"))
+        .body(Body::from_stream(body_stream))
+        .unwrap()
 }
 
 #[derive(Deserialize)]

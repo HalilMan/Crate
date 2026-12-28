@@ -6,13 +6,21 @@ import { isNativeMobile } from '../state/connection';
 
 const HOVER_PREFETCH_DELAY_MS = 150;
 const CATALOG_ARTIST_STALE_MS = 30 * 60 * 1000;
+const CATALOG_ALBUM_STALE_MS = 30 * 60 * 1000;
 const LOCAL_ARTIST_STALE_MS = 2 * 60 * 1000;
+const LOCAL_ALBUM_STALE_MS = 2 * 60 * 1000;
 
 export interface ArtistPrefetchTarget {
   provider?: string | null;
   catalogId?: string | null;
   localArtistId?: number | null;
   artistName?: string | null;
+}
+
+export interface AlbumPrefetchTarget {
+  provider?: string | null;
+  catalogId?: string | null;
+  localAlbumId?: number | null;
 }
 
 function isDesktopFinePointer(): boolean {
@@ -40,6 +48,114 @@ export function useArtistPrefetch() {
 
   useEffect(() => cancelPrefetch, [cancelPrefetch]);
 
+  const runArtistPrefetch = useCallback(
+    (target: ArtistPrefetchTarget) => {
+      const provider = target.provider?.trim() || null;
+      const catalogId = target.catalogId?.trim() || null;
+      const localArtistId = target.localArtistId ?? null;
+      const artistName = target.artistName?.trim() || null;
+
+      if (!provider && !catalogId && !localArtistId) return;
+
+      if (localArtistId) {
+        void qc.prefetchQuery({
+          queryKey: ['library', 'artist', localArtistId],
+          queryFn: () => api.getArtistDetail(localArtistId),
+          staleTime: LOCAL_ARTIST_STALE_MS,
+        });
+      }
+
+      if (provider && catalogId) {
+        const normProvider = provider.toLowerCase();
+        const normId = catalogId.toLowerCase();
+        const queryKey = ['catalog', 'artist', normProvider, normId] as const;
+        void qc.prefetchQuery({
+          queryKey,
+          queryFn: ({ signal }) =>
+            api.streamCatalogArtist(
+              provider,
+              catalogId,
+              (chunk) => {
+                if (chunk.detail && !signal?.aborted) {
+                  qc.setQueryData(queryKey, chunk.detail);
+                }
+              },
+              { signal },
+            ),
+          staleTime: CATALOG_ARTIST_STALE_MS,
+        });
+        return;
+      }
+
+      if (localArtistId && artistName) {
+        void qc
+          .fetchQuery({
+            queryKey: ['catalog', 'resolve-artist', localArtistId, artistName.toLowerCase()],
+            queryFn: () => api.resolveCatalogArtistByName(artistName, localArtistId),
+            staleTime: 10 * 60 * 1000,
+          })
+          .then((match) => {
+            if (!match?.provider || !match?.id) return;
+            const normProvider = match.provider.trim().toLowerCase();
+            const normId = match.id.trim().toLowerCase();
+            const queryKey = ['catalog', 'artist', normProvider, normId] as const;
+            return qc.prefetchQuery({
+              queryKey,
+              queryFn: ({ signal }) =>
+                api.streamCatalogArtist(
+                  match.provider,
+                  match.id,
+                  (chunk) => {
+                    if (chunk.detail && !signal?.aborted) {
+                      qc.setQueryData(queryKey, chunk.detail);
+                    }
+                  },
+                  { signal },
+                ),
+              staleTime: CATALOG_ARTIST_STALE_MS,
+            });
+          })
+          .catch(() => {
+            // Silent prefetch: ignore background resolution errors
+          });
+      }
+    },
+    [qc],
+  );
+
+  const prefetchNow = useCallback(
+    (target: ArtistPrefetchTarget) => {
+      cancelPrefetch();
+      runArtistPrefetch(target);
+    },
+    [cancelPrefetch, runArtistPrefetch],
+  );
+
+  const prefetchAlbumNow = useCallback(
+    (target: AlbumPrefetchTarget) => {
+      const provider = target.provider?.trim() || null;
+      const catalogId = target.catalogId?.trim() || null;
+      const localAlbumId = target.localAlbumId ?? null;
+
+      if (localAlbumId) {
+        void qc.prefetchQuery({
+          queryKey: ['library', 'album', localAlbumId],
+          queryFn: () => api.getAlbumDetail(localAlbumId),
+          staleTime: LOCAL_ALBUM_STALE_MS,
+        });
+      }
+
+      if (provider && catalogId) {
+        void qc.prefetchQuery({
+          queryKey: ['catalog', 'album', provider, catalogId, localAlbumId],
+          queryFn: () => api.getCatalogAlbum(provider, catalogId, localAlbumId),
+          staleTime: CATALOG_ALBUM_STALE_MS,
+        });
+      }
+    },
+    [qc],
+  );
+
   const schedulePrefetch = useCallback(
     (target: ArtistPrefetchTarget) => {
       if (!isDesktopFinePointer()) return;
@@ -48,67 +164,43 @@ export function useArtistPrefetch() {
       const provider = target.provider?.trim() || null;
       const catalogId = target.catalogId?.trim() || null;
       const localArtistId = target.localArtistId ?? null;
-      const artistName = target.artistName?.trim() || null;
 
       if (!provider && !catalogId && !localArtistId) return;
 
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-
-        if (localArtistId) {
-          void qc.prefetchQuery({
-            queryKey: ['library', 'artist', localArtistId],
-            queryFn: () => api.getArtistDetail(localArtistId),
-            staleTime: LOCAL_ARTIST_STALE_MS,
-          });
-        }
-
-        if (provider && catalogId) {
-          const normProvider = provider.toLowerCase();
-          const normId = catalogId.toLowerCase();
-          void qc.prefetchQuery({
-            queryKey: ['catalog', 'artist', normProvider, normId],
-            queryFn: () => api.getCatalogArtist(provider, catalogId, true),
-            staleTime: CATALOG_ARTIST_STALE_MS,
-          });
-          return;
-        }
-
-        if (localArtistId && artistName) {
-          void qc
-            .fetchQuery({
-              queryKey: ['catalog', 'resolve-artist', localArtistId, artistName.toLowerCase()],
-              queryFn: () => api.resolveCatalogArtistByName(artistName, localArtistId),
-              staleTime: 10 * 60 * 1000,
-            })
-            .then((match) => {
-              if (!match?.provider || !match?.id) return;
-              const normProvider = match.provider.trim().toLowerCase();
-              const normId = match.id.trim().toLowerCase();
-              return qc.prefetchQuery({
-                queryKey: ['catalog', 'artist', normProvider, normId],
-                queryFn: () => api.getCatalogArtist(match.provider, match.id, true),
-                staleTime: CATALOG_ARTIST_STALE_MS,
-              });
-            })
-            .catch(() => {
-              // Silent prefetch: ignore background resolution errors
-            });
-        }
+        runArtistPrefetch(target);
       }, HOVER_PREFETCH_DELAY_MS);
     },
-    [qc, cancelPrefetch],
+    [cancelPrefetch, runArtistPrefetch],
   );
 
   const getHoverHandlers = useCallback(
     (target: ArtistPrefetchTarget) => ({
       onMouseEnter: () => schedulePrefetch(target),
       onMouseLeave: cancelPrefetch,
+      onPointerDown: () => prefetchNow(target),
+      onTouchStart: () => prefetchNow(target),
     }),
-    [schedulePrefetch, cancelPrefetch],
+    [schedulePrefetch, cancelPrefetch, prefetchNow],
   );
 
-  return { schedulePrefetch, cancelPrefetch, getHoverHandlers };
+  const getAlbumPrefetchHandlers = useCallback(
+    (target: AlbumPrefetchTarget) => ({
+      onPointerDown: () => prefetchAlbumNow(target),
+      onTouchStart: () => prefetchAlbumNow(target),
+    }),
+    [prefetchAlbumNow],
+  );
+
+  return {
+    schedulePrefetch,
+    prefetchNow,
+    prefetchAlbumNow,
+    cancelPrefetch,
+    getHoverHandlers,
+    getAlbumPrefetchHandlers,
+  };
 }
 
 /**

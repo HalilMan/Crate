@@ -235,7 +235,7 @@ export function DigPage({
   } = useStreamingCatalogSearch({
     query: input,
     enabled: sourceMode === 'catalog',
-    debounceMs: 150,
+    debounceMs: 80,
     submitNonce,
   });
 

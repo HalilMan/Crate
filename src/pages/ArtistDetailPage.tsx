@@ -16,7 +16,7 @@ import {
   resolveArtistPortrait,
   stripEditionBaseTitle,
 } from '../lib/releaseNormalize';
-import { useCachedLocalArtistData } from '../lib/useArtistPrefetch';
+import { useArtistPrefetch, useCachedLocalArtistData } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
@@ -170,6 +170,7 @@ export function ArtistDetailPage({
   };
 
   const qc = useQueryClient();
+  const { getAlbumPrefetchHandlers } = useArtistPrefetch();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const cardSize = useUiPrefsStore((s) => s.cardSize);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
@@ -220,14 +221,26 @@ export function ArtistDetailPage({
   const resolvedProvider = directProvider ?? resolvedCatalogMatchQuery.data?.provider;
   const resolvedCatalogId = directCatalogId ?? resolvedCatalogMatchQuery.data?.id;
 
+  const artistQueryKey = [
+    'catalog',
+    'artist',
+    resolvedProvider?.trim().toLowerCase(),
+    resolvedCatalogId?.trim().toLowerCase(),
+  ] as const;
+
   const catalogQuery = useQuery({
-    queryKey: [
-      'catalog',
-      'artist',
-      resolvedProvider?.trim().toLowerCase(),
-      resolvedCatalogId?.trim().toLowerCase(),
-    ],
-    queryFn: () => api.getCatalogArtist(resolvedProvider!, resolvedCatalogId!, true),
+    queryKey: artistQueryKey,
+    queryFn: ({ signal }) =>
+      api.streamCatalogArtist(
+        resolvedProvider!,
+        resolvedCatalogId!,
+        (chunk) => {
+          if (chunk.detail && !signal?.aborted) {
+            qc.setQueryData(artistQueryKey, chunk.detail);
+          }
+        },
+        { signal },
+      ),
     enabled: !!resolvedProvider && !!resolvedCatalogId,
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
@@ -666,10 +679,15 @@ export function ArtistDetailPage({
           <div
             key={rel.key}
             style={{ borderRadius: 'var(--r-xl)' }}
-            className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+            className="pd-cv-card group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
           >
             <button
               type="button"
+              {...getAlbumPrefetchHandlers({
+                provider: cat?.provider,
+                catalogId: cat?.id,
+                localAlbumId: rel.localAlbum?.id,
+              })}
               onClick={() => openRelease(rel)}
               onContextMenu={(e) =>
                 openCrateContextMenu(e, buildReleaseContextMenu(rel), rel.title)

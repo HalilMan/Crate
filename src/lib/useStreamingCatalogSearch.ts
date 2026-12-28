@@ -43,7 +43,7 @@ export function useStreamingCatalogSearch({
   query,
   enabled,
   isOffline = false,
-  debounceMs = 150,
+  debounceMs = 80,
   submitNonce = 0,
 }: {
   query: string;
@@ -58,6 +58,7 @@ export function useStreamingCatalogSearch({
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
   const [error, setError] = useState<Error | null>(null);
 
+  const localAbortRef = useRef<AbortController | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastSubmitNonceRef = useRef<number>(submitNonce);
 
@@ -67,6 +68,8 @@ export function useStreamingCatalogSearch({
     lastSubmitNonceRef.current = submitNonce;
 
     if (!enabled || trimmed.length < 2) {
+      localAbortRef.current?.abort();
+      localAbortRef.current = null;
       abortRef.current?.abort();
       abortRef.current = null;
       setData(null);
@@ -88,6 +91,43 @@ export function useStreamingCatalogSearch({
     const effectiveDelay = isExplicitSubmit || isDirectSearchUrl(trimmed) ? 0 : debounceMs;
 
     let cancelled = false;
+    let remoteArrived = false;
+
+    // Split debounce: 0ms instant local SQLite FTS5 Trigram + Levenshtein search on every keystroke
+    if (!isOffline && effectiveDelay > 0 && !cached) {
+      localAbortRef.current?.abort();
+      const localCtrl = new AbortController();
+      localAbortRef.current = localCtrl;
+      void api
+        .streamCatalogSearch(
+          trimmed,
+          (chunk) => {
+            if (cancelled || localCtrl.signal.aborted || remoteArrived) return;
+            const snap: CatalogSearchResponse = {
+              query: chunk.query ?? trimmed,
+              corrected_query: chunk.corrected_query ?? null,
+              artists: Array.isArray(chunk.artists) ? chunk.artists : [],
+              albums: Array.isArray(chunk.albums) ? chunk.albums : [],
+              tracks: Array.isArray(chunk.tracks) ? chunk.tracks : [],
+              url_intent: chunk.url_intent ?? null,
+            };
+            if (
+              snap.artists.length > 0 ||
+              snap.albums.length > 0 ||
+              snap.tracks.length > 0
+            ) {
+              setData(snap);
+              setStage('local');
+              setElapsedMs(typeof chunk.elapsed_ms === 'number' ? chunk.elapsed_ms : null);
+            }
+          },
+          { signal: localCtrl.signal, localOnly: true },
+        )
+        .catch(() => {
+          // Silent local-preview errors; remote stream handles surfacing errors
+        });
+    }
+
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       abortRef.current?.abort();
@@ -101,6 +141,7 @@ export function useStreamingCatalogSearch({
         void searchPublicCatalogOffline(trimmed)
           .then((res) => {
             if (cancelled || ctrl.signal.aborted) return;
+            remoteArrived = true;
             setData(res);
             setStage('offline');
             writeCached(cacheKey, res);
@@ -121,6 +162,8 @@ export function useStreamingCatalogSearch({
           trimmed,
           (chunk) => {
             if (cancelled || ctrl.signal.aborted) return;
+            remoteArrived = true;
+            localAbortRef.current?.abort();
             const snap: CatalogSearchResponse = {
               query: chunk.query ?? trimmed,
               corrected_query: chunk.corrected_query ?? null,
@@ -160,6 +203,7 @@ export function useStreamingCatalogSearch({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      localAbortRef.current?.abort();
       abortRef.current?.abort();
     };
   }, [query, enabled, isOffline, debounceMs, submitNonce]);

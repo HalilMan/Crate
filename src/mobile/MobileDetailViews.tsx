@@ -20,7 +20,7 @@ import {
   resolveArtistPortrait,
   stripEditionBaseTitle,
 } from '../lib/releaseNormalize';
-import { useCachedLocalArtistData } from '../lib/useArtistPrefetch';
+import { useArtistPrefetch, useCachedLocalArtistData } from '../lib/useArtistPrefetch';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
   findJobForTrack,
@@ -1738,6 +1738,7 @@ export function MobileArtistView({
   onRegisterHeaderAction?: (action: MobileHeaderActionConfig | null) => void;
 }) {
   const qc = useQueryClient();
+  const { getAlbumPrefetchHandlers } = useArtistPrefetch();
   const enqueueMut = useEnqueueDownloads();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const [auditingSongId, setAuditingSongId] = useState<number | null>(null);
@@ -1803,14 +1804,26 @@ export function MobileArtistView({
   const resolvedProvider = directProvider ?? resolvedCatalogMatchQuery.data?.provider;
   const resolvedCatalogId = directCatalogId ?? resolvedCatalogMatchQuery.data?.id;
 
+  const artistQueryKey = [
+    'catalog',
+    'artist',
+    resolvedProvider?.trim().toLowerCase(),
+    resolvedCatalogId?.trim().toLowerCase(),
+  ] as const;
+
   const catalogQuery = useQuery({
-    queryKey: [
-      'catalog',
-      'artist',
-      resolvedProvider?.trim().toLowerCase(),
-      resolvedCatalogId?.trim().toLowerCase(),
-    ],
-    queryFn: () => api.getCatalogArtist(resolvedProvider!, resolvedCatalogId!, true),
+    queryKey: artistQueryKey,
+    queryFn: ({ signal }) =>
+      api.streamCatalogArtist(
+        resolvedProvider!,
+        resolvedCatalogId!,
+        (chunk) => {
+          if (chunk.detail && !signal?.aborted) {
+            qc.setQueryData(artistQueryKey, chunk.detail);
+          }
+        },
+        { signal },
+      ),
     enabled: !!resolvedProvider && !!resolvedCatalogId,
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
@@ -2240,10 +2253,15 @@ export function MobileArtistView({
     return (
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         {items.map((rel) => (
-          <div key={rel.key} className="min-w-0">
+          <div key={rel.key} className="pd-cv-card min-w-0">
             <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
               <button
                 type="button"
+                {...getAlbumPrefetchHandlers({
+                  provider: rel.catalogAlbum?.provider,
+                  catalogId: rel.catalogAlbum?.id,
+                  localAlbumId: rel.localAlbum?.id,
+                })}
                 onClick={() => openRelease(rel)}
                 className="pd-press block h-full w-full text-left"
               >

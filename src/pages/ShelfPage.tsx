@@ -134,7 +134,10 @@ export function ShelfPage({
   onOpenLocalArtist: (id: number, seed?: ArtistDetailSeed) => void;
 }) {
   const qc = useQueryClient();
-  const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
+  const {
+    getHoverHandlers: getArtistHoverHandlers,
+    getAlbumPrefetchHandlers,
+  } = useArtistPrefetch();
   const { scanning, scanProgress } = useRealtimeStore();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -907,6 +910,7 @@ export function ShelfPage({
                     <button
                       key={alb.id}
                       type="button"
+                      {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
                       onClick={() =>
                         onOpenLocalAlbum(alb.id, {
                           title: alb.title,
@@ -975,7 +979,7 @@ export function ShelfPage({
                         )
                       }
                       style={{ borderRadius: 'var(--r-xl)' }}
-                      className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
+                      className="pd-cv-card pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                     >
                       <div
                         style={{ borderRadius: 'var(--r-md)' }}
@@ -1223,7 +1227,7 @@ export function ShelfPage({
                     )
                   }
                   style={{ borderRadius: 'var(--r-xl)' }}
-                  className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
+                  className="pd-cv-card pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                 >
                   <div className="relative aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
                     {(() => {

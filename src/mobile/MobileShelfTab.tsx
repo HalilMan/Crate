@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { resolveArtistPortrait } from '../lib/releaseNormalize';
+import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
@@ -137,6 +138,8 @@ export function MobileShelfTab({
   onOpenCert: (cert: MobileCertPayload) => void;
 }) {
   const qc = useQueryClient();
+  const { getHoverHandlers: getArtistPrefetchHandlers, getAlbumPrefetchHandlers } =
+    useArtistPrefetch();
   const isOnline = useConnectionStore((s) => s.pcStatus === 'online');
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const libraryLayout = useUiPrefsStore((s) => s.libraryLayout);
@@ -618,6 +621,7 @@ export function MobileShelfTab({
                   key={alb.id}
                   type="button"
                   disabled={!isOnline}
+                  {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
                   onClick={() => {
                     if (isOnline) {
                       onOpenLocalAlbum(alb.id, {
@@ -695,6 +699,7 @@ export function MobileShelfTab({
                   key={alb.id}
                   type="button"
                   disabled={!isOnline}
+                  {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
                   onClick={() => {
                     if (isOnline) {
                       onOpenLocalAlbum(alb.id, {
@@ -796,10 +801,16 @@ export function MobileShelfTab({
                   key={ar.id}
                   type="button"
                   disabled={!isOnline}
+                  {...getArtistPrefetchHandlers({
+                    localArtistId: ar.id,
+                    artistName: ar.display_name,
+                    provider: ar.deezer_id ? 'deezer' : ar.itunes_id ? 'itunes' : null,
+                    catalogId: ar.deezer_id ?? ar.itunes_id,
+                  })}
                   onClick={() => {
                     if (isOnline) onOpenLocalArtist(ar.id);
                   }}
-                  className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
+                  className="pd-cv-row pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
                 >
                   {(() => {
                     const portrait = resolveArtistPortrait({
@@ -865,10 +876,16 @@ export function MobileShelfTab({
                   key={ar.id}
                   type="button"
                   disabled={!isOnline}
+                  {...getArtistPrefetchHandlers({
+                    localArtistId: ar.id,
+                    artistName: ar.display_name,
+                    provider: ar.deezer_id ? 'deezer' : ar.itunes_id ? 'itunes' : null,
+                    catalogId: ar.deezer_id ?? ar.itunes_id,
+                  })}
                   onClick={() => {
                     if (isOnline) onOpenLocalArtist(ar.id);
                   }}
-                  className="pd-press flex min-w-0 flex-col items-center text-center disabled:opacity-90"
+                  className="pd-cv-card pd-press flex min-w-0 flex-col items-center text-center disabled:opacity-90"
                 >
                   {(() => {
                     const portrait = resolveArtistPortrait({
