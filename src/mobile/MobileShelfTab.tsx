@@ -885,7 +885,7 @@ export function MobileShelfTab({
                   onClick={() => {
                     if (isOnline) onOpenLocalArtist(ar.id);
                   }}
-                  className="pd-cv-card pd-press flex min-w-0 flex-col items-center text-center disabled:opacity-90"
+                  className="pd-press flex min-w-0 flex-col items-center text-center disabled:opacity-90"
                 >
                   {(() => {
                     const portrait = resolveArtistPortrait({

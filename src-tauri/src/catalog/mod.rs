@@ -249,6 +249,19 @@ pub fn artist_detail_fingerprint(detail: &CatalogArtistDetail) -> String {
             ));
         }
     }
+    parts.push(format!("tt:{}", detail.top_tracks.len()));
+    for t in &detail.top_tracks {
+        parts.push(format!("{}:{}:{:?}", t.provider, t.id, t.local_track_id));
+    }
+    parts.push(format!("ra:{}", detail.related_artists.len()));
+    for a in &detail.related_artists {
+        parts.push(format!(
+            "{}:{}:{:?}",
+            a.provider,
+            a.id,
+            a.image_url.as_deref().unwrap_or("")
+        ));
+    }
     parts.join("|")
 }
 
@@ -288,6 +301,10 @@ pub struct CatalogArtistDetail {
     pub eps: Vec<CatalogAlbumResult>,
     pub singles: Vec<CatalogAlbumResult>,
     pub extras: Vec<CatalogAlbumResult>,
+    #[serde(default)]
+    pub top_tracks: Vec<CatalogTrackResult>,
+    #[serde(default)]
+    pub related_artists: Vec<CatalogArtistResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -606,6 +623,8 @@ pub struct CatalogService {
     sf_url_intent: Singleflight<CatalogSearchResponse>,
     sf_artist_resolve: Singleflight<Vec<CatalogArtistResult>>,
     sf_artist_detail: Singleflight<CatalogArtistDetail>,
+    sf_artist_top_tracks: Singleflight<Vec<CatalogTrackResult>>,
+    sf_artist_related: Singleflight<Vec<CatalogArtistResult>>,
     sf_album_detail: Singleflight<CatalogAlbumDetail>,
 }
 
@@ -663,6 +682,8 @@ impl CatalogService {
             sf_url_intent: Singleflight::new(),
             sf_artist_resolve: Singleflight::new(),
             sf_artist_detail: Singleflight::new(),
+            sf_artist_top_tracks: Singleflight::new(),
+            sf_artist_related: Singleflight::new(),
             sf_album_detail: Singleflight::new(),
         }
     }
@@ -2384,11 +2405,277 @@ impl CatalogService {
                     eps,
                     singles,
                     extras,
+                    top_tracks: Vec::new(),
+                    related_artists: Vec::new(),
                 }))
             })
             .await
             .ok()
             .flatten()
+    }
+
+    async fn fetch_artist_top_tracks_cached(
+        &self,
+        deezer_artist_id: &str,
+        fallback_artist_name: &str,
+    ) -> Vec<CatalogTrackResult> {
+        let did = deezer_artist_id.trim().to_string();
+        if did.is_empty() {
+            return Vec::new();
+        }
+        let cache_key = format!("artist_top_tracks_v1:deezer:{}", norm_cache_segment(&did));
+        if let Some(raw) = self.get_cached(&cache_key).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<CatalogTrackResult>>(&raw) {
+                return parsed;
+            }
+        }
+        let svc = self.clone();
+        let fallback_name = fallback_artist_name.to_string();
+        let ck = cache_key.clone();
+        let did_c = did.clone();
+        self.sf_artist_top_tracks
+            .do_work(&cache_key, move || {
+                let svc = svc.clone();
+                let fallback_name = fallback_name.clone();
+                let ck = ck.clone();
+                let did_c = did_c.clone();
+                async move {
+                    let raw_tracks = tokio::time::timeout(
+                        CATALOG_DEEZER_PARALLEL_TIMEOUT,
+                        svc.deezer.artist_top_tracks(&did_c, 15),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default();
+
+                    let mut seen_ids: HashSet<u64> = HashSet::new();
+                    let mut tracks: Vec<CatalogTrackResult> = Vec::new();
+                    for (idx, tr) in raw_tracks.into_iter().enumerate() {
+                        if !seen_ids.insert(tr.id) {
+                            continue;
+                        }
+                        let primary_artist = tr
+                            .artist
+                            .as_ref()
+                            .map(|a| a.name.clone())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| fallback_name.clone());
+                        let mut artists: Vec<String> = tr
+                            .contributors
+                            .iter()
+                            .map(|c| c.name.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if artists.is_empty() {
+                            artists.push(primary_artist.clone());
+                        }
+                        let album_id = tr
+                            .album
+                            .as_ref()
+                            .map(|a| a.id.to_string())
+                            .unwrap_or_default();
+                        let album_title = tr
+                            .album
+                            .as_ref()
+                            .map(|a| a.title.clone())
+                            .unwrap_or_default();
+                        let cover_url = tr
+                            .album
+                            .as_ref()
+                            .and_then(|a| a.cover_xl.clone().or_else(|| a.cover_big.clone()));
+                        tracks.push(CatalogTrackResult {
+                            provider: "deezer".to_string(),
+                            id: tr.id.to_string(),
+                            title: tr.title,
+                            artist_name: primary_artist,
+                            artists,
+                            album_id,
+                            album_title,
+                            cover_url,
+                            duration_ms: tr.duration.unwrap_or(0).max(0) * 1000,
+                            track_number: tr.track_position.unwrap_or((idx + 1) as i64),
+                            disc_number: tr.disk_number.unwrap_or(1),
+                            isrc: tr.isrc,
+                            preview_url: tr.preview.filter(|p| !p.trim().is_empty()),
+                            explicit: tr.explicit_lyrics.unwrap_or(false),
+                            local_track_id: None,
+                            local_quality_tier: None,
+                            local_codec: None,
+                            shared_from_album_id: None,
+                            shared_from_album_title: None,
+                        });
+                        if tracks.len() >= 15 {
+                            break;
+                        }
+                    }
+
+                    let ttl = if tracks.is_empty() { 1800 } else { ARTIST_DETAIL_TTL_SECS };
+                    if let Ok(json) = serde_json::to_string(&tracks) {
+                        svc.set_cached(&ck, "deezer", &json, ttl).await;
+                    }
+                    Ok(tracks)
+                }
+            })
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn fetch_artist_related_cached(
+        &self,
+        deezer_artist_id: Option<&str>,
+        artist_name: &str,
+    ) -> Vec<CatalogArtistResult> {
+        let seed_key = deezer_artist_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(artist_name);
+        if seed_key.trim().is_empty() {
+            return Vec::new();
+        }
+        let cache_key = format!("artist_related_v1:{}", norm_cache_segment(seed_key));
+        if let Some(raw) = self.get_cached(&cache_key).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<CatalogArtistResult>>(&raw) {
+                return parsed;
+            }
+        }
+        let svc = self.clone();
+        let did_opt = deezer_artist_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let name_owned = artist_name.to_string();
+        let ck = cache_key.clone();
+
+        self.sf_artist_related
+            .do_work(&cache_key, move || {
+                let svc = svc.clone();
+                let did_opt = did_opt.clone();
+                let name_owned = name_owned.clone();
+                let ck = ck.clone();
+                async move {
+                    let norm_self = normalize_title(&name_owned);
+                    let mut seen_names: HashSet<String> = HashSet::new();
+                    if !norm_self.is_empty() {
+                        seen_names.insert(norm_self.clone());
+                    }
+                    let mut out: Vec<CatalogArtistResult> = Vec::new();
+
+                    if let Some(ref did) = did_opt {
+                        let dz_rel = tokio::time::timeout(
+                            CATALOG_DEEZER_PARALLEL_TIMEOUT,
+                            svc.deezer.artist_related(did),
+                        )
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .unwrap_or_default();
+
+                        for a in dz_rel {
+                            let aid = a.id.to_string();
+                            if aid == *did {
+                                continue;
+                            }
+                            let norm_n = normalize_title(&a.name);
+                            if norm_n.is_empty() || !seen_names.insert(norm_n) {
+                                continue;
+                            }
+                            let portrait = pick_deezer_artist_portrait(
+                                a.picture_xl,
+                                a.picture_big,
+                                a.picture_medium,
+                            );
+                            out.push(CatalogArtistResult {
+                                provider: "deezer".to_string(),
+                                id: aid,
+                                name: a.name,
+                                image_url: portrait,
+                                local_artist_id: None,
+                                in_library: false,
+                                track_discography: false,
+                            });
+                            if out.len() >= 12 {
+                                break;
+                            }
+                        }
+                    }
+
+                    // ListenBrainz fallback when Deezer returned no related artists
+                    if out.is_empty() && !name_owned.trim().is_empty() {
+                        let lookup_name = name_owned.clone();
+                        let mbid_opt: Option<String> = svc
+                            .db
+                            .run(move |conn| {
+                                let from_map = get_artist_provider_mapping(conn, &lookup_name)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|m| m.mbid);
+                                if from_map.is_some() {
+                                    return Ok(from_map);
+                                }
+                                let from_local: Option<String> = conn
+                                    .query_row(
+                                        "SELECT mbid FROM local_artists WHERE (LOWER(display_name) = LOWER(?1) OR LOWER(folder_name) = LOWER(?1)) AND mbid IS NOT NULL LIMIT 1",
+                                        params![&lookup_name],
+                                        |r| r.get(0),
+                                    )
+                                    .ok();
+                                Ok(from_local)
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+
+                        if let Some(mbid) = mbid_opt {
+                            let lb_sim = svc.lb.similar_artists_cached(&svc.db, &mbid, 10).await;
+                            for sim in lb_sim.into_iter().take(8) {
+                                let norm_n = normalize_title(&sim.name);
+                                if norm_n.is_empty() || !seen_names.insert(norm_n.clone()) {
+                                    continue;
+                                }
+                                if let Ok(Ok(hits)) = tokio::time::timeout(
+                                    Duration::from_millis(1200),
+                                    svc.deezer.search_artists(&sim.name),
+                                )
+                                .await
+                                {
+                                    if let Some(best) = hits
+                                        .iter()
+                                        .find(|h| normalize_title(&h.name) == norm_n)
+                                        .or_else(|| hits.first())
+                                    {
+                                        let portrait = pick_deezer_artist_portrait(
+                                            best.picture_xl.clone(),
+                                            best.picture_big.clone(),
+                                            best.picture_medium.clone(),
+                                        );
+                                        out.push(CatalogArtistResult {
+                                            provider: "deezer".to_string(),
+                                            id: best.id.to_string(),
+                                            name: best.name.clone(),
+                                            image_url: portrait,
+                                            local_artist_id: None,
+                                            in_library: false,
+                                            track_discography: false,
+                                        });
+                                    }
+                                }
+                                if out.len() >= 10 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    let ttl = if out.is_empty() { 3600 } else { ARTIST_DETAIL_TTL_SECS };
+                    if let Ok(json) = serde_json::to_string(&out) {
+                        svc.set_cached(&ck, "deezer", &json, ttl).await;
+                    }
+                    Ok(out)
+                }
+            })
+            .await
+            .unwrap_or_default()
     }
 
     /// Progressive NDJSON race-streaming for artist discographies:
@@ -2573,6 +2860,8 @@ impl CatalogService {
                     eps,
                     singles,
                     extras,
+                    top_tracks: Vec::new(),
+                    related_artists: Vec::new(),
                 }
             };
 
@@ -3005,7 +3294,22 @@ impl CatalogService {
                 }
             }
 
+            // Fetch top tracks (up to 15) + related artists (up to 12) concurrently via Singleflight + SQLite cache
+            // after Chunk 2 has already flushed so they NEVER slow down the fast race!
+            let (top_tracks, related_artists) = tokio::join!(
+                async {
+                    if let Some(ref did) = known_deezer_id {
+                        svc.fetch_artist_top_tracks_cached(did, &artist_name).await
+                    } else {
+                        Vec::new()
+                    }
+                },
+                svc.fetch_artist_related_cached(known_deezer_id.as_deref(), &artist_name),
+            );
+
             let mut final_detail = build_detail(artist_name, artist_image, all_albums);
+            final_detail.top_tracks = top_tracks;
+            final_detail.related_artists = related_artists;
             if let Ok(json) = serde_json::to_string(&final_detail) {
                 svc.set_cached(&cache_key, &norm_provider, &json, ARTIST_DETAIL_TTL_SECS)
                     .await;
@@ -3383,6 +3687,17 @@ impl CatalogService {
         sort_desc(&mut singles);
         sort_desc(&mut extras);
 
+        let (top_tracks, related_artists) = tokio::join!(
+            async {
+                if let Some(ref did) = known_deezer_id {
+                    self.fetch_artist_top_tracks_cached(did, &artist_name).await
+                } else {
+                    Vec::new()
+                }
+            },
+            self.fetch_artist_related_cached(known_deezer_id.as_deref(), &artist_name),
+        );
+
         let detail = CatalogArtistDetail {
             artist: CatalogArtistResult {
                 provider: provider.to_string(),
@@ -3397,6 +3712,8 @@ impl CatalogService {
             eps,
             singles,
             extras,
+            top_tracks,
+            related_artists,
         };
 
         if let Ok(json) = serde_json::to_string(&detail) {
@@ -4008,6 +4325,58 @@ impl CatalogService {
         apply_alb(&mut detail.eps);
         apply_alb(&mut detail.singles);
         apply_alb(&mut detail.extras);
+
+        // Overlay local library ownership on top_tracks (up to 15)
+        for tr in &mut detail.top_tracks {
+            tr.local_track_id = None;
+            tr.local_quality_tier = None;
+            tr.local_codec = None;
+            tr.shared_from_album_id = None;
+            tr.shared_from_album_title = None;
+            let alb_title_opt = if tr.album_title.trim().is_empty() {
+                None
+            } else {
+                Some(tr.album_title.as_str())
+            };
+            if let Some(m) = match_local_track(
+                &bundle.tracks,
+                None,
+                &[],
+                &tr.artist_name,
+                Some(&detail.artist.name),
+                alb_title_opt,
+                None,
+                &tr.title,
+                tr.isrc.as_deref(),
+                tr.duration_ms,
+            ) {
+                tr.local_track_id = Some(m.id);
+                tr.local_quality_tier = Some(m.quality_tier);
+                tr.local_codec = Some(m.codec);
+                if m.is_shared {
+                    tr.shared_from_album_id = Some(m.album_id);
+                    tr.shared_from_album_title = Some(m.album_title);
+                }
+            }
+        }
+
+        // Overlay local library status & validate portrait URLs on related_artists
+        for rel in &mut detail.related_artists {
+            if let Some(ref img) = rel.image_url {
+                if !is_valid_artist_portrait_url(img) {
+                    rel.image_url = None;
+                }
+            }
+            rel.local_artist_id = None;
+            rel.in_library = false;
+            rel.track_discography = false;
+            let norm_rel = normalize_title(&rel.name);
+            if let Some((lid, td)) = bundle.artists.get(&norm_rel) {
+                rel.local_artist_id = Some(*lid);
+                rel.in_library = true;
+                rel.track_discography = *td;
+            }
+        }
         Ok(())
     }
 
@@ -6970,6 +7339,8 @@ mod tests {
             eps: Vec::new(),
             singles: Vec::new(),
             extras: Vec::new(),
+            top_tracks: Vec::new(),
+            related_artists: Vec::new(),
         };
 
         let key = artist_detail_cache_key("itunes", "442122051");
@@ -7185,6 +7556,8 @@ mod tests {
                 deezer_id: None,
             }],
             extras: Vec::new(),
+            top_tracks: Vec::new(),
+            related_artists: Vec::new(),
         };
 
         svc.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
@@ -7363,6 +7736,8 @@ mod tests {
             eps: Vec::new(),
             singles: Vec::new(),
             extras: Vec::new(),
+            top_tracks: Vec::new(),
+            related_artists: Vec::new(),
         };
 
         // 1. NDJSON chunk serialization produces single valid newline-delimited JSON line
@@ -7480,6 +7855,124 @@ mod tests {
         assert!(
             !warmed,
             "idle pre-warmer must yield immediately when InteractivePriorityGuard is active"
+        );
+    }
+
+    #[tokio::test]
+    async fn artist_detail_overlays_local_top_tracks_and_validates_related_portraits() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.run(move |conn| {
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, track_discography, updated_at)
+                 VALUES (1, 'Radiohead', 'Radiohead', 1, ?1)",
+                params![now],
+            )?;
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, track_discography, updated_at)
+                 VALUES (2, 'Thom Yorke', 'Thom Yorke', 0, ?1)",
+                params![now],
+            )?;
+            conn.execute(
+                "INSERT INTO local_albums (id, artist_id, folder_path, title, release_type, owned_tracks, expected_tracks, updated_at)
+                 VALUES (10, 1, 'C:/Music/Radiohead/In Rainbows', 'In Rainbows', 'album', 1, 10, ?1)",
+                params![now],
+            )?;
+            conn.execute(
+                "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, title, track_number, disc_number, duration_ms, codec, quality_tier, mtime, file_size, updated_at)
+                 VALUES (100, 10, 1, 'C:/Music/Radiohead/In Rainbows/01.flac', '01.flac', 'Weird Fishes/Arpeggi', 4, 1, 318000, 'flac', 'lossless', ?1, 35000000, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let svc = CatalogService::new(db);
+        let bundle = svc.load_local_lookup().await.unwrap();
+        let mut detail = CatalogArtistDetail {
+            artist: CatalogArtistResult {
+                provider: "deezer".to_string(),
+                id: "399".to_string(),
+                name: "Radiohead".to_string(),
+                image_url: Some("https://cdn-images.dzcdn.net/images/artist/abc/500x500.jpg".to_string()),
+                local_artist_id: None,
+                in_library: false,
+                track_discography: false,
+            },
+            albums: Vec::new(),
+            eps: Vec::new(),
+            singles: Vec::new(),
+            extras: Vec::new(),
+            top_tracks: vec![
+                CatalogTrackResult {
+                    provider: "deezer".to_string(),
+                    id: "t1".to_string(),
+                    title: "Weird Fishes/Arpeggi".to_string(),
+                    artist_name: "Radiohead".to_string(),
+                    artists: vec!["Radiohead".to_string()],
+                    album_id: "101".to_string(),
+                    album_title: "In Rainbows".to_string(),
+                    cover_url: Some("https://cdn-images.dzcdn.net/images/cover/a/500x500.jpg".to_string()),
+                    duration_ms: 318000,
+                    track_number: 4,
+                    disc_number: 1,
+                    isrc: None,
+                    preview_url: Some("https://cdnt-preview.dzcdn.net/t1.mp3".to_string()),
+                    explicit: false,
+                    local_track_id: None,
+                    local_quality_tier: None,
+                    local_codec: None,
+                    shared_from_album_id: None,
+                    shared_from_album_title: None,
+                },
+                CatalogTrackResult {
+                    provider: "deezer".to_string(),
+                    id: "t2".to_string(),
+                    title: "Creep".to_string(),
+                    artist_name: "Radiohead".to_string(),
+                    artists: vec!["Radiohead".to_string()],
+                    album_id: "102".to_string(),
+                    album_title: "Pablo Honey".to_string(),
+                    cover_url: Some("https://cdn-images.dzcdn.net/images/cover/b/500x500.jpg".to_string()),
+                    duration_ms: 238000,
+                    track_number: 2,
+                    disc_number: 1,
+                    isrc: None,
+                    preview_url: Some("https://cdnt-preview.dzcdn.net/t2.mp3".to_string()),
+                    explicit: true,
+                    local_track_id: None,
+                    local_quality_tier: None,
+                    local_codec: None,
+                    shared_from_album_id: None,
+                    shared_from_album_title: None,
+                },
+            ],
+            related_artists: vec![
+                CatalogArtistResult {
+                    provider: "deezer".to_string(),
+                    id: "400".to_string(),
+                    name: "Thom Yorke".to_string(),
+                    image_url: Some("https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/500x500.jpg".to_string()),
+                    local_artist_id: None,
+                    in_library: false,
+                    track_discography: false,
+                },
+            ],
+        };
+
+        svc.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
+            .await
+            .unwrap();
+
+        assert_eq!(detail.top_tracks[0].local_track_id, Some(100));
+        assert_eq!(detail.top_tracks[0].local_codec.as_deref(), Some("flac"));
+        assert_eq!(detail.top_tracks[1].local_track_id, None);
+        assert_eq!(detail.related_artists[0].local_artist_id, Some(2));
+        assert!(detail.related_artists[0].in_library);
+        assert_eq!(
+            detail.related_artists[0].image_url, None,
+            "placeholder MD5 portrait must be stripped"
         );
     }
 }

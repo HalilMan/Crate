@@ -261,6 +261,8 @@ export interface CatalogArtistDetail {
   eps: CatalogAlbumResult[];
   singles: CatalogAlbumResult[];
   extras: CatalogAlbumResult[];
+  top_tracks?: CatalogTrackResult[];
+  related_artists?: CatalogArtistResult[];
 }
 
 export interface ArtistStreamChunk {

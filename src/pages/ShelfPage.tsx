@@ -979,7 +979,7 @@ export function ShelfPage({
                         )
                       }
                       style={{ borderRadius: 'var(--r-xl)' }}
-                      className="pd-cv-card pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
+                      className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                     >
                       <div
                         style={{ borderRadius: 'var(--r-md)' }}
@@ -1227,7 +1227,7 @@ export function ShelfPage({
                     )
                   }
                   style={{ borderRadius: 'var(--r-xl)' }}
-                  className="pd-cv-card pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
+                  className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                 >
                   <div className="relative aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
                     {(() => {

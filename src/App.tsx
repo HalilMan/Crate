@@ -1233,6 +1233,10 @@ function Shell() {
                   onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
                     pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
+                  }
                 />
               )}
               {view.tab === 'artist_catalog' && (
@@ -1250,6 +1254,10 @@ function Shell() {
                   onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
                   onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
                     pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
+                  }
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenCatalogArtist={(provider, id, seed) =>
+                    pushView({ tab: 'artist_catalog', provider, id, seed })
                   }
                 />
               )}

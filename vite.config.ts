@@ -40,6 +40,9 @@ function silenceBenignProxyErrors(proxy: HttpProxy.Server) {
   });
 }
 
+const API_TARGET = process.env.VITE_API_TARGET || 'http://127.0.0.1:48120';
+const WS_TARGET = API_TARGET.replace(/^http/, 'ws');
+
 export default defineConfig({
   customLogger,
   plugins: [react(), tailwindcss()],
@@ -48,12 +51,12 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:48120',
+        target: API_TARGET,
         changeOrigin: true,
         configure: silenceBenignProxyErrors,
       },
       '/ws': {
-        target: 'ws://127.0.0.1:48120',
+        target: WS_TARGET,
         ws: true,
         configure: silenceBenignProxyErrors,
       },

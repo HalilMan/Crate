@@ -93,20 +93,91 @@ impl DeezerClient {
         get_deezer_json(&self.http, &url).await
     }
 
-    pub async fn artist_albums(&self, id: &str) -> Result<Vec<DeezerAlbum>> {
+    pub async fn artist_albums_page(
+        &self,
+        id: &str,
+        index: usize,
+        limit: usize,
+    ) -> Result<DeezerList<DeezerAlbum>> {
         self.limiter.until_ready().await;
         let url = format!(
-            "https://api.deezer.com/artist/{}/albums?limit=100",
-            urlencoding::encode(id)
+            "https://api.deezer.com/artist/{}/albums?index={}&limit={}",
+            urlencoding::encode(id),
+            index,
+            limit.clamp(1, 100)
         );
-        let res: DeezerList<DeezerAlbum> = get_deezer_json(&self.http, &url).await?;
+        get_deezer_json(&self.http, &url).await
+    }
+
+    pub async fn artist_albums(&self, id: &str) -> Result<Vec<DeezerAlbum>> {
+        const PAGE_LIMIT: usize = 100;
+        const MAX_PAGES: usize = 5;
+
+        let first = self.artist_albums_page(id, 0, PAGE_LIMIT).await?;
+        let expected_total = first.total.unwrap_or(0).max(0) as usize;
+        let mut has_next = first.next.is_some();
+        let mut albums = Vec::with_capacity(first.data.len().max(expected_total.min(PAGE_LIMIT * MAX_PAGES)));
+        let mut seen_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut offset = first.data.len();
+
+        for alb in first.data {
+            if seen_ids.insert(alb.id) {
+                albums.push(alb);
+            }
+        }
+
+        if (expected_total > 0 && albums.len() < expected_total) || has_next {
+            for _ in 1..MAX_PAGES {
+                if !has_next && (expected_total == 0 || albums.len() >= expected_total) {
+                    break;
+                }
+                let page = match self.artist_albums_page(id, offset, PAGE_LIMIT).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!(artist_id = %id, offset, error = %e, "deezer artist albums pagination failed");
+                        break;
+                    }
+                };
+                if page.data.is_empty() {
+                    break;
+                }
+                let page_len = page.data.len();
+                let mut added = 0usize;
+                for alb in page.data {
+                    if seen_ids.insert(alb.id) {
+                        albums.push(alb);
+                        added += 1;
+                    }
+                }
+                offset += page_len;
+                has_next = page.next.is_some();
+                if added == 0 {
+                    break;
+                }
+                if !has_next && expected_total > 0 && albums.len() >= expected_total {
+                    break;
+                }
+            }
+        }
+
+        Ok(albums)
+    }
+
+    pub async fn artist_top_tracks(&self, id: &str, limit: usize) -> Result<Vec<DeezerTrack>> {
+        self.limiter.until_ready().await;
+        let url = format!(
+            "https://api.deezer.com/artist/{}/top?limit={}",
+            urlencoding::encode(id),
+            limit.clamp(1, 50)
+        );
+        let res: DeezerList<DeezerTrack> = get_deezer_json(&self.http, &url).await?;
         Ok(res.data)
     }
 
     pub async fn artist_related(&self, id: &str) -> Result<Vec<DeezerArtist>> {
         self.limiter.until_ready().await;
         let url = format!(
-            "https://api.deezer.com/artist/{}/related?limit=8",
+            "https://api.deezer.com/artist/{}/related?limit=12",
             urlencoding::encode(id)
         );
         let res: DeezerList<DeezerArtist> = get_deezer_json(&self.http, &url).await?;

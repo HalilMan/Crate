@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { CatalogAlbumResult, LocalAlbum, LocalTrack } from '../api/types';
+import type {
+  CatalogAlbumResult,
+  CatalogArtistResult,
+  CatalogTrackResult,
+  LocalAlbum,
+  LocalTrack,
+} from '../api/types';
 import { FixMatchModal } from '../components/FixMatchModal';
 import { InlineAlbumAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
@@ -20,7 +26,9 @@ import { useArtistPrefetch, useCachedLocalArtistData } from '../lib/useArtistPre
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
   albumOptimisticKey,
+  findJobForTrack,
   findJobsForAlbum,
+  trackOptimisticKey,
   useDownloadsUiStore,
   useEnqueueDownloads,
   useLiveDownloadJobs,
@@ -60,6 +68,7 @@ interface UnifiedRelease {
   bucket: 'album' | 'single_ep';
   releaseTypeLabel: string;
   year: string | null;
+  releaseDate: string | null;
   coverPrimary: string | null;
   coverFallback: string | null;
   localAlbum: LocalAlbum | null;
@@ -144,6 +153,8 @@ export function ArtistDetailPage({
   onChangeDiscographyTab,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
+  onOpenLocalArtist,
+  onOpenCatalogArtist,
 }: {
   mode: 'local' | 'catalog';
   localArtistId?: number;
@@ -159,18 +170,27 @@ export function ArtistDetailPage({
     localAlbumId?: number | null,
     seed?: AlbumDetailSeed,
   ) => void;
+  onOpenLocalArtist?: (artistId: number, seed?: ArtistDetailSeed) => void;
+  onOpenCatalogArtist?: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
 }) {
   const [localTab, setLocalTab] = useState<ArtistDiscographyTab>(coerceTab(controlledTab));
   const [avatarLightboxOpen, setAvatarLightboxOpen] = useState(false);
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
+  const [popularExpanded, setPopularExpanded] = useState(false);
+  const [hoveredPopularIdx, setHoveredPopularIdx] = useState<number | null>(null);
   const tab = controlledTab ? coerceTab(controlledTab) : localTab;
   const setTab = (next: ArtistDiscographyTab) => {
     setLocalTab(next);
     onChangeDiscographyTab?.(next);
   };
 
+  useEffect(() => {
+    setPopularExpanded(false);
+    setHoveredPopularIdx(null);
+  }, [localArtistId, catalogProvider, catalogId]);
+
   const qc = useQueryClient();
-  const { getAlbumPrefetchHandlers } = useArtistPrefetch();
+  const { getHoverHandlers, getAlbumPrefetchHandlers } = useArtistPrefetch();
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const cardSize = useUiPrefsStore((s) => s.cardSize);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
@@ -456,6 +476,9 @@ export function ArtistDetailPage({
           year:
             cat.release_date?.slice(0, 4) ??
             (matchedLocal?.release_year ? String(matchedLocal.release_year) : null),
+          releaseDate:
+            cat.release_date ??
+            (matchedLocal?.release_year ? `${matchedLocal.release_year}-01-01` : null),
           coverPrimary,
           coverFallback,
           localAlbum: matchedLocal,
@@ -486,6 +509,7 @@ export function ArtistDetailPage({
         bucket,
         releaseTypeLabel: formatReleaseType(loc.release_type, loc.title, total),
         year: loc.release_year ? String(loc.release_year) : null,
+        releaseDate: loc.release_year ? `${loc.release_year}-01-01` : null,
         coverPrimary,
         coverFallback,
         localAlbum: loc,
@@ -499,9 +523,9 @@ export function ArtistDetailPage({
     }
 
     return result.sort((a, b) => {
-      const ya = a.year ? Number.parseInt(a.year, 10) : 0;
-      const yb = b.year ? Number.parseInt(b.year, 10) : 0;
-      if (yb !== ya) return yb - ya;
+      const da = a.releaseDate ?? (a.year ? `${a.year}-01-01` : '');
+      const db = b.releaseDate ?? (b.year ? `${b.year}-01-01` : '');
+      if (db !== da) return db.localeCompare(da);
       if (a.inLibrary !== b.inLibrary) return a.inLibrary ? -1 : 1;
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
@@ -523,6 +547,94 @@ export function ArtistDetailPage({
     () => unifiedReleases.filter((r) => !r.inLibrary && Boolean(r.catalogAlbum)),
     [unifiedReleases],
   );
+
+  const latestRelease = useMemo<UnifiedRelease | null>(
+    () => unifiedReleases[0] ?? null,
+    [unifiedReleases],
+  );
+
+  const popularReleases = useMemo<UnifiedRelease[]>(() => {
+    const out: UnifiedRelease[] = [];
+    const seen = new Set<string>();
+    for (const rel of albumReleases) {
+      if (seen.has(rel.key)) continue;
+      seen.add(rel.key);
+      out.push(rel);
+      if (out.length >= 5) return out;
+    }
+    for (const rel of singleEpReleases) {
+      if (seen.has(rel.key)) continue;
+      seen.add(rel.key);
+      out.push(rel);
+      if (out.length >= 5) return out;
+    }
+    return out;
+  }, [albumReleases, singleEpReleases]);
+
+  const topTracks = useMemo<CatalogTrackResult[]>(
+    () => (catalogQuery.data?.top_tracks ?? []).slice(0, 15),
+    [catalogQuery.data?.top_tracks],
+  );
+  const visibleTopTracks = useMemo(
+    () => (popularExpanded ? topTracks.slice(0, 15) : topTracks.slice(0, 5)),
+    [topTracks, popularExpanded],
+  );
+  const topTracksQueue = useMemo<PlayerTrack[]>(
+    () =>
+      topTracks.map((t) => ({
+        title: t.title,
+        artist: t.artist_name || artistName,
+        album: t.album_title || artistName,
+        coverUrl: mediaUrl(t.cover_url),
+        srcUrl: t.local_track_id
+          ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
+          : (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`),
+        isPreview: !t.local_track_id,
+        previewProvider: !t.local_track_id ? t.provider : null,
+        previewTrackId: !t.local_track_id ? t.id : null,
+        localTrackId: t.local_track_id ?? null,
+        localArtistId: effectiveLocalId,
+      })),
+    [topTracks, artistName, effectiveLocalId],
+  );
+
+  const relatedArtists = useMemo<CatalogArtistResult[]>(
+    () => (catalogQuery.data?.related_artists ?? []).slice(0, 12),
+    [catalogQuery.data?.related_artists],
+  );
+
+  const grabTopTrack = (t: CatalogTrackResult) => {
+    enqueueMut.mutate({
+      items: [
+        {
+          target_artist: t.artist_name || artistName,
+          target_album: t.album_title || artistName,
+          target_track: t.title,
+          target_track_number: t.track_number,
+          target_disc_number: t.disc_number,
+          target_duration_ms: t.duration_ms,
+          target_isrc: t.isrc,
+          catalog_album_id: t.album_id || null,
+          catalog_track_id: t.id,
+          cover_url: t.cover_url,
+        },
+      ],
+      toastTitle: `Hunting ${t.title}`,
+      toastSubtitle: `${t.artist_name || artistName}${t.album_title ? ` · ${t.album_title}` : ''}`,
+    });
+  };
+
+  const openRelatedArtist = (rel: CatalogArtistResult) => {
+    const nextSeed: ArtistDetailSeed = {
+      name: rel.name,
+      imageUrl: rel.image_url,
+    };
+    if (rel.local_artist_id && onOpenLocalArtist) {
+      onOpenLocalArtist(rel.local_artist_id, nextSeed);
+    } else if (onOpenCatalogArtist) {
+      onOpenCatalogArtist(rel.provider, rel.id, nextSeed);
+    }
+  };
 
   const localSongs = songsQuery.data ?? [];
   const songsQueue = useMemo<PlayerTrack[]>(
@@ -679,7 +791,7 @@ export function ArtistDetailPage({
           <div
             key={rel.key}
             style={{ borderRadius: 'var(--r-xl)' }}
-            className="pd-cv-card group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+            className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
           >
             <button
               type="button"
@@ -1127,9 +1239,346 @@ export function ArtistDetailPage({
           </div>
         ) : (
         <>
-        {/* TAB 1: OVERVIEW */}
+        {/* TAB 1: OVERVIEW (Spotify-Style Artist Overview) */}
         {tab === 'overview' && (
         <div className="space-y-8">
+          {/* 1. Popular Tracks (Top 5 -> Expand to Top 15) */}
+          {topTracks.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Popular</h2>
+              </div>
+
+              <Card radius="lg" padding="none" className="overflow-hidden">
+                <div className="flex flex-col">
+                  {visibleTopTracks.map((t, idx) => {
+                    const queueItem = topTracksQueue[idx];
+                    const isPlayingRow = Boolean(
+                      queueItem?.srcUrl && currentTrackUrl === queueItem.srcUrl,
+                    );
+                    const prevQueueItem = idx > 0 ? topTracksQueue[idx - 1] : undefined;
+                    const isPrevPlayingRow = Boolean(
+                      prevQueueItem?.srcUrl && currentTrackUrl === prevQueueItem.srcUrl,
+                    );
+                    const hideTopSeparator =
+                      isPlayingRow ||
+                      isPrevPlayingRow ||
+                      hoveredPopularIdx === idx ||
+                      hoveredPopularIdx === idx - 1;
+                    const isOwned = Boolean(t.local_track_id);
+                    const tJob = !isOwned
+                      ? findJobForTrack(jobs, {
+                          catalogTrackId: t.id,
+                          artist: t.artist_name || artistName,
+                          track: t.title,
+                        })
+                      : undefined;
+                    const tKey = trackOptimisticKey({
+                      catalogTrackId: t.id,
+                      artist: t.artist_name || artistName,
+                      track: t.title,
+                    });
+                    const isQueued = Boolean(
+                      optimisticKeys[tKey] ||
+                        (tJob && tJob.status !== 'completed' && tJob.status !== 'failed'),
+                    );
+                    const handlePlay = () => {
+                      if (queueItem) playTrack(queueItem, topTracksQueue);
+                    };
+
+                    return (
+                      <div key={`${t.provider}:${t.id}:${idx}`}>
+                        {idx > 0 && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              backgroundColor: 'var(--pd-hairline)',
+                              opacity: hideTopSeparator ? 0 : 1,
+                            }}
+                            className="mx-4 h-px transition-opacity"
+                          />
+                        )}
+                        <div
+                          onMouseEnter={() => setHoveredPopularIdx(idx)}
+                          onMouseLeave={() =>
+                            setHoveredPopularIdx((cur) => (cur === idx ? null : cur))
+                          }
+                          onClick={handlePlay}
+                          onContextMenu={(e) =>
+                            openCrateContextMenu(
+                              e,
+                              [
+                                {
+                                  label: isOwned ? 'Play Track' : 'Play 30s Preview',
+                                  icon: 'play_arrow',
+                                  onSelect: handlePlay,
+                                },
+                                ...(!isOwned
+                                  ? [
+                                      {
+                                        label: 'Grab Track',
+                                        icon: 'download',
+                                        onSelect: () => grabTopTrack(t),
+                                      },
+                                    ]
+                                  : []),
+                                ...(t.album_id
+                                  ? [
+                                      {
+                                        label: 'Open Album',
+                                        icon: 'album',
+                                        onSelect: () =>
+                                          onOpenCatalogAlbum(t.provider, t.album_id, null, {
+                                            title: t.album_title,
+                                            artistName: t.artist_name || artistName,
+                                            coverUrl: t.cover_url,
+                                          }),
+                                      },
+                                    ]
+                                  : []),
+                                { type: 'separator' as const },
+                                {
+                                  label: 'Copy Track Title',
+                                  icon: 'content_copy',
+                                  onSelect: () =>
+                                    void copyTextWithToast(
+                                      `${t.artist_name || artistName} — ${t.title}`,
+                                      'Copied track',
+                                    ),
+                                },
+                              ],
+                              t.title,
+                            )
+                          }
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '28px 40px minmax(0, 1fr) auto 48px',
+                            alignItems: 'center',
+                            columnGap: '12px',
+                          }}
+                          className={`group min-h-[56px] cursor-pointer px-4 py-2 transition-colors ${
+                            isPlayingRow
+                              ? 'bg-[var(--pd-accent-soft)]'
+                              : 'hover:bg-[var(--pd-surface-3)]/50'
+                          }`}
+                        >
+                          <div className="relative flex h-7 w-7 items-center justify-center">
+                            <span
+                              className={`pd-caption pd-tabular text-center whitespace-nowrap ${
+                                isPlayingRow
+                                  ? 'font-semibold text-[var(--pd-accent)]'
+                                  : 'text-[var(--pd-ink-3)]'
+                              } transition-opacity group-hover:opacity-0`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePlay();
+                              }}
+                              aria-label={
+                                isOwned
+                                  ? `Play ${t.title}`
+                                  : `Play 30s preview of ${t.title}`
+                              }
+                              data-pd-tooltip={isOwned ? 'Play' : '30s preview'}
+                              className="pd-press absolute left-1/2 top-1/2 inline-flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full opacity-0 transition-[opacity,background-color] hover:bg-[var(--pd-accent-soft)] group-hover:opacity-100"
+                            >
+                              <Icon
+                                name="play_arrow"
+                                size={18}
+                                filled
+                                style={{ color: 'var(--pd-accent)' }}
+                              />
+                            </button>
+                          </div>
+
+                          <div
+                            style={{ borderRadius: 'var(--r-sm)' }}
+                            className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                          >
+                            <CoverImage
+                              src={mediaUrl(t.cover_url)}
+                              alt={t.album_title || t.title}
+                              radius="sm"
+                              className="h-10 w-10 object-cover"
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <p
+                              className={`pd-body-md truncate font-medium ${
+                                isPlayingRow ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">
+                              {t.album_title || artistName}
+                            </p>
+                          </div>
+
+                          <div
+                            className="flex shrink-0 items-center justify-end"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isOwned ? (
+                              <span
+                                data-pd-tooltip="In your library"
+                                aria-label="In your library"
+                                className="inline-flex h-7 w-7 items-center justify-center"
+                              >
+                                <Icon
+                                  name="check_circle"
+                                  size={18}
+                                  filled
+                                  style={{ color: 'var(--pd-ok)' }}
+                                />
+                              </span>
+                            ) : isQueued ? (
+                              <Badge tone="accent" icon="progress_activity">
+                                Queued
+                              </Badge>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => grabTopTrack(t)}
+                                aria-label={`Grab ${t.title}`}
+                                data-pd-tooltip={`Grab ${t.title}`}
+                                style={{ borderRadius: 'var(--r-sm)' }}
+                                className="pd-press pd-caption inline-flex h-7 cursor-pointer items-center gap-1.5 border border-[var(--pd-hairline-strong)] bg-[var(--pd-surface-2)] px-2.5 font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
+                              >
+                                <Icon name="download" size={16} />
+                                <span>Grab</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <span className="pd-caption pd-tabular text-right whitespace-nowrap text-[var(--pd-ink-3)]">
+                            {fmtMs(t.duration_ms)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              {topTracks.length > 5 && (
+                <div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPopularExpanded((prev) => !prev)}
+                  >
+                    {popularExpanded ? 'Show less' : 'Show more'}
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 2. Latest Release */}
+          {latestRelease && (
+            <section className="space-y-3">
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Latest Release</h2>
+              <Card radius="lg" padding="none" className="overflow-hidden">
+                <div className="flex items-center gap-4 p-3 transition-colors hover:bg-[var(--pd-surface-2)]/70">
+                  <button
+                    type="button"
+                    {...getAlbumPrefetchHandlers({
+                      provider: latestRelease.catalogAlbum?.provider,
+                      catalogId: latestRelease.catalogAlbum?.id,
+                      localAlbumId: latestRelease.localAlbum?.id,
+                    })}
+                    onClick={() => openRelease(latestRelease)}
+                    onContextMenu={(e) =>
+                      openCrateContextMenu(
+                        e,
+                        buildReleaseContextMenu(latestRelease),
+                        latestRelease.title,
+                      )
+                    }
+                    className="pd-press flex min-w-0 flex-1 cursor-pointer items-center gap-4 text-left"
+                  >
+                    <div
+                      style={{ borderRadius: 'var(--r-sm)' }}
+                      className="relative h-20 w-20 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                    >
+                      <CoverImage
+                        src={latestRelease.coverPrimary}
+                        fallbackSrc={latestRelease.coverFallback}
+                        alt={latestRelease.title}
+                        radius="sm"
+                        className="h-20 w-20 object-cover"
+                      />
+                      {latestRelease.inLibrary && latestRelease.isComplete && (
+                        <OwnedCoverBadge size="sm" />
+                      )}
+                      {latestRelease.inLibrary && latestRelease.missingCount > 0 && (
+                        <MissingCoverBadge count={latestRelease.missingCount} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="pd-body-lg truncate font-semibold text-[var(--pd-ink-1)]">
+                        {latestRelease.title}
+                      </p>
+                      <p className="pd-caption pd-tabular mt-1 truncate text-[var(--pd-ink-2)]">
+                        {[
+                          latestRelease.year,
+                          latestRelease.releaseTypeLabel,
+                          latestRelease.totalTracks > 0
+                            ? `${latestRelease.totalTracks} ${
+                                latestRelease.totalTracks === 1 ? 'track' : 'tracks'
+                              }`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  </button>
+
+                  {latestRelease.catalogAlbum && !latestRelease.isComplete && (
+                    <IconButton
+                      size="sm"
+                      variant="secondary"
+                      icon="download"
+                      label={`Grab ${latestRelease.title}`}
+                      onClick={() => void grabAlbumMissing(latestRelease.catalogAlbum!)}
+                      className="shrink-0"
+                    />
+                  )}
+                </div>
+              </Card>
+            </section>
+          )}
+
+          {/* 3. Popular Releases */}
+          {popularReleases.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Popular Releases</h2>
+                {unifiedReleases.length > popularReleases.length && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconRight="arrow_forward"
+                    onClick={() =>
+                      setTab(albumReleases.length > 0 ? 'albums' : 'singles_eps')
+                    }
+                  >
+                    See all
+                  </Button>
+                )}
+              </div>
+              {renderReleaseGrid(popularReleases)}
+            </section>
+          )}
+
+          {/* 4. In Your Library (omitted cleanly if 0 owned) */}
           {inLibraryReleases.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -1139,7 +1588,13 @@ export function ArtistDetailPage({
                     size="sm"
                     variant="ghost"
                     iconRight="arrow_forward"
-                    onClick={() => setTab('albums')}
+                    onClick={() =>
+                      setTab(
+                        inLibraryReleases.some((r) => r.bucket === 'album')
+                          ? 'albums'
+                          : 'singles_eps',
+                      )
+                    }
                   >
                     See all
                   </Button>
@@ -1149,22 +1604,44 @@ export function ArtistDetailPage({
             </section>
           )}
 
-          {notInLibraryReleases.length > 0 && (
+          {/* 5. Fans Also Like (strictly circular avatars + hover/pointer prefetch) */}
+          {relatedArtists.length > 0 && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Not in Library</h2>
-                {notInLibraryReleases.length > 5 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    iconRight="arrow_forward"
-                    onClick={() => setTab('not_in_library')}
+              <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Fans Also Like</h2>
+              <div className="grid grid-cols-3 gap-4 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+                {relatedArtists.map((rel) => (
+                  <button
+                    key={`${rel.provider}:${rel.id}`}
+                    type="button"
+                    {...getHoverHandlers({
+                      provider: rel.provider,
+                      catalogId: rel.id,
+                      localArtistId: rel.local_artist_id,
+                      artistName: rel.name,
+                    })}
+                    onClick={() => openRelatedArtist(rel)}
+                    style={{ borderRadius: 'var(--r-lg)' }}
+                    className="pd-press group flex min-w-0 cursor-pointer flex-col items-center p-2 text-center transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
-                    See all ({notInLibraryReleases.length})
-                  </Button>
-                )}
+                    <div className="relative aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
+                      <CoverImage
+                        src={mediaUrl(rel.image_url)}
+                        alt={rel.name}
+                        radius="pill"
+                        fallbackIconName="person"
+                        fallbackIconSize={32}
+                        className="pd-cover-zoom aspect-square h-full w-full rounded-full object-cover"
+                      />
+                    </div>
+                    <p className="pd-body-sm mt-2.5 w-full truncate font-medium text-[var(--pd-ink-1)]">
+                      {rel.name}
+                    </p>
+                    <p className="pd-caption mt-0.5 w-full truncate text-[var(--pd-ink-2)]">
+                      {rel.in_library ? 'In library' : 'Artist'}
+                    </p>
+                  </button>
+                ))}
               </div>
-              {renderReleaseGrid(notInLibraryReleases.slice(0, 5))}
             </section>
           )}
 
@@ -1180,6 +1657,7 @@ export function ArtistDetailPage({
           )}
 
           {!isResolvingCatalog &&
+            topTracks.length === 0 &&
             inLibraryReleases.length === 0 &&
             notInLibraryReleases.length === 0 && (
             <Card radius="xl" padding="lg">

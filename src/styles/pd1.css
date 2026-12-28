@@ -1377,13 +1377,6 @@ video::-webkit-media-controls-overlay-play-button {
   -webkit-appearance: none;
 }
 
-/* Off-screen paint/layout skipping for large discography & library grids/lists */
-.pd-cv-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
-}
-
-.pd-cv-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
-}
+/* Note: content-visibility: auto is intentionally omitted on CSS Grid cards/rows
+ * because Chromium/WebView2 collapses or skips off-screen grid items inside nested
+ * overflow-y scroll containers with animated views, causing visible item truncation. */

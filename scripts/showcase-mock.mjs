@@ -4276,10 +4276,84 @@ function getCatalogArtistDetail(deezerId) {
   if (!foundName) return null;
   const artistMeta = DATA.artists[foundName];
   const localArtist = artistByName.get(foundName) || null;
-  const albums = Object.keys(DATA.albums)
+  const albumKeys = Object.keys(DATA.albums)
     .filter((k) => DATA.albums[k].artist === foundName)
-    .sort((a, b) => DATA.albums[b].releaseYear - DATA.albums[a].releaseYear)
-    .map(toCatalogAlbumResult);
+    .sort((a, b) => DATA.albums[b].releaseYear - DATA.albums[a].releaseYear);
+  const albums = albumKeys.map(toCatalogAlbumResult);
+
+  // Build up to 15 top_tracks (mix of owned local tracks + unowned catalog tracks)
+  const topTracks = [];
+  for (const key of albumKeys) {
+    const meta = DATA.albums[key];
+    const loc = albumByKey.get(key) || null;
+    const locTracks = loc ? localTracks.filter((t) => t.album_id === loc.id) : [];
+    for (const t of meta.tracks) {
+      if (topTracks.length >= 15) break;
+      const matched = locTracks.find((lt) => lt.track_number === t.trackNumber) || null;
+      topTracks.push({
+        provider: 'deezer',
+        id: String(t.id),
+        title: t.title,
+        artist_name: t.artist || meta.artist,
+        artists: [t.artist || meta.artist],
+        album_id: meta.deezerId,
+        album_title: meta.title,
+        cover_url: meta.cover,
+        duration_ms: t.durationMs,
+        track_number: t.trackNumber,
+        disc_number: 1,
+        isrc: null,
+        preview_url: null,
+        explicit: false,
+        local_track_id: matched && topTracks.length % 2 === 0 ? matched.id : null,
+        local_quality_tier: matched && topTracks.length % 2 === 0 ? matched.quality_tier : null,
+        local_codec: matched && topTracks.length % 2 === 0 ? matched.codec : null,
+      });
+    }
+    if (topTracks.length >= 15) break;
+  }
+
+  // Build 83 singles on Daft Punk (deezerId === '27') to verify prolific Singles & EPs rendering
+  const singles = [];
+  if (String(artistMeta.deezerId) === '27') {
+    const coverFallback = albums[0]?.cover_url ?? artistMeta.img;
+    for (let i = 1; i <= 83; i += 1) {
+      const year = 2025 - Math.floor((i - 1) / 10);
+      const month = String(((i - 1) % 12) + 1).padStart(2, '0');
+      singles.push({
+        provider: 'deezer',
+        id: `9900${i}`,
+        title: `Archive Single #${String(i).padStart(2, '0')}`,
+        artist_id: artistMeta.deezerId,
+        artist_name: foundName,
+        cover_url: coverFallback,
+        release_type: 'single',
+        release_date: `${year}-${month}-01`,
+        track_count: i % 5 === 0 ? 3 : 1,
+        explicit: false,
+        local_album_id: null,
+        owned_tracks: 0,
+      });
+    }
+  }
+
+  // Related artists ("Fans Also Like")
+  const relatedArtists = Object.keys(DATA.artists)
+    .filter((n) => n !== foundName)
+    .slice(0, 10)
+    .map((n) => {
+      const m = DATA.artists[n];
+      const loc = artistByName.get(n) || null;
+      return {
+        provider: 'deezer',
+        id: m.deezerId,
+        name: n,
+        image_url: m.img,
+        local_artist_id: loc ? loc.id : null,
+        in_library: Boolean(loc),
+        track_discography: Boolean(loc?.track_discography),
+      };
+    });
 
   return {
     artist: {
@@ -4293,8 +4367,10 @@ function getCatalogArtistDetail(deezerId) {
     },
     albums,
     eps: [],
-    singles: [],
+    singles,
     extras: [],
+    top_tracks: topTracks,
+    related_artists: relatedArtists,
   };
 }
 
@@ -4667,6 +4743,18 @@ const server = http.createServer(async (req, res) => {
         };
       });
     return sendJson(req, res, 200, matched);
+  }
+  m = path.match(/^\/api\/v1\/catalog\/artist\/([^/]+)\/([^/]+)\/stream$/);
+  if (m) {
+    const detail = getCatalogArtistDetail(decodeURIComponent(m[2]));
+    if (!detail) return sendJson(req, res, 404, { error: 'Artist not found' });
+    res.writeHead(200, {
+      ...corsHeaders(req),
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+    });
+    res.end(`${JSON.stringify({ stage: 'merged', detail, done: true, elapsed_ms: 4 })}\n`);
+    return;
   }
   m = path.match(/^\/api\/v1\/catalog\/artist\/([^/]+)\/([^/]+)$/);
   if (m) {
