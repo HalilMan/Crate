@@ -7,6 +7,7 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   icon?: string;
   trailing?: ReactNode;
   error?: boolean;
+  pill?: boolean;
   wrapperClassName?: string;
 }
 
@@ -21,6 +22,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     icon,
     trailing,
     error = false,
+    pill = false,
     disabled = false,
     className = '',
     wrapperClassName = '',
@@ -38,14 +40,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       data-error={error ? 'true' : undefined}
       style={{
         height: spec.height,
-        borderRadius: spec.radius,
+        borderRadius: pill ? 'var(--r-pill)' : spec.radius,
         backgroundColor: 'var(--pd-surface-2)',
         border: isLg ? 'none' : `1px solid ${error ? 'var(--pd-err)' : 'var(--pd-hairline-strong)'}`,
         boxShadow: isLg
           ? `inset 0 0 0 1px ${error ? 'var(--pd-err)' : 'var(--pd-hairline-strong)'}`
           : undefined,
-        paddingLeft: icon ? '10px' : '12px',
-        paddingRight: trailing ? '8px' : '12px',
+        paddingLeft: icon ? (pill ? '14px' : '10px') : pill ? '16px' : '12px',
+        paddingRight: trailing ? (pill ? '10px' : '8px') : pill ? '16px' : '12px',
       }}
       className={`pd-input-shell flex min-w-0 w-full items-center gap-2 ${
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-text'

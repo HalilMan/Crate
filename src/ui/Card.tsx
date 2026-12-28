@@ -31,7 +31,7 @@ export function Card({
   return (
     <div
       style={{
-        borderRadius: radius === 'xl' ? 'var(--r-xl)' : 'var(--r-lg)',
+        borderRadius: 'var(--r-lg)',
         ...style,
       }}
       className={`${surfaceClass} ${PAD_CLASS[padding]} transition-colors duration-150 ${

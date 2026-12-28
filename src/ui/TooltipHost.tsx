@@ -7,78 +7,96 @@ interface ActiveTooltip {
   anchorMode: 'cursor' | 'element';
 }
 
-const SHOW_DELAY_MS = 500;
+const SHOW_DELAY_MS = 620;
 const SKIP_DELAY_WINDOW_MS = 400;
 const EXIT_DURATION_MS = 100;
 const VIEWPORT_PAD = 8;
 const CURSOR_OFFSET_PX = 12;
 const ELEMENT_OFFSET_PX = 8;
 
+interface TooltipPosition {
+  left: number;
+  top: number;
+  placement: 'top' | 'bottom';
+  origin: string;
+}
+
 function computeCursorPosition(
   pointerX: number,
   pointerY: number,
   tipWidth: number,
   tipHeight: number,
-): { left: number; top: number } {
+): TooltipPosition {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  let left = pointerX + CURSOR_OFFSET_PX;
-  if (left + tipWidth + VIEWPORT_PAD > vw) {
-    left = pointerX - tipWidth - CURSOR_OFFSET_PX;
-  }
+  const flipsRight = pointerX + CURSOR_OFFSET_PX + tipWidth + VIEWPORT_PAD > vw;
+  let left = flipsRight ? pointerX - tipWidth - CURSOR_OFFSET_PX : pointerX + CURSOR_OFFSET_PX;
   left = Math.max(VIEWPORT_PAD, Math.min(left, vw - tipWidth - VIEWPORT_PAD));
 
-  let top = pointerY + CURSOR_OFFSET_PX;
-  if (top + tipHeight + VIEWPORT_PAD > vh) {
-    top = pointerY - tipHeight - CURSOR_OFFSET_PX;
-  }
+  const flipsBottom = pointerY + CURSOR_OFFSET_PX + tipHeight + VIEWPORT_PAD > vh;
+  let top = flipsBottom ? pointerY - tipHeight - CURSOR_OFFSET_PX : pointerY + CURSOR_OFFSET_PX;
   top = Math.max(VIEWPORT_PAD, Math.min(top, vh - tipHeight - VIEWPORT_PAD));
 
-  return { left: Math.round(left), top: Math.round(top) };
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    placement: flipsBottom ? 'top' : 'bottom',
+    origin: `${flipsBottom ? 'bottom' : 'top'} ${flipsRight ? 'right' : 'left'}`,
+  };
 }
 
 function computeElementPosition(
   anchorRect: DOMRect,
   tipWidth: number,
   tipHeight: number,
-): { left: number; top: number } {
+): TooltipPosition {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  let left = anchorRect.left + anchorRect.width / 2 - tipWidth / 2;
+  const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+  let left = anchorCenterX - tipWidth / 2;
   left = Math.max(VIEWPORT_PAD, Math.min(left, vw - tipWidth - VIEWPORT_PAD));
 
+  let placement: 'top' | 'bottom' = 'top';
   let top = anchorRect.top - tipHeight - ELEMENT_OFFSET_PX;
   if (top < VIEWPORT_PAD) {
+    placement = 'bottom';
     top = anchorRect.bottom + ELEMENT_OFFSET_PX;
   }
   top = Math.max(VIEWPORT_PAD, Math.min(top, vh - tipHeight - VIEWPORT_PAD));
 
-  return { left: Math.round(left), top: Math.round(top) };
+  const roundedLeft = Math.round(left);
+  const originX = Math.max(8, Math.min(Math.round(tipWidth - 8), Math.round(anchorCenterX - roundedLeft)));
+
+  return {
+    left: roundedLeft,
+    top: Math.round(top),
+    placement,
+    origin: `${originX}px ${placement === 'top' ? 'bottom' : 'top'}`,
+  };
 }
 
 /**
  * Global PD1 Frosted Tooltip Host
- * - Single `.pd-glass` tooltip (`Rethink Sans`, `12px`, rounded, viewport-clamped)
- * - Intercepts native `title` attributes on pointerover (migrating them to `data-pd-tooltip`)
- *   so Chromium's boxy OS tooltip never appears, and supports `data-pd-tooltip` directly
- * - Positions directly near the mouse cursor (+12px offset with viewport clamping) by default
- *   so tall elements like the sidebar resize bar show the tooltip right where the cursor is
- * - Supports optional `data-pd-tooltip-anchor="element"` override for tiny edge buttons
- * - 500ms warm-up hover delay with 400ms skip-delay cooldown (instant 0ms open when switching
- *   between tooltips back-to-back); hides immediately on click, scroll, keydown, or blur
+ * - Single `.pd-glass` tooltip (`Rethink Sans`, `12px`, rounded, viewport-clamped, `pointer-events: none`)
+ * - Element-anchored by default (`8px` above/below the hovered control with directional `transform-origin`,
+ *   never chasing or obstructing the cursor); supports optional `data-pd-tooltip-anchor="cursor"` opt-in
+ * - 620ms initial warm-up hover delay with 400ms skip-delay cooldown; hides immediately on pointerdown,
+ *   click, scroll, wheel, keydown, contextmenu, or blur
  */
 export function TooltipHost() {
   const [tip, setTip] = useState<ActiveTooltip | null>(null);
   const [visible, setVisible] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number }>({
+  const [pos, setPos] = useState<TooltipPosition>({
     left: -9999,
     top: -9999,
+    placement: 'top',
+    origin: 'center bottom',
   });
   const tipRef = useRef<HTMLDivElement | null>(null);
   const activeAnchorRef = useRef<HTMLElement | null>(null);
-  const activeAnchorModeRef = useRef<'cursor' | 'element'>('cursor');
+  const activeAnchorModeRef = useRef<'cursor' | 'element'>('element');
   const pointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const showTimerRef = useRef<number | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -233,7 +251,7 @@ export function TooltipHost() {
       }
 
       const anchorMode: 'cursor' | 'element' =
-        match.el.getAttribute('data-pd-tooltip-anchor') === 'element' ? 'element' : 'cursor';
+        match.el.getAttribute('data-pd-tooltip-anchor') === 'cursor' ? 'cursor' : 'element';
       scheduleShow(match, anchorMode);
     };
 
@@ -321,7 +339,7 @@ export function TooltipHost() {
             tipRect.height,
           );
 
-    setPos({ left: next.left, top: next.top });
+    setPos(next);
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
     }
@@ -333,6 +351,9 @@ export function TooltipHost() {
 
   if (!tip) return null;
 
+  const hiddenTransform =
+    pos.placement === 'top' ? 'translateY(4px) scale(0.96)' : 'translateY(-4px) scale(0.96)';
+
   return (
     <div
       ref={tipRef}
@@ -340,10 +361,12 @@ export function TooltipHost() {
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
+        transformOrigin: pos.origin,
+        pointerEvents: 'none',
         borderRadius: 'var(--r-sm)',
         color: 'var(--pd-ink-1)',
         opacity: visible ? 1 : 0,
-        transform: visible ? 'translateY(0) scale(1)' : 'translateY(3px) scale(0.97)',
+        transform: visible ? 'translateY(0) scale(1)' : hiddenTransform,
         transition: visible
           ? 'opacity 160ms var(--pd-ease-decel), transform 160ms var(--pd-ease-spring)'
           : `opacity ${EXIT_DURATION_MS}ms var(--pd-ease-decel), transform ${EXIT_DURATION_MS}ms var(--pd-ease-decel)`,

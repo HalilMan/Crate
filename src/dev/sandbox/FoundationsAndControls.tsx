@@ -252,9 +252,9 @@ export function FoundationsAndControls({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone="neutral">--r-sm 8px</Badge>
-              <Badge tone="neutral">--r-md 12px</Badge>
               <Badge tone="neutral">--r-lg 16px</Badge>
-              <Badge tone="neutral">--r-xl 20px</Badge>
+              <Badge tone="neutral">--r-pill 9999px</Badge>
+              <Badge tone="neutral">--r-joint 3px</Badge>
             </div>
           </div>
 
@@ -286,10 +286,10 @@ export function FoundationsAndControls({
               </div>
             </div>
 
-            {/* 12 + 8 = 20 */}
+            {/* 8 + 8 = 16 (Unified Card / Recommended / Catalog tier) */}
             <div
               style={{
-                borderRadius: 'var(--r-xl)',
+                borderRadius: 'var(--r-lg)',
                 padding: '8px',
                 backgroundColor: 'var(--pd-surface-1)',
                 border: '1px solid var(--pd-hairline-strong)',
@@ -297,16 +297,16 @@ export function FoundationsAndControls({
             >
               <div
                 style={{
-                  borderRadius: 'var(--r-md)',
+                  borderRadius: 'var(--r-sm)',
                   backgroundColor: 'var(--pd-surface-3)',
                   border: '1px solid var(--pd-hairline-strong)',
                 }}
                 className="flex items-center justify-between gap-2 px-3 py-3"
               >
                 <div>
-                  <div className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Recommended Card</div>
+                  <div className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Recommended / Catalog Card</div>
                   <div className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
-                    20px outer = 12px cover + 8px pad
+                    16px outer = 8px cover + 8px pad
                   </div>
                 </div>
                 <Icon name="check_circle" size={20} filled className="text-[var(--pd-ok)]" />
@@ -416,22 +416,14 @@ export function FoundationsAndControls({
                   <Button size={sz} variant="secondary" icon="sync" disabled>
                     Disabled
                   </Button>
-                  <div
-                    style={{
-                      borderRadius: 'var(--r-pill)',
-                      background: 'linear-gradient(135deg, #1E1B4B 0%, #581C87 100%)',
-                    }}
-                    className="inline-flex p-0.5"
+                  <Button
+                    size={sz}
+                    variant="glass"
+                    icon="auto_awesome"
+                    onClick={() => onActionFeedback(`Button glass (${sz})`)}
                   >
-                    <Button
-                      size={sz}
-                      variant="glassOnDark"
-                      icon="auto_awesome"
-                      onClick={() => onActionFeedback(`Button glassOnDark (${sz})`)}
-                    >
-                      Glass CTA
-                    </Button>
-                  </div>
+                    Glass
+                  </Button>
                 </div>
               );
             })}

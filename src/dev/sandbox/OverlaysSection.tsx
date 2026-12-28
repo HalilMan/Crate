@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArtworkLightbox,
   Badge,
@@ -37,6 +37,23 @@ export function OverlaysSection({
   const [miniVolume, setMiniVolume] = useState(0.82);
   const [miniMuted, setMiniMuted] = useState(false);
   const [deviceTarget, setDeviceTarget] = useState<'desktop' | 'phone'>('desktop');
+  const specimenVolRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = specimenVolRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.05 : -0.05;
+      setMiniVolume((prevVol) => {
+        const next = Math.min(1, Math.max(0, Number((prevVol + delta).toFixed(2))));
+        setMiniMuted(next === 0);
+        return next;
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const ram = SAMPLE_ALBUMS[0];
   const miniDuration = 544; // 9:04
@@ -228,28 +245,28 @@ export function OverlaysSection({
           <div>
             <div className="pd-heading-sm text-[var(--pd-ink-1)]">Custom P1D Tooltip (`TooltipHost`)</div>
             <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
-              Zero native OS `title=` popups. Hover either target to inspect the `.pd-glass` cursor-anchored and element-anchored tooltips.
+              Element-anchored by default (`8px` above/below with directional origin, `620ms` warm-up, instant hide on click/scroll). Hover to inspect.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
               size="sm"
               variant="secondary"
-              icon="mouse"
-              data-pd-tooltip="Cursor-anchored P1D glass tooltip (+12px pointer offset)"
-              onClick={() => onActionFeedback('Tested cursor tooltip')}
+              icon="center_focus_strong"
+              data-pd-tooltip="Element-anchored P1D glass tooltip (default · 8px above/below)"
+              onClick={() => onActionFeedback('Tested element tooltip')}
             >
-              Hover Cursor Tooltip
+              Hover Element Tooltip
             </Button>
             <Button
               size="sm"
               variant="secondary"
-              icon="center_focus_strong"
-              data-pd-tooltip="Element-anchored P1D glass tooltip (centered above button)"
-              data-pd-tooltip-anchor="element"
-              onClick={() => onActionFeedback('Tested element tooltip')}
+              icon="mouse"
+              data-pd-tooltip="Opt-in cursor-anchored tooltip (+12px pointer offset)"
+              data-pd-tooltip-anchor="cursor"
+              onClick={() => onActionFeedback('Tested cursor tooltip')}
             >
-              Hover Element Tooltip
+              Hover Cursor Opt-In
             </Button>
             <IconButton
               size="sm"
@@ -287,7 +304,7 @@ export function OverlaysSection({
         >
           <div
             style={{ borderRadius: 'var(--r-pill)' }}
-            className="pd-glass flex h-14 w-full max-w-[820px] items-center gap-3 px-2.5"
+            className="pd-glass flex h-14 w-full max-w-[820px] items-center gap-3 px-[9px]"
           >
             {/* 38x38 Cover + MarqueeText Track Info */}
             <div className="flex min-w-0 max-w-[215px] shrink-0 items-center gap-2.5">
@@ -383,14 +400,25 @@ export function OverlaysSection({
               </span>
             </div>
 
-            {/* Wheel-Scrollable Mute + Volume (symmetric right inset matching left cover) */}
-            <div className="flex shrink-0 items-center gap-1.5 pr-1">
+            {/* Connected Noctis-Style Volume Pill (symmetric 9px right margin matching left cover) */}
+            <div
+              ref={specimenVolRef}
+              data-pd-tooltip={`Volume ${volPct}% — scroll mouse wheel to adjust`}
+              style={{
+                height: '38px',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'color-mix(in srgb, var(--pd-surface-3) 68%, transparent)',
+                border: '1px solid var(--pd-hairline)',
+              }}
+              className="flex shrink-0 items-center gap-1.5 pl-1 pr-3 transition-colors hover:border-[var(--pd-hairline-strong)]"
+            >
               <IconButton
                 size="sm"
                 variant="ghost"
                 pill
                 icon={volIcon}
                 label={miniMuted ? 'Unmute' : 'Mute'}
+                style={{ width: '30px', height: '30px' }}
                 onClick={() => setMiniMuted((v) => !v)}
               />
               <Slider

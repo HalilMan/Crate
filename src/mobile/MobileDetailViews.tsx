@@ -36,6 +36,7 @@ import {
   MarqueeText,
   MissingCoverBadge,
   OwnedCoverBadge,
+  Segmented,
   Skeleton,
   copyTextWithToast,
 } from '../ui';
@@ -2452,58 +2453,29 @@ export function MobileArtistView({
         </section>
       )}
 
-      {/* Clean horizontally-scrollable sleek 32px P1A Pill Tabs + Grid/List layout toggle */}
+      {/* Clean horizontally-scrollable sliding Segmented Pill Tabs + Grid/List layout toggle */}
       <div className="flex items-center gap-2">
         <div
           ref={filterPillsRail.railRef}
           {...filterPillsRail.railHandlers}
           style={filterPillsRail.railStyle}
-          role="tablist"
-          aria-label="Artist discography tabs"
-          className="pd-scrollbar-none -ml-4 flex min-w-0 flex-1 scroll-pl-4 scroll-pr-2 items-center gap-1.5 overflow-x-auto pl-4 pr-2"
+          className="pd-scrollbar-none -ml-4 flex min-w-0 flex-1 scroll-pl-4 scroll-pr-2 items-center overflow-x-auto pl-4 pr-2"
         >
-          {(
-            [
-              { value: 'overview', label: 'Overview', count: null },
-              { value: 'albums', label: 'Albums', count: albumReleases.length },
-              { value: 'singles_eps', label: 'Singles & EPs', count: singleEpReleases.length },
+          <Segmented<MobileArtistTab>
+            size="lg"
+            value={tab}
+            onChange={setTab}
+            aria-label="Artist discography tabs"
+            options={[
+              { value: 'overview', label: 'Overview' },
+              { value: 'albums', label: 'Albums', badge: albumReleases.length > 0 ? albumReleases.length : undefined },
+              { value: 'singles_eps', label: 'Singles & EPs', badge: singleEpReleases.length > 0 ? singleEpReleases.length : undefined },
               ...(effectiveLocalId
-                ? [{ value: 'songs' as const, label: 'Songs', count: localSongs.length }]
+                ? [{ value: 'songs' as const, label: 'Songs', badge: localSongs.length > 0 ? localSongs.length : undefined }]
                 : []),
-              { value: 'not_in_library', label: 'Not in Library', count: notInLibraryReleases.length },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.value)}
-                className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
-              >
-                <span
-                  style={{
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                    border: active
-                      ? '1px solid color-mix(in srgb, var(--pd-accent) 34%, transparent)'
-                      : '1px solid var(--pd-hairline)',
-                    color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className={`pd-press inline-flex h-8 items-center gap-1 whitespace-nowrap px-3 text-[12px] leading-none transition-colors ${
-                    active ? 'font-semibold' : 'font-medium group-hover:text-[var(--pd-ink-1)]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== null && item.count > 0 && (
-                    <span className="pd-tabular opacity-75">({item.count})</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
+              { value: 'not_in_library', label: 'Not in Library', badge: notInLibraryReleases.length > 0 ? notInLibraryReleases.length : undefined },
+            ]}
+          />
         </div>
         {tab !== 'songs' && (
           <IconButton

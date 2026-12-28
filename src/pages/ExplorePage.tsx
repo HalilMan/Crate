@@ -178,7 +178,7 @@ export function ExplorePage({
           return (
             <div
               key={`${item.provider}-${item.id}`}
-              style={{ borderRadius: 'var(--r-xl)' }}
+              style={{ borderRadius: 'var(--r-lg)' }}
               onContextMenu={(e) =>
                 openCrateContextMenu(
                   e,
@@ -233,14 +233,14 @@ export function ExplorePage({
                 className="flex min-w-0 cursor-pointer flex-col text-left"
               >
                 <div
-                  style={{ borderRadius: 'var(--r-md)' }}
+                  style={{ borderRadius: 'var(--r-sm)' }}
                   className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                 >
                   <CoverImage
                     src={item.cover_url}
                     alt={item.title}
-                    radius="md"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    radius="sm"
+                    className="pd-cover-zoom h-full w-full object-cover"
                   />
                   {isAlbumOwned(item) && <OwnedCoverBadge />}
                 </div>
@@ -262,7 +262,6 @@ export function ExplorePage({
                 fullWidth
                 loading={isGrabbing}
                 icon={isQueued ? 'downloading' : 'download'}
-                style={{ borderRadius: 'var(--r-md)' }}
                 onClick={() => {
                   if (isQueued) {
                     onOpenDownloads?.();
@@ -388,7 +387,7 @@ export function ExplorePage({
                       artistName: artist.name,
                     })}
                     onClick={() => openArtist(artist)}
-                    style={{ borderRadius: 'var(--r-xl)' }}
+                    style={{ borderRadius: 'var(--r-lg)' }}
                     className="pd-press group flex min-w-0 cursor-pointer flex-col items-center p-3 text-center transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
                     <div className="relative aspect-square w-full max-w-[136px] overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
@@ -398,7 +397,7 @@ export function ExplorePage({
                         radius="pill"
                         fallbackIconName="person"
                         fallbackIconSize={32}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                        className="pd-cover-zoom h-full w-full object-cover"
                       />
                     </div>
                     <p className="pd-body-md mt-3 w-full truncate font-medium text-[var(--pd-ink-1)]">

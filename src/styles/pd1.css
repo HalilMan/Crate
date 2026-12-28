@@ -102,12 +102,13 @@ html[data-pd-theme="dark"],
   --pd-font-display: "Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --pd-font-ui: "Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  /* Shape Language — Soft & Sculpted */
-  --r-pill: 9999px;
-  --r-xl: 20px;
-  --r-lg: 16px;
-  --r-md: 12px;
+  /* Shape Language — 3-Tier Platter System (+ 3px M3E connected joint micro-corner) */
   --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 16px;
+  --r-pill: 9999px;
+  --r-joint: 3px;
 
   /* Locked Control Heights */
   --pd-h-sm: 32px;
@@ -271,7 +272,7 @@ pre,
 }
 
 /* --------------------------------------------------------------------------
-   3. Material Symbols Rounded — Variable Icon Font + 180ms FILL Morph
+   3. Material Symbols Rounded — Instant FILL Swap + B1 Center Spring Pop
    -------------------------------------------------------------------------- */
 
 .pd-icon {
@@ -293,8 +294,8 @@ pre,
   font-variant-ligatures: normal;
   font-feature-settings: "liga" 1;
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  transform-origin: center;
   transition:
-    font-variation-settings var(--pd-dur-icon) var(--pd-ease-decel),
     color 150ms var(--pd-ease-decel),
     transform 150ms var(--pd-ease-spring);
 }
@@ -302,6 +303,37 @@ pre,
 .pd-icon[data-filled="true"],
 .pd-icon-filled {
   font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+}
+
+@keyframes pd-icon-b1-pop {
+  0% {
+    transform: scale(0.82);
+  }
+  60% {
+    transform: scale(1.11);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pd-icon-pop {
+  transform-origin: center;
+  animation: pd-icon-b1-pop 200ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+
+@keyframes pd-refresh-spin-once {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pd-icon-refresh-spin {
+  transform-origin: center;
+  animation: pd-refresh-spin-once 520ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
 .pd-icon-hover-fill:focus-visible .pd-icon {
@@ -567,7 +599,7 @@ pre,
 @keyframes pd-spring-pop {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(var(--pd-pop-dy, 6px)) scale(0.96);
   }
   to {
     opacity: 1;
@@ -586,7 +618,31 @@ pre,
   }
   to {
     opacity: 0;
-    transform: translateY(4px) scale(0.96);
+    transform: translateY(var(--pd-pop-dy, 4px)) scale(0.96);
+  }
+}
+
+/* Segmented sliding pill indicator */
+.pd-segmented-thumb {
+  transition:
+    transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1),
+    width 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  will-change: transform, width;
+}
+
+.pd-segmented-thumb[data-animate="false"] {
+  transition: none !important;
+}
+
+/* Interruptible GPU-composited cover hover scale (strictly hover-capable pointers) */
+.pd-cover-zoom {
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .pd-cover-zoom {
+    transform: scale(1.035);
   }
 }
 
@@ -777,6 +833,22 @@ input[type="number"]::-webkit-outer-spin-button,
   background-color: var(--pd-surface-3);
 }
 
+.pd-btn-glass {
+  background: color-mix(in srgb, var(--pd-surface-2) 68%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border-color: var(--pd-glass-border);
+  color: var(--pd-ink-1);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+
+html[data-pd-theme="light"] .pd-btn-glass,
+.pd1-root[data-pd-theme="light"] .pd-btn-glass {
+  background: color-mix(in srgb, var(--pd-surface-2) 78%, transparent);
+  border-color: rgba(20, 20, 22, 0.14);
+  box-shadow: 0 2px 8px rgba(20, 20, 22, 0.08);
+}
+
 .pd-sidebar-item {
   background-color: transparent;
   color: var(--pd-ink-2);
@@ -785,6 +857,11 @@ input[type="number"]::-webkit-outer-spin-button,
 @media (hover: hover) and (pointer: fine) {
   .pd-btn-secondary:hover:not(:disabled) {
     background-color: color-mix(in srgb, var(--pd-surface-3) 86%, var(--pd-ink-1) 14%);
+  }
+
+  .pd-btn-glass:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pd-surface-3) 82%, transparent);
+    border-color: var(--pd-hairline-strong);
   }
 
   .pd-glass-row:hover,
@@ -1070,8 +1147,18 @@ html[data-pd-theme="light"] .p1a-live-cover-scrim,
   }
 
   .pd-view-enter,
-  .pd-skeleton {
+  .pd-skeleton,
+  .pd-icon-pop,
+  .pd-icon-refresh-spin {
     animation: none !important;
+  }
+
+  .pd-segmented-thumb {
+    transition: none !important;
+  }
+
+  .group:hover .pd-cover-zoom {
+    transform: none !important;
   }
 
   .pd-marquee-host[data-overflow="true"],
@@ -1144,9 +1231,23 @@ html[data-pd-reduce-motion="true"] .pd-mini-out,
 
 html[data-pd-reduce-motion="true"] .pd-view-enter,
 html[data-pd-reduce-motion="true"] .pd-skeleton,
+html[data-pd-reduce-motion="true"] .pd-icon-pop,
+html[data-pd-reduce-motion="true"] .pd-icon-refresh-spin,
 .pd1-root[data-pd-reduce-motion="true"] .pd-view-enter,
-.pd1-root[data-pd-reduce-motion="true"] .pd-skeleton {
+.pd1-root[data-pd-reduce-motion="true"] .pd-skeleton,
+.pd1-root[data-pd-reduce-motion="true"] .pd-icon-pop,
+.pd1-root[data-pd-reduce-motion="true"] .pd-icon-refresh-spin {
   animation: none !important;
+}
+
+html[data-pd-reduce-motion="true"] .pd-segmented-thumb,
+.pd1-root[data-pd-reduce-motion="true"] .pd-segmented-thumb {
+  transition: none !important;
+}
+
+html[data-pd-reduce-motion="true"] .group:hover .pd-cover-zoom,
+.pd1-root[data-pd-reduce-motion="true"] .group:hover .pd-cover-zoom {
+  transform: none !important;
 }
 
 html[data-pd-reduce-motion="true"] .pd-marquee-host[data-overflow="true"],

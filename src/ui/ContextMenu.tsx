@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -146,7 +147,12 @@ export function ContextMenuHost() {
   const { open, openSeq, x, y, subject, items, openMenu, closeMenu } = useContextMenuStore();
   const { mounted, closing } = usePresence(open, 150);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y });
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    origin: string;
+    popDy: string;
+  }>({ left: x, top: y, origin: 'top left', popDy: '-4px' });
   const [activeIndex, setActiveIndex] = useState<number>(-1);
 
   // Global right-click interceptor: provides text/input menu and suppresses native browser menu on chrome
@@ -268,7 +274,7 @@ export function ContextMenuHost() {
     return () => window.removeEventListener('contextmenu', onContextMenu);
   }, [openMenu, closeMenu]);
 
-  // Clamp menu within viewport bounds
+  // Clamp menu within viewport bounds and compute directional transform-origin from spawn corner
   useLayoutEffect(() => {
     if (!open) return;
     setActiveIndex(-1);
@@ -277,9 +283,18 @@ export function ContextMenuHost() {
     const rect = el?.getBoundingClientRect();
     const w = rect?.width ?? 232;
     const h = rect?.height ?? 180;
-    const left = Math.max(pad, Math.min(x, window.innerWidth - w - pad));
-    const top = Math.max(pad, Math.min(y, window.innerHeight - h - pad));
-    setPos({ left, top });
+    const flipsRight = x + w + pad > window.innerWidth;
+    const flipsBottom = y + h + pad > window.innerHeight;
+    const left = Math.max(pad, Math.min(flipsRight ? x - w : x, window.innerWidth - w - pad));
+    const top = Math.max(pad, Math.min(flipsBottom ? y - h : y, window.innerHeight - h - pad));
+    const originY = flipsBottom ? 'bottom' : 'top';
+    const originX = flipsRight ? 'right' : 'left';
+    setPos({
+      left,
+      top,
+      origin: `${originY} ${originX}`,
+      popDy: flipsBottom ? '4px' : '-4px',
+    });
   }, [open, x, y, items]);
 
   // Dismiss on outside click, scroll, blur, resize, or keyboard navigation
@@ -354,12 +369,16 @@ export function ContextMenuHost() {
         e.preventDefault();
         e.stopPropagation();
       }}
-      style={{
-        left: `${pos.left}px`,
-        top: `${pos.top}px`,
-        borderRadius: 'var(--r-lg)',
-        padding: '8px',
-      }}
+      style={
+        {
+          left: `${pos.left}px`,
+          top: `${pos.top}px`,
+          transformOrigin: pos.origin,
+          '--pd-pop-dy': pos.popDy,
+          borderRadius: 'var(--r-lg)',
+          padding: '8px',
+        } as CSSProperties
+      }
       className={`pd-glass ${
         closing ? 'pd-pop-out pointer-events-none' : 'pd-pop-in'
       } fixed z-[100] flex min-w-[216px] max-w-[276px] flex-col gap-0.5`}

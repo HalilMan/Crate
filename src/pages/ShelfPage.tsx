@@ -940,7 +940,7 @@ export function ShelfPage({
                           fallbackSrc={alb.cover_url}
                           alt={alb.title}
                           radius="md"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          className="pd-cover-zoom h-full w-full object-cover"
                         />
                         {missingCount > 0 && <MissingCoverBadge count={missingCount} />}
                         {/* 3-Layer Progressive Disclosure: Upgrade / Studio Telemetry */}
@@ -1165,7 +1165,7 @@ export function ShelfPage({
                       alt={artist.display_name}
                       radius="pill"
                       fallbackIconName="person"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      className="pd-cover-zoom h-full w-full object-cover"
                     />
                   </div>
                   <div className="mt-2.5 flex min-w-0 items-center gap-1.5">

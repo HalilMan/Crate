@@ -23,8 +23,9 @@ export interface SegmentedProps<T extends string> {
 
 /**
  * PD1 True Concentric Pill-in-Pill Segmented Control:
- * - Outer track: `--r-pill`, uniform `4px` padding
- * - Active thumb: `--r-pill`, full inner height (`100%`)
+ * - Outer track: `--r-pill`, mathematically uniform 4-sided padding (`3px` sm / `4px` md+lg)
+ * - Active thumb: single persistent `position: absolute` pill smoothly animating `translateX` + `width`
+ *   (`220ms cubic-bezier(0.2, 0.9, 0.3, 1)`, disabled cleanly under Reduce Motion)
  */
 export function Segmented<T extends string>({
   value,
@@ -36,45 +37,56 @@ export function Segmented<T extends string>({
   'aria-label': ariaLabel,
 }: SegmentedProps<T>) {
   const spec = CONTROL_SIZE_MAP[size];
+  const inset = size === 'sm' ? 3 : 4;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Map<T, HTMLButtonElement | null>>(new Map());
-  const hasMeasuredRef = useRef(false);
-  const [thumb, setThumb] = useState<{ left: number; width: number; ready: boolean; animate: boolean }>({
+  const [thumb, setThumb] = useState<{ left: number; width: number; ready: boolean }>({
     left: 0,
     width: 0,
     ready: false,
-    animate: false,
   });
+  const [canAnimate, setCanAnimate] = useState(false);
 
-  const measure = useCallback(
-    (allowAnimate: boolean) => {
-      const btn = btnRefs.current.get(value);
-      if (!btn) {
-        setThumb((prev) => (prev.ready ? { ...prev, ready: false } : prev));
-        return;
-      }
-      const left = btn.offsetLeft;
-      const width = btn.offsetWidth;
-      if (width <= 0) return;
-      const shouldAnimate = allowAnimate && hasMeasuredRef.current;
-      hasMeasuredRef.current = true;
-      setThumb((prev) =>
-        prev.ready && prev.left === left && prev.width === width && prev.animate === shouldAnimate
-          ? prev
-          : { left, width, ready: true, animate: shouldAnimate },
-      );
-    },
-    [value],
-  );
+  const measure = useCallback(() => {
+    const btn = btnRefs.current.get(value);
+    if (!btn) {
+      setThumb((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const left = btn.offsetLeft;
+    const width = btn.offsetWidth;
+    if (width <= 0) return;
+    setThumb((prev) =>
+      prev.ready && prev.left === left && prev.width === width
+        ? prev
+        : { left, width, ready: true },
+    );
+  }, [value]);
 
   useLayoutEffect(() => {
-    measure(true);
+    measure();
   }, [measure, options, size, fullWidth]);
+
+  // Enable smooth CSS transitions on the frame AFTER initial measurement so first paint never flies in,
+  // while every subsequent selection smoothly slides both translateX and width without teleporting.
+  useEffect(() => {
+    if (!thumb.ready || canAnimate) return;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setCanAnimate(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [thumb.ready, canAnimate]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measure(false));
+    const ro = new ResizeObserver(() => measure());
     ro.observe(container);
     return () => ro.disconnect();
   }, [measure]);
@@ -85,32 +97,30 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       style={{
-        height: size === 'lg' ? '46px' : spec.height,
+        height: spec.height,
         borderRadius: 'var(--r-pill)',
         backgroundColor: 'var(--pd-surface-2)',
         border: '1px solid var(--pd-hairline)',
-        padding: size === 'lg' ? '0 3px' : '4px',
+        padding: `${inset}px`,
       }}
       className={`pd-scrollbar-none relative inline-flex max-w-full shrink-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden ${fullWidth ? 'w-full' : ''} ${className}`}
     >
       {thumb.ready && (
         <span
           aria-hidden="true"
+          data-animate={canAnimate ? 'true' : 'false'}
           style={{
             position: 'absolute',
-            top: '4px',
-            bottom: '4px',
+            top: `${inset}px`,
+            bottom: `${inset}px`,
             left: '0px',
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`,
             borderRadius: 'var(--r-pill)',
             backgroundColor: 'var(--pd-surface-3)',
             boxShadow: '0 1px 3px rgba(0, 0, 0, 0.18)',
-            transition: thumb.animate
-              ? 'transform var(--pd-dur-spring) var(--pd-ease-spring), width var(--pd-dur-spring) var(--pd-ease-spring)'
-              : 'none',
           }}
-          className="pointer-events-none z-0"
+          className="pd-segmented-thumb pointer-events-none z-0"
         />
       )}
       {options.map((opt) => {
@@ -131,7 +141,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(opt.value)}
             style={{
               height: '100%',
-              width: iconOnly && !fullWidth ? `calc(${spec.height} - 8px)` : undefined,
+              width: iconOnly && !fullWidth ? `calc(${spec.height} - ${inset * 2 + 2}px)` : undefined,
               borderRadius: 'var(--r-pill)',
               fontSize: fullWidth && options.length >= 4 && size === 'lg' ? '13px' : spec.fontSize,
               backgroundColor: 'transparent',

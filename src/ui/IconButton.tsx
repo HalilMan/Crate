@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes, type CSSProperties } from 'react';
+import { forwardRef, useState, type ButtonHTMLAttributes, type CSSProperties } from 'react';
 import { CONTROL_SIZE_MAP, type ControlSize } from './Button';
 import { Icon } from './Icon';
 
@@ -30,12 +30,14 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     style,
     type = 'button',
     title,
+    onClick,
     ...rest
   },
   ref,
 ) {
   const spec = CONTROL_SIZE_MAP[size];
   const isFilled = filled ?? active;
+  const [refreshSpinKey, setRefreshSpinKey] = useState(0);
 
   let variantStyle: CSSProperties = {};
   if (active) {
@@ -66,6 +68,12 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-label={label}
       data-pd-tooltip={title ?? label}
       disabled={disabled}
+      onClick={(e) => {
+        if (icon === 'refresh') {
+          setRefreshSpinKey((k) => k + 1);
+        }
+        onClick?.(e);
+      }}
       style={{
         height: spec.height,
         width: spec.height,
@@ -88,7 +96,13 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       } ${className}`}
       {...rest}
     >
-      <Icon name={icon} size={spec.iconSize} filled={isFilled} className={iconClassName} />
+      <Icon
+        key={icon === 'refresh' && refreshSpinKey > 0 ? `refresh-${refreshSpinKey}` : undefined}
+        name={icon}
+        size={spec.iconSize}
+        filled={isFilled}
+        className={`${icon === 'refresh' && refreshSpinKey > 0 && !iconClassName?.includes('animate-spin') ? 'pd-icon-refresh-spin' : ''} ${iconClassName ?? ''}`.trim()}
+      />
     </button>
   );
 });

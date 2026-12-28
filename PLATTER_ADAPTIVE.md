@@ -81,7 +81,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
   - Album grids, Artist grids, Track rows, Wanted/Mastering rows, and Download rows render **directly on `--pd-surface-0`** without heavy outer `Card` boxes or borders, freeing up horizontal breathing room on `360px` phones.
   - Grid items pair borderless `CoverImage` (`radius="md"` for albums, `radius="pill"` for circular artists) with crisp typography directly beneath.
   - List rows use subtle horizontal hairline separators and calm tonal secondary/icon-only row actions (reserving solid `--pd-accent` strictly for primary CTAs). For interactive, active-highlighted, or drag-reorder lists (Album track rows, Artist Songs rows, `Home Layout` drag list), use standalone `1px` separator lines *between* rows — hidden immediately above and below active, hovered, or dragged rows — never combining `rounded-*` with `border-b` or `divide-y` on rounded rows. Drag-reorder rows keep balanced horizontal and vertical `items-center` padding around the 6-dot handle and `Toggle`.
-  - Reserve `Card` (`radius="xl"`, `surface="surface-1"`) for grouped Settings sections, alert/status banners, and elevated hero surfaces (Highlights cards).
+  - Reserve `Card` (`radius="lg"`, `surface="surface-1"`, `16px`) for grouped Settings sections, alert/status banners, and elevated hero surfaces (Highlights cards), following the locked 3-tier radius system (`--r-sm: 8px`, `--r-lg: 16px`, `--r-pill: 9999px`, plus `3px` M3E connected joints).
 
 ---
 

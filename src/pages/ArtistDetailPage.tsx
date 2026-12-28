@@ -646,7 +646,7 @@ export function ArtistDetailPage({
                   fallbackSrc={rel.coverFallback}
                   alt={rel.title}
                   radius="md"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  className="pd-cover-zoom h-full w-full object-cover"
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
                 {rel.inLibrary && rel.missingCount > 0 && (

@@ -56,10 +56,9 @@ Monospace fonts are **banned** from standard UI badges, track durations, album c
 
 - **Single Icon Library:** Google **Material Symbols Rounded** (variable icon font).
 - **Zero Legacy Leaks:** Remove all `lucide-react`, `@phosphor-icons/react`, and legacy custom v1 SVG icons from `CrateIcons.tsx` (keep ONLY the official vinyl app icon assets `Icon1`-`Icon4`). Never show duplicate icons for the same feature (e.g., two Tape Deck icons).
-- **Variable Axes & Morphing:**
+- **Variable Axes & Activation Pop:**
   - Default inactive state: `'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24`
-  - Active nav / active toggle / primary Play-Pause-Heart state: `'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24`
-  - Smooth CSS transition on `font-variation-settings` (`180ms`) for tactile fill morphing.
+  - Active nav / active toggle / primary Play-Pause-Heart state: instant crisp `'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24` swap paired with **B1 Center Spring Pop** (`transform-origin: center`, `200ms cubic-bezier(0.22, 1.4, 0.36, 1)`: `0.82 -> 1.11 -> 1.0`, disabled under `Reduce Motion`). Zero slow sideways `font-variation-settings` contour smear.
 - **Strict Icon Sizing:**
   - Inside `sm` (`32px`) controls: `18px`
   - Inside `md` (`38px`) controls & sidebar items: `20px`
@@ -126,14 +125,13 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 
 ## 5. Shape Language (Soft & Sculpted) & Geometry Scale
 
-### Border Radius Tokens (Option A: Soft & Sculpted)
-- `--r-pill: 9999px` — Primary CTAs, active sidebar pills, Floating Mini Player capsule, status chips, segmented outer track & active thumb (pill-in-pill), toggle track.
-- `--r-xl: 20px` — Modals, Sheets, Settings section containers.
-- `--r-lg: 16px` — Home Highlights hero cards (borderless cover-extracted tonal gradient), Standard elevated cards, Context Menus, Dropdown Popovers.
-- `--r-md: 12px` — Album art (`>= 80px`), secondary action buttons, text inputs, dropdown triggers.
-- `--r-sm: 8px` — Compact row controls, small album thumbs (`<= 56px`), context menu items, nested hover items.
+### Border Radius Tokens (Locked 3-Tier System)
+- **Tier 1 — Subtle / Inner (`--r-sm: 8px`):** Nested items, context menu rows, inner covers, album thumbnails, compact row controls.
+- **Tier 2 — Card / Panel (`--r-lg: 16px`):** ALL cards, panels, modals, sheets, Settings containers, Context Menus, Dropdown Popovers, Home Highlights hero cards, and Recommended/Catalog cards (`8px` inner cover + `8px` pad = `16px` outer — no separate `20px` tier).
+- **Tier 3 — Full Pill (`--r-pill: 9999px`):** Buttons, segmented tracks & sliding thumbs, toggles, search inputs, active sidebar pills, status chips, connected volume pill, Floating Mini Player capsule.
+- *(Plus `--r-joint: 3px` micro-corners reserved strictly for M3E connected inner joints.)*
 
-**Concentric Nesting Rule:** Whenever a rounded element sits inside a padded container, enforce `outer_radius = inner_radius + padding` (e.g., `8px` menu item inside `8px` menu padding = `16px` outer menu radius). No pinched corners anywhere.
+**Concentric Nesting Rule:** Whenever a rounded element sits inside a padded container, enforce `outer_radius = inner_radius + padding` (e.g., `8px` menu item or cover inside `8px` padding = `16px` outer container). No pinched corners anywhere.
 
 **Standalone Row Separators (Zero `rounded-*` + `border-b` Collisions):** Never combine `border-b` (or parent `divide-y`) with rounded active, hovered, or dragged rows (track rows, drag-reorder lists, `Up Next` queue rows). Render standalone `1px` hairline separators *between* rows and hide them immediately above and below active, hovered, or dragged rows. Drag-reorder rows (`Sidebar Customization`, `Home Layout`) maintain balanced horizontal and vertical `items-center` padding so the 6-dot handle and `Toggle` sit centered with breathing room.
 

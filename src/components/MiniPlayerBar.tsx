@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { create } from 'zustand';
 import { api } from '../api/client';
 import type { RemotePlayerCommandName, RemotePlayerTrack } from '../api/types';
@@ -608,7 +608,13 @@ export function OutputDeviceSwitcher({
         <div
           role="menu"
           aria-label="Output Device"
-          style={{ borderRadius: 'var(--r-lg)' }}
+          style={
+            {
+              borderRadius: 'var(--r-lg)',
+              transformOrigin: `${popoverDirection === 'up' ? 'bottom' : 'top'} ${popoverAlign}`,
+              '--pd-pop-dy': popoverDirection === 'up' ? '4px' : '-4px',
+            } as CSSProperties
+          }
           className={`pd-glass pd-pop-in absolute ${posClass} ${alignClass} z-50 w-56 p-2`}
         >
           <p className="pd-micro px-2.5 pt-1 pb-1.5 text-[var(--pd-ink-3)]">
@@ -1652,7 +1658,7 @@ export function MiniPlayerBar({
         }}
         className={`pd-glass ${
           closing ? 'pd-mini-out pointer-events-none' : 'pd-pop-in pointer-events-auto'
-        } flex items-center gap-2.5 pl-[9px] pr-3 lg:pr-5`}
+        } flex items-center gap-2.5 px-[9px]`}
       >
         {/* 38x38 Cover Art + Separate Clickable Title (Album) & Artist (Artist Detail) */}
         {(() => {
@@ -1910,7 +1916,7 @@ export function MiniPlayerBar({
           </span>
         </div>
 
-        {/* Wheel-Scrollable Volume Zone (±5% steps anywhere over Mute + Slider; slider hides below lg) */}
+        {/* Connected Noctis-Style Volume Pill (symmetric 9px right margin matching left cover; wheel anywhere adjusts ±5%) */}
         <div
           ref={volumeZoneRef}
           data-pd-tooltip={
@@ -1918,8 +1924,16 @@ export function MiniPlayerBar({
               ? 'Volume is controlled on Phone'
               : `Volume ${volPct}% — scroll mouse wheel to adjust`
           }
-          className={`flex shrink-0 items-center gap-1.5 ${
-            isRemoteControl ? 'opacity-40 cursor-not-allowed' : ''
+          style={{
+            height: '38px',
+            borderRadius: 'var(--r-pill)',
+            backgroundColor: 'color-mix(in srgb, var(--pd-surface-3) 68%, transparent)',
+            border: '1px solid var(--pd-hairline)',
+          }}
+          className={`flex shrink-0 items-center gap-1.5 pl-1 pr-1 lg:pr-3 transition-colors ${
+            isRemoteControl
+              ? 'opacity-40 cursor-not-allowed'
+              : 'hover:border-[var(--pd-hairline-strong)]'
           }`}
         >
           <button
@@ -1928,7 +1942,7 @@ export function MiniPlayerBar({
             aria-label={isRemoteControl ? 'Volume controlled on Phone' : muted ? 'Unmute' : 'Mute'}
             data-pd-tooltip={isRemoteControl ? 'Volume is controlled on Phone' : muted ? 'Unmute' : 'Mute'}
             onClick={toggleMute}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
+            className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
               isRemoteControl
                 ? 'cursor-not-allowed'
                 : 'pd-press pd-glass-row hover:text-[var(--pd-ink-1)] cursor-pointer'

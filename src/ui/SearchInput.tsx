@@ -31,6 +31,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       ref={ref}
       type="text"
       icon="search"
+      pill
       value={value}
       placeholder={placeholder}
       onChange={(e) => {

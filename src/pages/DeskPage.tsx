@@ -112,7 +112,10 @@ function HorizontalRail({
   }, [itemCount, updateScroll]);
 
   const scrollByDir = (dir: -1 | 1) => {
-    railRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
+    const el = railRef.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.8));
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
   };
 
   return (
@@ -183,8 +186,8 @@ function DesktopHighlightCard({
       onClick={card.onCardClick}
       onContextMenu={(e) => openCrateContextMenu(e, card.menuItems, card.title)}
       style={{
-        borderRadius: 'var(--r-xl)',
-        padding: '12px',
+        borderRadius: 'var(--r-lg)',
+        padding: '8px',
         background: bgGradient,
         border: 'none',
       }}
@@ -249,7 +252,7 @@ function DesktopHighlightCard({
         />
       </div>
 
-      {/* Editorial body: prominent concentric cover art (8px radius + 12px pad = 20px outer) + bold metadata */}
+      {/* Editorial body: prominent concentric cover art (8px radius + 8px pad = 16px outer) + bold metadata */}
       <div className="relative z-10 mt-auto flex items-end gap-3 pt-3.5">
         {card.coverSrc && (
           <div
@@ -261,7 +264,7 @@ function DesktopHighlightCard({
               fallbackSrc={card.coverFallback}
               alt={card.title}
               radius="sm"
-              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+              className="pd-cover-zoom h-full w-full object-cover"
             />
           </div>
         )}
@@ -1082,11 +1085,11 @@ export function DeskPage({
                         alb.title,
                       )
                     }
-                    style={{ borderRadius: 'var(--r-xl)' }}
+                    style={{ borderRadius: 'var(--r-lg)' }}
                     className="pd-press group flex min-w-0 flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                   >
                     <div
-                      style={{ borderRadius: 'var(--r-md)' }}
+                      style={{ borderRadius: 'var(--r-sm)' }}
                       className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                     >
                       <LiveCardCover
@@ -1096,8 +1099,8 @@ export function DeskPage({
                         src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                         fallbackSrc={alb.cover_url}
                         alt={alb.title}
-                        radius="md"
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        radius="sm"
+                        className="pd-cover-zoom h-full w-full object-cover"
                       />
                       {/* Layer 1: Only actionable states speak; Layer 3: Studio Telemetry */}
                       {isLossy ? (
@@ -1147,6 +1150,7 @@ export function DeskPage({
                 icon="refresh"
                 label="Refresh recommendations"
                 disabled={refreshRecsMut.isPending}
+                iconClassName={refreshRecsMut.isPending ? 'animate-spin' : undefined}
                 onClick={() => refreshRecsMut.mutate()}
               />
               <Button
@@ -1210,7 +1214,7 @@ export function DeskPage({
                       catalogId: item.artist_id,
                       artistName: item.artist_name,
                     })}
-                    style={{ borderRadius: 'var(--r-xl)' }}
+                    style={{ borderRadius: 'var(--r-lg)' }}
                     onContextMenu={(e) =>
                       openCrateContextMenu(
                         e,
@@ -1247,7 +1251,7 @@ export function DeskPage({
                       className="flex min-w-0 cursor-pointer flex-col text-left"
                     >
                       <div
-                        style={{ borderRadius: 'var(--r-md)' }}
+                        style={{ borderRadius: 'var(--r-sm)' }}
                         className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                       >
                         <LiveCardCover
@@ -1255,8 +1259,8 @@ export function DeskPage({
                           album={item.title}
                           src={item.cover_url}
                           alt={item.title}
-                          radius="md"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          radius="sm"
+                          className="pd-cover-zoom h-full w-full object-cover"
                         />
                         {isAlbumOwned(item) && <OwnedCoverBadge />}
                       </div>
@@ -1275,7 +1279,6 @@ export function DeskPage({
                       variant="secondary"
                       fullWidth
                       icon={isQueued ? 'downloading' : 'download'}
-                      style={{ borderRadius: 'var(--r-md)' }}
                       onClick={() => {
                         if (isQueued) {
                           if (onOpenDownloads) onOpenDownloads();
@@ -1700,7 +1703,7 @@ export function DeskPage({
                     localArtistId: rel.local_artist_id,
                     artistName: rel.artist_name,
                   })}
-                  style={{ borderRadius: 'var(--r-xl)' }}
+                  style={{ borderRadius: 'var(--r-lg)' }}
                   onContextMenu={(e) =>
                     openCrateContextMenu(
                       e,
@@ -1734,14 +1737,14 @@ export function DeskPage({
                     className="flex min-w-0 cursor-pointer flex-col text-left"
                   >
                     <div
-                      style={{ borderRadius: 'var(--r-md)' }}
+                      style={{ borderRadius: 'var(--r-sm)' }}
                       className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                     >
                       <CoverImage
                         src={rel.cover_url}
                         alt={rel.title}
-                        radius="md"
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        radius="sm"
+                        className="pd-cover-zoom h-full w-full object-cover"
                       />
                       <span
                         style={{ borderRadius: 'var(--r-pill)' }}
@@ -1760,7 +1763,6 @@ export function DeskPage({
                     variant="secondary"
                     fullWidth
                     icon="download"
-                    style={{ borderRadius: 'var(--r-md)' }}
                     onClick={() => void grabRadarRelease(rel)}
                   >
                     Grab

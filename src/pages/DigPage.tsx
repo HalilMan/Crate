@@ -731,7 +731,7 @@ export function DigPage({
                             src={rel.cover_url}
                             alt={rel.title}
                             radius="md"
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            className="pd-cover-zoom h-full w-full object-cover"
                           />
                           <span
                             style={{ borderRadius: 'var(--r-pill)' }}
@@ -788,7 +788,7 @@ export function DigPage({
                             alt={ar.display_name}
                             radius="pill"
                             fallbackIconName="person"
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            className="pd-cover-zoom h-full w-full object-cover"
                           />
                         </div>
                         <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
@@ -829,7 +829,7 @@ export function DigPage({
                             src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                             alt={alb.title}
                             radius="md"
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            className="pd-cover-zoom h-full w-full object-cover"
                           />
                         </div>
                         <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
@@ -980,7 +980,7 @@ export function DigPage({
                             alt={art.name}
                             radius="pill"
                             fallbackIconName="person"
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            className="pd-cover-zoom h-full w-full object-cover"
                           />
                         </div>
                         <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
@@ -1103,7 +1103,7 @@ export function DigPage({
                                 src={alb.cover_url}
                                 alt={alb.title}
                                 radius="md"
-                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                className="pd-cover-zoom h-full w-full object-cover"
                               />
                               {(complete || (Boolean(alb.local_album_id) && alb.owned_tracks >= total)) && (
                                 <OwnedCoverBadge />

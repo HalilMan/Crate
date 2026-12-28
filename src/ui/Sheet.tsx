@@ -62,7 +62,7 @@ export function Sheet({
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        style={{ borderRadius: 'var(--r-xl)' }}
+        style={{ borderRadius: 'var(--r-lg)' }}
         className={`pd-glass ${sheetMotionClass} flex flex-col overflow-hidden ${
           isBottom ? 'max-h-[calc(100dvh-2rem)] w-full max-w-2xl' : `h-full ${widthClass}`
         }`}

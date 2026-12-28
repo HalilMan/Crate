@@ -62,7 +62,7 @@ export function Modal({
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
         style={{
-          borderRadius: 'var(--r-xl)',
+          borderRadius: 'var(--r-lg)',
           ...(glass
             ? {}
             : {
