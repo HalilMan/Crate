@@ -13,6 +13,35 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.3.0',
+    date: 'December 2026',
+    headline: 'Instant Discographies, Fix Match Overrides, Noctis Bridge & Linux Tray Fix',
+    summary:
+      'Delivers a much faster SQLite SWR discography engine, 1-click Fix Match and Apple Music Link overrides, the local Noctis Bridge API with the native C# Noctis Companion Plugin, portaled dialogs, and the Ubuntu GNOME tray menu fix.',
+    sections: [
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Blazing-fast discography engine (single-shot iTunes lookup + parallel Deezer merge, persistent provider map, SQLite SWR instant returns, interactive priority lane)',
+        ],
+      },
+      {
+        category: 'New',
+        items: [
+          '1-click "Fix Match / Apple Music Link" override in Artist & Album menus (locks metadata & live artwork across rescans) + 150ms desktop hover prefetch & local-first discography',
+          'Local Noctis Bridge API (/api/v1/bridge/* + track_imported WS events) and native C# Noctis Companion Plugin (Noctis.Plugins.Crate v1.0.0)',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Fixed modals/sheets appearing off-center or behind the Mini Player by portaling all dialogs to document.body',
+          'Fixed blank system tray menu on Ubuntu GNOME by switching Linux trays to Tauri\'s linux-ksni backend (#1)',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.2.0',
     date: 'December 2026',
     headline: 'Animated Covers, Full-Pane Now Playing, Live Watcher & Transfer Resilience',

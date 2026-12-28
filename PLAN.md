@@ -2,7 +2,8 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.1.1`** (v2.0.0 P1D redesign + v2.0.1 Windows ICO & tooltip polish + v2.0.2 narrow-width UI, Artist Follow & calm Downloads polish + v2.0.3 unified Artist discographies, Artwork Lightbox & persistent catalog cache + v2.1.0 Platter 1 Adaptive Android overhaul, live adaptive icons, cover-extracted Highlights & catalog reliability fixes + v2.1.1 Android splash/actionbar & adaptive icon safe-zone fix)
+> Shipped Baseline: **`v2.2.0`** (v2.0.0 P1D redesign + v2.0.1 Windows ICO & tooltip polish + v2.0.2 narrow-width UI, Artist Follow & calm Downloads polish + v2.0.3 unified Artist discographies, Artwork Lightbox & persistent catalog cache + v2.1.0 Platter 1 Adaptive Android overhaul, live adaptive icons, cover-extracted Highlights & catalog reliability fixes + v2.1.1 Android splash/actionbar & adaptive icon safe-zone fix + v2.2.0 animated covers, full-pane Now Playing, live watcher & transfer resilience)
+> Release Prep: **`v2.3.0`** (fast discography engine, Fix Match overrides, local Noctis Bridge API + `Noctis.Plugins.Crate` v1.0.0, portaled modals/sheets, Linux `linux-ksni` tray fix #1)
 
 ---
 
@@ -89,6 +90,14 @@
 - [ ] **Metadata & Cover Polishing Tools:** Safe tag inspection/cleanup, manual compilation grouping overrides, and bulk synced-lyrics (`.lrc`) upgrade workflow.
 
 ---
+
+## Milestone `v2.3.0` - Fast Discography, Fix Match, Noctis Bridge & Linux Tray Fix ✅ RELEASE PREP
+- [x] Blazing-fast discography engine (single-shot iTunes lookup + parallel Deezer merge, persistent provider map, SQLite SWR instant returns, interactive priority lane).
+- [x] 1-click "Fix Match / Apple Music Link" override in Artist & Album menus (locks metadata & live artwork across rescans), 150ms desktop hover prefetch, and local-first discography.
+- [x] Local Noctis Bridge API (`/api/v1/bridge/*` + `track_imported` WS events) and native C# Noctis Companion Plugin (`Noctis.Plugins.Crate` v1.0.0).
+- [x] Portaled all modals, sheets, and overlays to `document.body` at `z-[110]` so dialogs never render off-center or behind the Mini Player.
+- [x] Switched Linux system tray backend to Tauri 2.13 `linux-ksni` to fix blank Ubuntu GNOME tray menus (fixes #1).
+- [x] Bumped version to `2.3.0` across `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `android/app/build.gradle` (`versionCode 20103`), updated `src/data/changelog.ts`.
 
 ## Milestone `v2.3.0+` - Packaging, Website & Ecosystem
 - [ ] **Windows Package Managers:** Publish & automate official manifests for **`winget`**, **`scoop`**, and **`chocolatey`** (1-command install and upgrade).
