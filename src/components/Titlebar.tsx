@@ -93,13 +93,13 @@ export function WindowControls() {
   if (!isTauriDesktop()) return null;
 
   return (
-    <div className="flex h-12 shrink-0 items-center">
+    <div className="flex h-11 shrink-0 items-center">
       <button
         type="button"
         onClick={handleMinimize}
         aria-label="Minimize"
         data-pd-tooltip="Minimize"
-        className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
+        className="flex h-11 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
       >
         <Icon name="remove" size={18} />
       </button>
@@ -108,7 +108,7 @@ export function WindowControls() {
         onClick={handleToggleMaximize}
         aria-label={maximized ? 'Restore' : 'Maximize'}
         data-pd-tooltip={maximized ? 'Restore' : 'Maximize'}
-        className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
+        className="flex h-11 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer"
       >
         <Icon name={maximized ? 'filter_none' : 'crop_square'} size={15} />
       </button>
@@ -117,7 +117,7 @@ export function WindowControls() {
         onClick={handleClose}
         aria-label="Close"
         data-pd-tooltip="Close"
-        className="flex h-12 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-err)] hover:text-white cursor-pointer"
+        className="flex h-11 w-[46px] items-center justify-center text-[var(--pd-ink-2)] transition-colors duration-100 hover:bg-[var(--pd-err)] hover:text-white cursor-pointer"
       >
         <Icon name="close" size={18} />
       </button>

@@ -906,8 +906,8 @@ export function ArtistDetailPage({
       <section
         style={{
           backgroundImage: ambientRgb
-            ? `radial-gradient(ellipse 75% 110% at 18% 12%, rgba(${ambientRgb}, 0.34), transparent 68%), linear-gradient(180deg, rgba(${ambientRgb}, 0.16) 0%, transparent 72%, var(--pd-surface-0) 100%)`
-            : `radial-gradient(ellipse 75% 110% at 18% 12%, var(--pd-accent-soft), transparent 68%), linear-gradient(180deg, transparent 60%, var(--pd-surface-0) 100%)`,
+            ? `radial-gradient(ellipse 75% 110% at 18% 12%, rgba(${ambientRgb}, 0.34), transparent 68%), linear-gradient(180deg, rgba(${ambientRgb}, 0.16) 0%, transparent 72%, var(--pd-surface-1) 100%)`
+            : `radial-gradient(ellipse 75% 110% at 18% 12%, var(--pd-accent-soft), transparent 68%), linear-gradient(180deg, transparent 60%, var(--pd-surface-1) 100%)`,
         }}
         className="relative flex min-h-[280px] w-full flex-col justify-end overflow-hidden sm:min-h-[300px] lg:min-h-[320px]"
         onContextMenu={(e) => openCrateContextMenu(e, artistMenuEntries, artistName)}

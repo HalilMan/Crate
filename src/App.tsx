@@ -919,153 +919,150 @@ function Shell() {
   const dragProps = showCustomTitlebar ? { 'data-tauri-drag-region': '' } : {};
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
-      {/* Left Column: Full-Height Collapsible Sidebar (Flush Top-Left to Bottom-Left) */}
-      <Sidebar
-        activeNav={activeSidebarNav}
-        onSelectNav={handleSelectSidebarNav}
-        activeDownloadCount={activeJobs}
-        aggregateDownloadPct={aggregateDownloadPct}
-        totalLiveSpeedBps={totalLiveSpeed}
-        appIconId={settingsData?.app_icon ?? 'icon1'}
-        showCustomTitlebar={showCustomTitlebar}
-        onDragMouseDown={dragHandlers.onMouseDown}
-        onDragDoubleClick={dragHandlers.onDoubleClick}
-      />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
+      {/* Full-Width Sleek 44px Topbar over --pd-surface-0 (Zero bottom border line) */}
+      <header
+        {...dragProps}
+        onMouseDown={dragHandlers.onMouseDown}
+        onDoubleClick={dragHandlers.onDoubleClick}
+        style={{ backgroundColor: 'var(--pd-surface-0)' }}
+        className="z-20 flex h-11 shrink-0 select-none items-center justify-between gap-3 pl-3"
+      >
+        {/* Left: Back/Forward History Navigation Only */}
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton
+            icon="arrow_back"
+            label="Back (Mouse 4 / Alt+Left)"
+            size="sm"
+            variant="ghost"
+            pill
+            disabled={!canGoBack}
+            onClick={goBack}
+          />
+          <IconButton
+            icon="arrow_forward"
+            label="Forward (Mouse 5 / Alt+Right)"
+            size="sm"
+            variant="ghost"
+            pill
+            disabled={!canGoForward}
+            onClick={goForward}
+          />
+        </div>
 
-      {/* Right Column: Locked 48px Top Strip + Scrolling Main Pane + Floating Mini Player */}
-      <div className="relative flex h-full min-w-0 flex-1 flex-col">
-        {/* Locked 48px Top Strip */}
-        <header
-          {...dragProps}
-          onMouseDown={dragHandlers.onMouseDown}
-          onDoubleClick={dragHandlers.onDoubleClick}
-          style={{
-            backgroundColor: 'var(--pd-surface-1)',
-            borderBottom: '1px solid var(--pd-hairline)',
-          }}
-          className="z-20 flex h-12 shrink-0 select-none items-center justify-between gap-3 pl-4"
-        >
-          {/* Left: Back/Forward */}
-          <div className="flex shrink-0 items-center gap-1">
-            <IconButton
-              icon="arrow_back"
-              label="Back (Mouse 4 / Alt+Left)"
-              size="sm"
-              variant="ghost"
-              pill
-              disabled={!canGoBack}
-              onClick={goBack}
-            />
-            <IconButton
-              icon="arrow_forward"
-              label="Forward (Mouse 5 / Alt+Right)"
-              size="sm"
-              variant="ghost"
-              pill
-              disabled={!canGoForward}
-              onClick={goForward}
-            />
-          </div>
+        {/* Center: Clean Empty Window Drag Region */}
+        <div {...dragProps} className="h-full min-w-[24px] flex-1" />
 
-          {/* Flexible Drag Spacer */}
-          <div {...dragProps} className="h-full min-w-[24px] flex-1" />
-
-          {/* Right: Warning-only Soulseek chip + Studio Telemetry pill + Update pill + Window Controls */}
-          <div className="flex shrink-0 items-center">
-            <div className={`flex items-center gap-2 ${showCustomTitlebar ? 'pr-2.5' : 'pr-4'}`}>
-              {studioTelemetry && (
-                <button
-                  type="button"
-                  onClick={toggleStudioTelemetry}
-                  aria-label="Studio Telemetry active — press Shift+I to toggle"
-                  data-pd-tooltip="Studio Telemetry active — press Shift+I to toggle"
-                  style={{
-                    height: 'var(--pd-h-sm)',
-                    borderRadius: 'var(--r-pill)',
-                    color: 'var(--pd-ink-1)',
-                  }}
-                  className="pd-press pd-btn-secondary pd-micro inline-flex items-center gap-1.5 px-3 cursor-pointer"
-                >
-                  <Icon name="monitoring" size={16} filled />
-                  <span>Studio</span>
-                </button>
-              )}
-
-              {showSoulseekChip && (
-                <button
-                  type="button"
-                  onClick={() => openSettingsPage('soulseek')}
-                  data-pd-tooltip={
-                    slskd?.error
-                      ? `Soulseek daemon: ${slskd.error}`
-                      : 'Soulseek daemon status & Nicotine+ pause'
-                  }
-                  style={{
-                    height: 'var(--pd-h-sm)',
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: `color-mix(in srgb, ${soulseekToneColor} 14%, transparent)`,
-                    color: soulseekToneColor,
-                  }}
-                  className="pd-press pd-micro inline-flex items-center gap-1.5 px-3 cursor-pointer hover:brightness-110"
-                >
-                  <span
-                    className="h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: soulseekToneColor }}
-                  />
-                  <span>
-                    {slskd?.error
-                      ? 'Soulseek Error'
-                      : slskd?.paused_by_user
-                        ? 'Soulseek Paused'
-                        : 'Soulseek Offline'}
-                  </span>
-                </button>
-              )}
-
-              {updaterInfo?.available &&
-                updaterInfo.version &&
-                updaterInfo.version !== skippedUpdateVersion && (
-                  <button
-                    type="button"
-                    onClick={() => openSettingsPage('updates')}
-                    data-pd-tooltip={`Update available: Crate v${updaterInfo.version}`}
-                    style={{
-                      height: 'var(--pd-h-sm)',
-                      borderRadius: 'var(--r-pill)',
-                      backgroundColor: 'color-mix(in srgb, var(--pd-hires) 14%, transparent)',
-                      color: 'var(--pd-hires)',
-                    }}
-                    className="pd-press pd-micro pd-tabular inline-flex items-center gap-1.5 px-3 cursor-pointer hover:brightness-110"
-                  >
-                    <Icon name="upgrade" size={16} filled />
-                    <span>v{updaterInfo.version}</span>
-                  </button>
-                )}
-            </div>
-
-            {showCustomTitlebar && (
-              <>
-                <span
-                  aria-hidden="true"
-                  style={{ backgroundColor: 'var(--pd-hairline)' }}
-                  className="h-5 w-px shrink-0"
-                />
-                <WindowControls />
-              </>
+        {/* Right: Studio Telemetry chip + Warning-only Soulseek chip + Update pill + Window Controls */}
+        <div className="flex shrink-0 items-center">
+          <div className={`flex items-center gap-2 ${showCustomTitlebar ? 'pr-2' : 'pr-3'}`}>
+            {studioTelemetry && (
+              <button
+                type="button"
+                onClick={toggleStudioTelemetry}
+                aria-label="Studio Telemetry active — press Shift+I to toggle"
+                data-pd-tooltip="Studio Telemetry active — press Shift+I to toggle"
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  color: 'var(--pd-ink-1)',
+                }}
+                className="pd-press pd-btn-secondary pd-micro inline-flex cursor-pointer items-center gap-1.5 px-3"
+              >
+                <Icon name="monitoring" size={16} filled />
+                <span>Studio</span>
+              </button>
             )}
-          </div>
-        </header>
 
-        {/* Sole Scrolling Content Pane (Scrollbar Stays Strictly Below 48px Top Strip) */}
-        <main
-          ref={mainRef}
-          className={
-            view.tab === 'now_playing'
-              ? 'relative flex-1 overflow-hidden'
-              : 'relative flex-1 overflow-x-hidden overflow-y-auto'
-          }
-        >
+            {showSoulseekChip && (
+              <button
+                type="button"
+                onClick={() => openSettingsPage('soulseek')}
+                data-pd-tooltip={
+                  slskd?.error
+                    ? `Soulseek daemon: ${slskd.error}`
+                    : 'Soulseek daemon status & Nicotine+ pause'
+                }
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: `color-mix(in srgb, ${soulseekToneColor} 14%, transparent)`,
+                  color: soulseekToneColor,
+                }}
+                className="pd-press pd-micro inline-flex cursor-pointer items-center gap-1.5 px-3 hover:brightness-110"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: soulseekToneColor }}
+                />
+                <span>
+                  {slskd?.error
+                    ? 'Soulseek Error'
+                    : slskd?.paused_by_user
+                      ? 'Soulseek Paused'
+                      : 'Soulseek Offline'}
+                </span>
+              </button>
+            )}
+
+            {updaterInfo?.available &&
+              updaterInfo.version &&
+              updaterInfo.version !== skippedUpdateVersion && (
+                <button
+                  type="button"
+                  onClick={() => openSettingsPage('updates')}
+                  data-pd-tooltip={`Update available: Crate v${updaterInfo.version}`}
+                  style={{
+                    height: 'var(--pd-h-sm)',
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: 'color-mix(in srgb, var(--pd-hires) 14%, transparent)',
+                    color: 'var(--pd-hires)',
+                  }}
+                  className="pd-press pd-micro pd-tabular inline-flex cursor-pointer items-center gap-1.5 px-3 hover:brightness-110"
+                >
+                  <Icon name="upgrade" size={16} filled />
+                  <span>v{updaterInfo.version}</span>
+                </button>
+              )}
+          </div>
+
+          {showCustomTitlebar && <WindowControls />}
+        </div>
+      </header>
+
+      {/* Separated 16px Rounded Panels Workspace with 8px Gutters */}
+      <div className="flex min-h-0 min-w-0 flex-1 gap-2 px-2 pb-2">
+        {/* Left Panel: Rounded Collapsible & Resizable Sidebar */}
+        <Sidebar
+          activeNav={activeSidebarNav}
+          onSelectNav={handleSelectSidebarNav}
+          activeDownloadCount={activeJobs}
+          aggregateDownloadPct={aggregateDownloadPct}
+          totalLiveSpeedBps={totalLiveSpeed}
+          appIconId={settingsData?.app_icon ?? 'icon1'}
+          showCustomTitlebar={showCustomTitlebar}
+          onDragMouseDown={dragHandlers.onMouseDown}
+          onDragDoubleClick={dragHandlers.onDoubleClick}
+        />
+
+        {/* Right Stage Container: Main Stage Panel (+ Peer Up Next Panel in Now Playing) + Floating Mini Player */}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <main
+            ref={mainRef}
+            style={
+              view.tab === 'now_playing'
+                ? undefined
+                : {
+                    borderRadius: 'var(--r-lg)',
+                    backgroundColor: 'var(--pd-surface-1)',
+                  }
+            }
+            className={
+              view.tab === 'now_playing'
+                ? 'relative h-full min-w-0 flex-1 overflow-hidden'
+                : 'relative h-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto'
+            }
+          >
           <div
             className={
               view.tab === 'now_playing'
@@ -1382,6 +1379,7 @@ function Shell() {
               });
           }}
         />
+        </div>
       </div>
 
       {/* Global Overlays & Modals */}

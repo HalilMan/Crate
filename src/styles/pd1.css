@@ -1095,15 +1095,15 @@ html[data-pd-theme="light"] .p1a-live-cover-scrim,
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--pd-surface-0) 14%, transparent) 0%,
-      color-mix(in srgb, var(--pd-surface-0) 24%, transparent) 42%,
-      color-mix(in srgb, var(--pd-surface-0) 78%, transparent) 80%,
-      var(--pd-surface-0) 100%
+      color-mix(in srgb, var(--pd-surface-1) 14%, transparent) 0%,
+      color-mix(in srgb, var(--pd-surface-1) 24%, transparent) 42%,
+      color-mix(in srgb, var(--pd-surface-1) 78%, transparent) 80%,
+      var(--pd-surface-1) 100%
     ),
     linear-gradient(
       90deg,
-      color-mix(in srgb, var(--pd-surface-0) 64%, transparent) 0%,
-      color-mix(in srgb, var(--pd-surface-0) 24%, transparent) 48%,
+      color-mix(in srgb, var(--pd-surface-1) 64%, transparent) 0%,
+      color-mix(in srgb, var(--pd-surface-1) 24%, transparent) 48%,
       transparent 100%
     );
 }

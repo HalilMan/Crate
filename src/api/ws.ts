@@ -55,8 +55,10 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
   const authToken = useConnectionStore((s) => s.authToken);
 
   useEffect(() => {
+    const isDesignSystemRoute =
+      typeof window !== 'undefined' && window.location.hash.startsWith('#design-system');
     const url = wsUrl();
-    if (!enabled || !url) {
+    if (!enabled || isDesignSystemRoute || !url) {
       setConnected(false);
       return;
     }

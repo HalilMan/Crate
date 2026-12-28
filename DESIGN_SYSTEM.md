@@ -163,27 +163,30 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 
 ## 7. Unbreakable Desktop Shell & Navigation Architecture
 
-### 7.1 Locked Viewport Frame (Zero Scrollbar-Behind-Titlebar Bugs)
-- Root container MUST be `h-screen w-screen overflow-hidden flex` (never scroll `html` or `body`!).
-- **Left Column: Full-Height Collapsible Sidebar (`surface-1`, `border-r border-hairline`):**
-  - Runs flush from the top-left edge to the bottom-left edge (eliminating triangular corner gaps).
-  - Expanded width: `232px`; Collapsed icon-rail width: `68px` (smoothly animated!).
-  - **Responsive Desktop Rule:** Desktop NEVER morphs into the phone layout at narrow widths! Below `960px` window width, the sidebar smoothly auto-collapses to the `68px` icon rail while keeping full desktop ergonomics.
-  - **Default Sidebar Order (Customizable: toggle visibility & reorder in Settings!):**
-    1. `Home`
-    2. `Search` *(Dig + Playlist Import + Raw Manual Soulseek Search)*
-    3. `Library` *(Albums / Artists)*
-    4. `Wanted` *(Missing tracks & New Drops)*
-    5. `Mastering` *(DSP Forensics & Lossy Upgrades)*
-    6. `Downloads` *(Dedicated page; sidebar item displays a quiet live progress ring + count when active, plus raw speed ONLY when Studio Telemetry is ON)*
-    - *Pinned Bottom:* `Settings` + Sidebar Collapse/Expand button.
-- **Right Column (`flex-1 flex flex-col min-w-0 h-full`):**
-  - **Locked Top Strip (`h-12` / `48px`, `shrink-0`, `data-tauri-drag-region`):**
-    - Left: `<` / `>` Back & Forward icon buttons (`32px`, wired to full `ViewState[]` + sub-tab + scroll history + Mouse buttons 3 & 4). Intentionally omits a `Search Ctrl K` pill here (Search lives in the sidebar and `Ctrl K` works globally).
-    - Flexible empty drag region (double-click maximizes/restores).
-    - Right: Subtle Soulseek warning chip (HIDDEN when healthy/online; shown ONLY when Paused/Offline/Error), Update pill (only when an update is available), and when `custom_titlebar` is ON: thin vertical divider + crisp `46x48` Minimize / Maximize / Close buttons (red hover on Close).
-  - **Scrolling Content Pane (`flex-1 overflow-y-auto overflow-x-hidden relative`):**
-    - ONLY this pane scrolls. Scrollbar stays strictly below the `48px` top strip. Bottom padding (`pb-24`) ensures content never hides behind the Floating Mini Player capsule.
+### 7.1 Locked Viewport Frame — Separated Rounded Panels Shell
+- Root container MUST be `h-screen w-screen overflow-hidden flex flex-col bg-[var(--pd-surface-0)]` (never scroll `html` or `body`!).
+- **Full-Width Sleek Topbar (`h-11` / `44px`, `shrink-0`, over `--pd-surface-0`, ZERO bottom border line, `data-tauri-drag-region`):**
+  - Left: ONLY `<-` / `->` Back & Forward history icon buttons (`32px`, wired to full `ViewState[]` + sub-tab + scroll history + Mouse buttons 3 & 4). No Crate logo or app title text in the topbar.
+  - Center: clean empty window drag region (double-click maximizes/restores).
+  - Right: `Studio` neutral chip (only when `studioTelemetry` is ON), Soulseek warning chip (HIDDEN when healthy/online; shown ONLY when Paused/Offline/Error), Update pill (only when an update is available), and toggleable custom window controls (`46x44` Minimize / Maximize / Close, red hover on Close).
+- **Separated `16px` (`--r-lg`) Rounded Panels Workspace (`flex-1 min-h-0 flex gap-2 px-2 pb-2`):**
+  - **Left Panel — Collapsible & Resizable Sidebar (`--pd-surface-1`, `rounded-[16px]`, `overflow-hidden`, zero right border):**
+    - Drag-resizable (`180px`–`320px`, default `232px`); Collapsed icon-rail width: `68px` (smoothly animated with fixed icon X offset and symmetric horizontal padding so collapse never jumps; `Collapse` matches `Settings` `38px`). Optional `Expand on hover` floats with `.pd-glass` and `16px` corners.
+    - **Responsive Desktop Rule:** Desktop NEVER morphs into the phone layout at narrow widths! Below `960px` window width, the sidebar smoothly auto-collapses to the `68px` icon rail while keeping full desktop ergonomics.
+    - **Default Sidebar Order (Customizable: toggle visibility & reorder in Settings!):**
+      1. `Home`
+      2. `Search` *(Dig + Playlist Import + Raw Manual Soulseek Search)*
+      3. `Library` *(Albums / Artists)*
+      4. `Wanted` *(Missing tracks & New Drops)*
+      5. `Mastering` *(DSP Forensics & Lossy Upgrades)*
+      6. `Downloads` *(Dedicated page; sidebar item displays a quiet live progress ring + count when active, plus raw speed ONLY when Studio Telemetry is ON)*
+      - *Pinned Bottom:* `Settings` + Sidebar Collapse/Expand button.
+  - **Main Stage Panel (`<main>`, `--pd-surface-1`, `rounded-[16px]`, `overflow-x-hidden overflow-y-auto`):**
+    - ONLY this pane scrolls; full-bleed Artist Hero and detail views clip cleanly inside its `16px` corners with zero harsh T-junctions or wireframe borders. Bottom padding (`pb-28` when player active) ensures content never hides behind the Floating Mini Player capsule.
+  - **`NowPlayingPage` + Responsive `Up Next` Panel:**
+    - Single-row `Up Next` header (`Up Next` title + track count + close toggle on one horizontal row); when closed, only a quiet floating `Up Next` toggle sits top-right of the stage.
+    - **Wide (`>= 900px`):** `Up Next` sits beside the Now Playing stage as a peer `16px` rounded `--pd-surface-1` panel separated by an `8px` (`gap-2`) gutter with independent `overflow-y-auto` scroll.
+    - **Narrow (`< 900px`):** `Up Next` opens as a floating `.pd-glass` slide-over overlay drawer (`rounded-[16px]`) on the right edge with click-outside backdrop dismissal while the centered cover and transport stay intact behind it.
 
 ### 7.2 Floating Frosted Mini Player Capsule
 - Anchored bottom-center inside the content column (`bottom-5`, wide Spotify-style capsule `max-width: 820px`, `w-[min(820px,calc(100%-48px))]`, `h-14` / `56px`, `--r-pill`, `.pd-glass`).

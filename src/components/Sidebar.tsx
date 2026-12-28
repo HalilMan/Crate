@@ -242,6 +242,7 @@ export function Sidebar({
         }}
         style={{
           width: `${visualWidth}px`,
+          borderRadius: 'var(--r-lg)',
           backgroundColor: isOverlayExpanded
             ? 'color-mix(in srgb, var(--pd-surface-2) 78%, transparent)'
             : 'var(--pd-surface-1)',
@@ -249,17 +250,16 @@ export function Sidebar({
           WebkitBackdropFilter: isOverlayExpanded
             ? 'blur(22px) saturate(165%)'
             : 'blur(0px) saturate(100%)',
-          borderRightWidth: '1px',
-          borderRightStyle: 'solid',
-          borderRightColor: isOverlayExpanded ? 'var(--pd-glass-border)' : 'var(--pd-hairline)',
-          boxShadow: isOverlayExpanded ? 'var(--pd-glass-shadow)' : 'none',
+          boxShadow: isOverlayExpanded
+            ? 'inset 0 0 0 1px var(--pd-glass-border), var(--pd-glass-shadow)'
+            : 'none',
           transition: isResizing
             ? 'none'
-            : 'width var(--pd-dur-decel) var(--pd-ease-decel), background-color var(--pd-dur-decel) var(--pd-ease-decel), backdrop-filter var(--pd-dur-decel) var(--pd-ease-decel), border-color var(--pd-dur-decel) var(--pd-ease-decel), box-shadow var(--pd-dur-decel) var(--pd-ease-decel)',
+            : 'width var(--pd-dur-decel) var(--pd-ease-decel), background-color var(--pd-dur-decel) var(--pd-ease-decel), backdrop-filter var(--pd-dur-decel) var(--pd-ease-decel), box-shadow var(--pd-dur-decel) var(--pd-ease-decel)',
         }}
         className="absolute inset-y-0 left-0 flex h-full flex-col select-none overflow-hidden"
       >
-        {/* Main Customizable Navigation List — fixed 14px left / 15px right inset gives an exact 38px circle inside the 68px rail (68 - 1px border - 29 = 38px) */}
+        {/* Main Customizable Navigation List — symmetric 15px inset gives an exact 38px circle inside the 68px rail (68 - 30 = 38px) */}
         <nav
           {...dragProps}
           onMouseDown={(e) => {
@@ -268,7 +268,7 @@ export function Sidebar({
           onDoubleClick={(e) => {
             if (e.target === e.currentTarget) onDragDoubleClick?.(e);
           }}
-          style={{ paddingLeft: '14px', paddingRight: '15px' }}
+          style={{ paddingLeft: '15px', paddingRight: '15px' }}
           className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-3 pb-2"
         >
           {visibleItems.map((id, idx) => {
@@ -410,7 +410,7 @@ export function Sidebar({
         <div
           style={{
             borderTop: '1px solid var(--pd-hairline)',
-            paddingLeft: '14px',
+            paddingLeft: '15px',
             paddingRight: '15px',
           }}
           className="flex shrink-0 flex-col gap-1 py-3"
@@ -489,27 +489,30 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Draggable Right Edge: drag to resize (180–320px), click without drag toggles collapse */}
-        {!autoNarrow && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize or toggle sidebar"
-            data-pd-tooltip="Drag to resize · Click to toggle (Ctrl+B)"
-            onPointerDown={handleEdgePointerDown}
-            className="group/edge absolute inset-y-0 right-0 z-40 w-2 cursor-col-resize"
-          >
-            <div
-              style={{
-                backgroundColor: isResizing ? 'var(--pd-accent)' : undefined,
-              }}
-              className={`absolute inset-y-0 right-0 w-[2px] transition-colors duration-150 ${
-                isResizing ? 'opacity-100' : 'opacity-0 group-hover/edge:bg-[var(--pd-accent)]/60 group-hover/edge:opacity-100'
-              }`}
-            />
-          </div>
-        )}
       </aside>
+
+      {/* Draggable Gutter Handle: drag to resize (180–320px), click without drag toggles collapse */}
+      {!autoNarrow && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize or toggle sidebar"
+          data-pd-tooltip="Drag to resize · Click to toggle (Ctrl+B)"
+          onPointerDown={handleEdgePointerDown}
+          className="group/edge absolute inset-y-0 -right-2 z-40 flex w-2 cursor-col-resize items-center justify-center"
+        >
+          <div
+            style={{
+              backgroundColor: isResizing ? 'var(--pd-accent)' : undefined,
+            }}
+            className={`h-[calc(100%-32px)] w-[2px] rounded-full transition-colors duration-150 ${
+              isResizing
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/edge:bg-[var(--pd-accent)]/60 group-hover/edge:opacity-100'
+            }`}
+          />
+        </div>
+      )}
     </div>
   );
 }

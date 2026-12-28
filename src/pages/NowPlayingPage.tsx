@@ -71,10 +71,29 @@ export function NowPlayingPage({
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(true);
+  const [isNarrow, setIsNarrow] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 900 : false,
+  );
+  const [queueOpen, setQueueOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
+  );
   const [hoveredQueueIdx, setHoveredQueueIdx] = useState<number | null>(null);
   const [liveMediaFailed, setLiveMediaFailed] = useState(false);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 899px)');
+    const sync = () => {
+      setIsNarrow(window.innerWidth < 900 || mq.matches);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
 
   const resolvedCover = mediaUrl(current?.coverUrl);
   const ambientRgb = useAmbientArtworkColor(resolvedCover);
@@ -96,12 +115,13 @@ export function NowPlayingPage({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (lightboxOpen) setLightboxOpen(false);
+        else if (isNarrow && queueOpen) setQueueOpen(false);
         else onBack();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxOpen, onBack]);
+  }, [lightboxOpen, isNarrow, queueOpen, onBack]);
 
   useEffect(() => {
     const el = volumeZoneRef.current;
@@ -120,7 +140,13 @@ export function NowPlayingPage({
 
   if (!current) {
     return (
-      <div className="flex h-full min-h-[60vh] flex-col items-center justify-center gap-4 px-6 text-center">
+      <div
+        style={{
+          borderRadius: 'var(--r-lg)',
+          backgroundColor: 'var(--pd-surface-1)',
+        }}
+        className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center"
+      >
         <Icon name="graphic_eq" size={44} className="text-[var(--pd-ink-3)]" />
         <div>
           <h1 className="pd-heading-sm text-[var(--pd-ink-1)]">Nothing playing right now</h1>
@@ -162,58 +188,170 @@ export function NowPlayingPage({
     muted || volPct === 0 ? 'volume_off' : volPct < 50 ? 'volume_down' : 'volume_up';
   const albumLabel = current.album?.trim() || '';
 
+  const renderUpNextContent = () => (
+    <>
+      {/* Single-Row Up Next Header: Title + Track Count + Close Toggle */}
+      <div
+        style={{ borderBottom: '1px solid var(--pd-hairline)' }}
+        className="flex h-12 shrink-0 items-center justify-between gap-2 px-4"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon name="queue_music" size={18} filled className="text-[var(--pd-accent)]" />
+          <h2 className="pd-body-sm truncate font-semibold text-[var(--pd-ink-1)]">Up Next</h2>
+          <span className="pd-micro pd-tabular shrink-0 text-[var(--pd-ink-3)]">
+            {queue.length} {queue.length === 1 ? 'track' : 'tracks'}
+          </span>
+        </div>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          pill
+          icon="close"
+          label="Close Up Next"
+          onClick={() => setQueueOpen(false)}
+        />
+      </div>
+
+      {/* Independent Scrollable Queue List (Standalone 1px Row Dividers) */}
+      <div
+        className="min-h-0 flex-1 overflow-y-auto p-2"
+        onMouseLeave={() => setHoveredQueueIdx(null)}
+      >
+        {queue.length === 0 ? (
+          <div className="flex h-full min-h-[180px] items-center justify-center p-6 text-center">
+            <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
+          </div>
+        ) : (
+          queue.map((item, idx) => {
+            const isCurrent = idx === queueIndex;
+            const hideTopSeparator =
+              isCurrent ||
+              idx - 1 === queueIndex ||
+              hoveredQueueIdx === idx ||
+              hoveredQueueIdx === idx - 1;
+            return (
+              <div key={`${item.srcUrl}-${idx}`}>
+                {idx > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor: 'var(--pd-hairline)',
+                      opacity: hideTopSeparator ? 0 : 1,
+                    }}
+                    className="mx-2.5 h-px transition-opacity"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => playTrack(item, queue)}
+                  onMouseEnter={() => setHoveredQueueIdx(idx)}
+                  onMouseLeave={() => setHoveredQueueIdx((cur) => (cur === idx ? null : cur))}
+                  style={{
+                    borderRadius: 'var(--r-sm)',
+                    backgroundColor: isCurrent ? 'var(--pd-accent-soft)' : undefined,
+                  }}
+                  className="pd-press flex w-full cursor-pointer items-center gap-3 px-2.5 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
+                >
+                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
+                    <CoverImage
+                      src={mediaUrl(item.coverUrl)}
+                      alt={item.title}
+                      radius="sm"
+                      fallbackIconSize={16}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className={`pd-body-sm truncate font-medium ${
+                        isCurrent ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
+                      }`}
+                    >
+                      {item.title}
+                    </p>
+                    <p className="pd-micro truncate text-[var(--pd-ink-2)]">{item.artist}</p>
+                  </div>
+                  {isCurrent && playing && (
+                    <span
+                      className="pd-eq-bars shrink-0 pr-1"
+                      data-playing="true"
+                      aria-label="Playing"
+                    >
+                      <span className="pd-eq-bar" />
+                      <span className="pd-eq-bar" />
+                      <span className="pd-eq-bar" />
+                      <span className="pd-eq-bar" />
+                      <span className="pd-eq-bar" />
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]">
-      {/* Sleek layered blurred ambient cover wash (honors Reduce Motion; never stretches pixelated video) */}
-      {resolvedCover && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-          <img
-            src={resolvedCover}
-            alt=""
-            className="pd-ambient-mesh-a absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] max-w-none object-cover opacity-[0.34] blur-[72px] saturate-[1.65]"
-          />
-          <img
-            src={resolvedCover}
-            alt=""
-            className="pd-ambient-mesh-b absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover opacity-[0.22] blur-[96px] saturate-[1.9]"
-          />
-          {ambientRgb && (
+    <div className="flex h-full w-full gap-2 overflow-hidden text-[var(--pd-ink-1)]">
+      {/* Main Now Playing Stage Panel (16px Rounded Surface) */}
+      <div
+        style={{
+          borderRadius: 'var(--r-lg)',
+          backgroundColor: 'var(--pd-surface-1)',
+        }}
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        {/* Sleek layered blurred ambient cover wash (honors Reduce Motion; never stretches pixelated video) */}
+        {resolvedCover && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+            <img
+              src={resolvedCover}
+              alt=""
+              className="pd-ambient-mesh-a absolute -inset-12 h-[calc(100%+6rem)] w-[calc(100%+6rem)] max-w-none object-cover opacity-[0.34] blur-[72px] saturate-[1.65]"
+            />
+            <img
+              src={resolvedCover}
+              alt=""
+              className="pd-ambient-mesh-b absolute -inset-16 h-[calc(100%+8rem)] w-[calc(100%+8rem)] max-w-none object-cover opacity-[0.22] blur-[96px] saturate-[1.9]"
+            />
+            {ambientRgb && (
+              <div
+                style={{
+                  background: `radial-gradient(circle at 38% 36%, rgba(${ambientRgb}, 0.24) 0%, transparent 62%)`,
+                }}
+                className="absolute inset-0"
+              />
+            )}
             <div
               style={{
-                background: `radial-gradient(circle at 38% 36%, rgba(${ambientRgb}, 0.24) 0%, transparent 62%)`,
+                background:
+                  'linear-gradient(165deg, color-mix(in srgb, var(--pd-surface-1) 48%, transparent) 0%, color-mix(in srgb, var(--pd-surface-1) 88%, transparent) 100%)',
               }}
               className="absolute inset-0"
             />
-          )}
-          <div
-            style={{
-              background:
-                'linear-gradient(165deg, color-mix(in srgb, var(--pd-surface-0) 48%, transparent) 0%, color-mix(in srgb, var(--pd-surface-0) 88%, transparent) 100%)',
-            }}
-            className="absolute inset-0"
-          />
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* Floating top-right Up Next toggle (never shifts vertical centering of center stage) */}
-      <div className="pointer-events-none absolute top-4 right-5 z-20 flex items-center lg:right-6">
-        <Button
-          size="sm"
-          variant={queueOpen ? 'secondary' : 'ghost'}
-          icon="queue_music"
-          iconFilled={queueOpen}
-          onClick={() => setQueueOpen((v) => !v)}
-          aria-expanded={queueOpen}
-          className="pointer-events-auto"
-        >
-          Up Next
-        </Button>
-      </div>
+        {/* Quiet Floating Up Next Toggle (Rendered ONLY when Up Next is closed) */}
+        {!queueOpen && (
+          <div className="pointer-events-none absolute top-4 right-4 z-20 flex items-center">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="queue_music"
+              onClick={() => setQueueOpen(true)}
+              aria-expanded={false}
+              className="pointer-events-auto"
+            >
+              Up Next
+            </Button>
+          </div>
+        )}
 
-      {/* Main Locked-Viewport Stage: Center Canvas + Collapsible Right Up Next Panel */}
-      <div className="relative z-10 flex h-full min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {/* Center Stage: Cover + Track Info + Scrub + Mathematically Centered Transport */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-6 px-6 py-8 lg:px-10">
+        <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-6 px-6 py-8 lg:px-10">
           <button
             type="button"
             disabled={!resolvedCover}
@@ -469,102 +607,38 @@ export function NowPlayingPage({
           </div>
         </div>
 
-        {/* Collapsible Right Up Next Panel (independent scroll only) */}
-        {queueOpen && (
-          <aside
-            style={{
-              borderLeft: '1px solid var(--pd-hairline)',
-              backgroundColor: 'color-mix(in srgb, var(--pd-surface-1) 76%, transparent)',
-            }}
-            className="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden backdrop-blur-md md:w-[290px] lg:w-[320px] xl:w-[360px]"
-          >
+        {/* Narrow (< 900px): Floating .pd-glass Slide-Over Up Next Drawer */}
+        {isNarrow && queueOpen && (
+          <>
             <div
-              style={{ borderBottom: '1px solid var(--pd-hairline)' }}
-              className="flex shrink-0 items-center justify-between gap-2 px-5 pt-16 pb-3"
+              aria-hidden="true"
+              onClick={() => setQueueOpen(false)}
+              className="pd-backdrop-in absolute inset-0 z-20 bg-black/35"
+            />
+            <aside
+              aria-label="Up Next"
+              style={{ borderRadius: 'var(--r-lg)' }}
+              className="pd-glass pd-sheet-in-right absolute top-3 right-3 bottom-3 z-30 flex w-[300px] max-w-[calc(100%-24px)] flex-col overflow-hidden"
             >
-              <h2 className="pd-body-md font-semibold text-[var(--pd-ink-1)]">Up Next</h2>
-              <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
-                {queue.length} {queue.length === 1 ? 'track' : 'tracks'}
-              </span>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              {queue.length === 0 ? (
-                <div className="flex h-full min-h-[180px] items-center justify-center p-6 text-center">
-                  <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
-                </div>
-              ) : (
-                queue.map((item, idx) => {
-                  const isCurrent = idx === queueIndex;
-                  const hideTopSeparator =
-                    isCurrent ||
-                    idx - 1 === queueIndex ||
-                    hoveredQueueIdx === idx ||
-                    hoveredQueueIdx === idx - 1;
-                  return (
-                    <div key={`${item.srcUrl}-${idx}`}>
-                      {idx > 0 && (
-                        <div
-                          aria-hidden="true"
-                          style={{
-                            backgroundColor: 'var(--pd-hairline)',
-                            opacity: hideTopSeparator ? 0 : 1,
-                          }}
-                          className="mx-2.5 h-px transition-opacity"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => playTrack(item, queue)}
-                        onMouseEnter={() => setHoveredQueueIdx(idx)}
-                        onMouseLeave={() => setHoveredQueueIdx((cur) => (cur === idx ? null : cur))}
-                        style={{
-                          borderRadius: 'var(--r-sm)',
-                          backgroundColor: isCurrent ? 'var(--pd-accent-soft)' : undefined,
-                        }}
-                        className="pd-press flex w-full cursor-pointer items-center gap-3 px-2.5 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
-                      >
-                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
-                          <CoverImage
-                            src={mediaUrl(item.coverUrl)}
-                            alt={item.title}
-                            radius="sm"
-                            fallbackIconSize={16}
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`pd-body-sm truncate font-medium ${
-                              isCurrent ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
-                            }`}
-                          >
-                            {item.title}
-                          </p>
-                          <p className="pd-micro truncate text-[var(--pd-ink-2)]">{item.artist}</p>
-                        </div>
-                        {isCurrent && playing && (
-                          <span
-                            className="pd-eq-bars shrink-0 pr-1"
-                            data-playing="true"
-                            aria-label="Playing"
-                          >
-                            <span className="pd-eq-bar" />
-                            <span className="pd-eq-bar" />
-                            <span className="pd-eq-bar" />
-                            <span className="pd-eq-bar" />
-                            <span className="pd-eq-bar" />
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </aside>
+              {renderUpNextContent()}
+            </aside>
+          </>
         )}
       </div>
+
+      {/* Wide (>= 900px): Peer 16px Rounded Up Next Panel (Separated by 8px Gutter) */}
+      {!isNarrow && queueOpen && (
+        <aside
+          aria-label="Up Next"
+          style={{
+            borderRadius: 'var(--r-lg)',
+            backgroundColor: 'var(--pd-surface-1)',
+          }}
+          className="flex h-full min-h-0 w-[290px] shrink-0 flex-col overflow-hidden lg:w-[320px] xl:w-[360px]"
+        >
+          {renderUpNextContent()}
+        </aside>
+      )}
 
       <ArtworkLightbox
         open={lightboxOpen}
