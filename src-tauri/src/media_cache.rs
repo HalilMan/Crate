@@ -1,10 +1,13 @@
 use crate::config::AppConfig;
+use crate::db::Database;
+use chrono::Utc;
 use md5::{Digest, Md5};
 use regex::Regex;
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
@@ -13,6 +16,11 @@ const MAX_DOWNLOAD_BYTES: usize = 25 * 1024 * 1024; // 25 MiB cap for cached loo
 const MAX_MEDIA_CACHE_BYTES: u64 = 500 * 1024 * 1024; // 500 MiB LRU disk cap
 const MAX_MISS_FILES: usize = 5000;
 const APPLE_REFERER: &str = "https://music.apple.com/";
+const APPLE_ORIGIN: &str = "https://music.apple.com";
+const APPLE_WEBPLAYKID_CACHE_KEY: &str = "media:apple_webplaykid_jwt_v1";
+const APPLE_WEBPLAYKID_DEFAULT_TTL_SECS: i64 = 12 * 3600;
+const APPLE_WEBPLAYKID_MAX_TTL_SECS: i64 = 7 * 24 * 3600;
+const APPLE_JS_BUNDLE_MAX_BYTES: usize = 12 * 1024 * 1024;
 const META_TIMEOUT: Duration = Duration::from_secs(8);
 const BINARY_TRANSFER_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -466,6 +474,7 @@ pub fn is_allowed_apple_media_url(raw: &str) -> bool {
     };
     let lower = host.trim_end_matches('.').to_ascii_lowercase();
     lower == "music.apple.com"
+        || lower == "amp-api.music.apple.com"
         || lower == "itunes.apple.com"
         || lower == "mvod.itunes.apple.com"
         || lower == "mzstatic.com"
@@ -1339,6 +1348,7 @@ async fn lookup_itunes_albums_via_artist(artist: &str, album: &str) -> Result<Ve
     if norm_artist.is_empty() {
         return Ok(Vec::new());
     }
+    crate::catalog::itunes::shared_itunes_guard().acquire().await;
     let artist_url = format!(
         "https://itunes.apple.com/search?term={}&entity=musicArtist&limit=5&country=us",
         urlencoding::encode(artist.trim())
@@ -1386,6 +1396,7 @@ async fn lookup_itunes_albums_via_artist(artist: &str, album: &str) -> Result<Ve
         return Ok(Vec::new());
     };
 
+    crate::catalog::itunes::shared_itunes_guard().acquire().await;
     let lookup_url = format!(
         "https://itunes.apple.com/lookup?id={}&entity=album&limit=50&country=us",
         aid
@@ -1415,6 +1426,7 @@ async fn lookup_apple_url_by_itunes_id(kind: &str, itunes_id: &str) -> Option<St
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    crate::catalog::itunes::shared_itunes_guard().acquire().await;
     let lookup_url = format!("https://itunes.apple.com/lookup?id={}&country=us", id);
     let res = tokio::time::timeout(META_TIMEOUT, apple_get(&lookup_url).send())
         .await
@@ -1445,7 +1457,401 @@ async fn lookup_apple_url_by_itunes_id(kind: &str, itunes_id: &str) -> Option<St
     }
 }
 
+fn decode_base64url(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for b in input.bytes() {
+        if b == b'=' {
+            break;
+        }
+        let val: u32 = match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Parse the `exp` claim (Unix timestamp seconds) from a standard JWT without external crates.
+pub fn parse_jwt_expiry_unix(jwt: &str) -> Option<i64> {
+    let mut parts = jwt.trim().split('.');
+    let _header = parts.next()?;
+    let payload_b64 = parts.next()?;
+    let _sig = parts.next()?;
+    let decoded = decode_base64url(payload_b64)?;
+    let val: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    val.get("exp").and_then(|v| v.as_i64())
+}
+
+pub fn is_jwt_fresh(jwt: &str, now_unix: i64) -> bool {
+    if jwt.trim().is_empty() {
+        return false;
+    }
+    match parse_jwt_expiry_unix(jwt) {
+        Some(exp) => exp > now_unix + 300,
+        None => true,
+    }
+}
+
+/// Extract an Apple Music `WebPlayKid` public web developer JWT from a `music.apple.com` JS bundle.
+pub fn extract_webplaykid_jwt_from_js(js_text: &str) -> Option<String> {
+    static JWT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = JWT_RE.get_or_init(|| {
+        Regex::new(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}").unwrap()
+    });
+    for m in re.find_iter(js_text) {
+        let token = m.as_str();
+        let Some(header_b64) = token.split('.').next() else {
+            continue;
+        };
+        let Some(header_bytes) = decode_base64url(header_b64) else {
+            continue;
+        };
+        let Ok(header_json) = serde_json::from_slice::<serde_json::Value>(&header_bytes) else {
+            continue;
+        };
+        if header_json
+            .get("kid")
+            .and_then(|v| v.as_str())
+            .map(|k| k == "WebPlayKid")
+            .unwrap_or(false)
+        {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Extract `(country_code, catalog_id)` from a validated `music.apple.com` album or artist URL.
+pub fn parse_apple_catalog_country_and_id(url: &str, kind: &str) -> Option<(String, String)> {
+    let parsed = reqwest::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    if !parsed
+        .host_str()
+        .map(|h| h.eq_ignore_ascii_case("music.apple.com"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    let expected_seg = if kind.eq_ignore_ascii_case("artist") {
+        "artist"
+    } else {
+        "album"
+    };
+    let (country, kind_idx) =
+        if segs[0].len() == 2 && segs[0].bytes().all(|b| b.is_ascii_alphabetic()) {
+            (segs[0].to_ascii_lowercase(), 1usize)
+        } else {
+            ("us".to_string(), 0usize)
+        };
+    if !segs
+        .get(kind_idx)
+        .map(|s| s.eq_ignore_ascii_case(expected_seg))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let id_seg = segs.get(kind_idx + 2).or_else(|| segs.get(kind_idx + 1))?;
+    if id_seg.is_empty() || !id_seg.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((country, (*id_seg).to_string()))
+}
+
+/// Extract animated media URLs (`.m3u8` / `.mp4`) from an `amp-api.music.apple.com` JSON payload
+/// (`?extend=editorialVideo`). Strictly filters all extracted URLs through `is_allowed_apple_media_url`.
+pub fn extract_amp_api_media_urls(json_body: &str, kind: &str) -> AppleHtmlMediaUrls {
+    let mut direct_mp4s = Vec::new();
+    let mut hls_masters = Vec::new();
+    let push_url = |direct: &mut Vec<String>, hls: &mut Vec<String>, raw: &str| {
+        let u = raw.trim();
+        if !is_allowed_apple_media_url(u) {
+            return;
+        }
+        if u.contains(".m3u8") {
+            if !hls.iter().any(|x| x == u) {
+                hls.push(u.to_string());
+            }
+        } else if u.contains(".mp4") || u.contains(".m4v") {
+            if !direct.iter().any(|x| x == u) {
+                direct.push(u.to_string());
+            }
+        }
+    };
+
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_body) {
+        if let Some(ev) = val.pointer("/data/0/attributes/editorialVideo") {
+            let preferred_keys: &[&str] = if kind.eq_ignore_ascii_case("artist") {
+                &[
+                    "motionArtistWide16x9",
+                    "motionArtistFullscreen16x9",
+                    "motionArtistSquare1x1",
+                    "motionDetailSquare",
+                    "motionDetailTall",
+                ]
+            } else {
+                &[
+                    "motionDetailSquare",
+                    "motionSquareVideo1x1",
+                    "motionDetailTall",
+                    "motionTallVideo3x4",
+                ]
+            };
+            for key in preferred_keys {
+                if let Some(video_url) = ev
+                    .get(*key)
+                    .and_then(|obj| obj.get("video"))
+                    .and_then(|v| v.as_str())
+                {
+                    push_url(&mut direct_mp4s, &mut hls_masters, video_url);
+                }
+            }
+            if let Some(map) = ev.as_object() {
+                for obj in map.values() {
+                    if let Some(video_url) = obj.get("video").and_then(|v| v.as_str()) {
+                        push_url(&mut direct_mp4s, &mut hls_masters, video_url);
+                    }
+                }
+            }
+        }
+    }
+
+    if direct_mp4s.is_empty() && hls_masters.is_empty() {
+        let fallback = extract_apple_media_urls_from_html_for_kind(json_body, kind);
+        for u in fallback.direct_mp4s {
+            push_url(&mut direct_mp4s, &mut hls_masters, &u);
+        }
+        for u in fallback.hls_masters {
+            push_url(&mut direct_mp4s, &mut hls_masters, &u);
+        }
+    }
+
+    AppleHtmlMediaUrls {
+        direct_mp4s,
+        hls_masters,
+    }
+}
+
+fn mem_webplaykid_cache() -> &'static Mutex<Option<(String, i64)>> {
+    static SLOT: OnceLock<Mutex<Option<(String, i64)>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+async fn invalidate_webplaykid_jwt(db: Option<&Database>) {
+    if let Ok(mut guard) = mem_webplaykid_cache().lock() {
+        *guard = None;
+    }
+    if let Some(db) = db {
+        let _ = db
+            .run(|conn| {
+                let _ = conn.execute(
+                    "DELETE FROM catalog_cache WHERE cache_key = ?1",
+                    params![APPLE_WEBPLAYKID_CACHE_KEY],
+                );
+                Ok(())
+            })
+            .await;
+    }
+}
+
+async fn load_or_fetch_webplaykid_jwt(db: Option<&Database>) -> Option<String> {
+    let now = Utc::now().timestamp();
+
+    // 1. Sub-microsecond in-memory cache
+    if let Ok(guard) = mem_webplaykid_cache().lock() {
+        if let Some((ref jwt, exp)) = *guard {
+            if exp > now && is_jwt_fresh(jwt, now) {
+                return Some(jwt.clone());
+            }
+        }
+    }
+
+    // 2. Persistent SQLite catalog_cache
+    if let Some(db) = db {
+        let db_hit: Option<(String, i64)> = db
+            .run(move |conn| {
+                let res = conn.query_row(
+                    "SELECT payload_json, expires_at FROM catalog_cache WHERE cache_key = ?1 AND expires_at > ?2",
+                    params![APPLE_WEBPLAYKID_CACHE_KEY, now],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                );
+                Ok(res.ok())
+            })
+            .await
+            .ok()
+            .flatten();
+
+        if let Some((jwt, exp)) = db_hit {
+            if is_jwt_fresh(&jwt, now) {
+                if let Ok(mut guard) = mem_webplaykid_cache().lock() {
+                    *guard = Some((jwt.clone(), exp));
+                }
+                return Some(jwt);
+            }
+        }
+    }
+
+    // 3. Extract WebPlayKid JWT from music.apple.com's public web player JS bundle
+    let index_res = tokio::time::timeout(
+        META_TIMEOUT,
+        apple_get("https://music.apple.com/us/browse").send(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !index_res.status().is_success() {
+        return None;
+    }
+    let html = tokio::time::timeout(META_TIMEOUT, index_res.text())
+        .await
+        .ok()?
+        .ok()?;
+
+    static SCRIPT_RE: OnceLock<Regex> = OnceLock::new();
+    let script_re = SCRIPT_RE.get_or_init(|| {
+        Regex::new(r#"(?i)<script[^>]+src=["'](/assets/index[^"']+\.js)["']"#).unwrap()
+    });
+    let rel_js = script_re
+        .captures(&html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())?;
+    let js_url = format!("https://music.apple.com{}", rel_js);
+    if !is_allowed_apple_media_url(&js_url) {
+        return None;
+    }
+
+    let js_res = tokio::time::timeout(META_TIMEOUT, apple_get(&js_url).send())
+        .await
+        .ok()?
+        .ok()?;
+    if !js_res.status().is_success() {
+        return None;
+    }
+    let js_bytes = read_bounded_bytes(js_res, APPLE_JS_BUNDLE_MAX_BYTES)
+        .await
+        .ok()??;
+    let js_text = String::from_utf8_lossy(&js_bytes);
+    let jwt = extract_webplaykid_jwt_from_js(&js_text)?;
+    if !is_jwt_fresh(&jwt, now) {
+        return None;
+    }
+
+    let exp = parse_jwt_expiry_unix(&jwt)
+        .map(|e| (e - 300).min(now + APPLE_WEBPLAYKID_MAX_TTL_SECS))
+        .unwrap_or(now + APPLE_WEBPLAYKID_DEFAULT_TTL_SECS)
+        .max(now + 600);
+
+    if let Ok(mut guard) = mem_webplaykid_cache().lock() {
+        *guard = Some((jwt.clone(), exp));
+    }
+    if let Some(db) = db {
+        let jwt_save = jwt.clone();
+        let _ = db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO catalog_cache (cache_key, provider, payload_json, expires_at)
+                     VALUES (?1, 'apple_webplaykid', ?2, ?3)
+                     ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, expires_at = excluded.expires_at",
+                    params![APPLE_WEBPLAYKID_CACHE_KEY, jwt_save, exp],
+                )?;
+                Ok(())
+            })
+            .await;
+    }
+    Some(jwt)
+}
+
+/// Optional `WebPlayKid` JWT -> `amp-api.music.apple.com/v1/catalog/{country}/{albums|artists}/{id}?extend=editorialVideo`
+/// fast path. Returns `None` cleanly on ANY failure, expiry, or empty editorial video so the
+/// caller strictly falls back to the proven Batch 2 HTML parser with zero regressions.
+async fn try_fetch_amp_api_animated(
+    db: Option<&Database>,
+    target_url: &str,
+    kind: &str,
+    cache_root: &Path,
+    cache_key: &str,
+) -> Option<CachedMediaEntry> {
+    let (country, catalog_id) = parse_apple_catalog_country_and_id(target_url, kind)?;
+    let jwt = load_or_fetch_webplaykid_jwt(db).await?;
+
+    let resource = if kind.eq_ignore_ascii_case("artist") {
+        "artists"
+    } else {
+        "albums"
+    };
+    let amp_url = format!(
+        "https://amp-api.music.apple.com/v1/catalog/{}/{}/{}?extend=editorialVideo",
+        country, resource, catalog_id
+    );
+    if !is_allowed_apple_media_url(&amp_url) {
+        return None;
+    }
+
+    let resp = tokio::time::timeout(
+        META_TIMEOUT,
+        http_client()
+            .get(&amp_url)
+            .header(reqwest::header::AUTHORIZATION, format!("Bearer {}", jwt))
+            .header(reqwest::header::ORIGIN, APPLE_ORIGIN)
+            .header(reqwest::header::REFERER, APPLE_REFERER)
+            .send(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+
+    if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
+        invalidate_webplaykid_jwt(db).await;
+        return None;
+    }
+    if !resp.status().is_success() {
+        return None;
+    }
+
+    let body = tokio::time::timeout(META_TIMEOUT, resp.text())
+        .await
+        .ok()?
+        .ok()?;
+    let media_urls = extract_amp_api_media_urls(&body, kind);
+
+    for mp4_url in media_urls.direct_mp4s.iter().take(2) {
+        if let Ok(Some(hit)) =
+            download_to_cache(mp4_url, cache_root, cache_key, MediaSource::AppleMusic, "mp4").await
+        {
+            return Some(hit);
+        }
+    }
+    if !media_urls.hls_masters.is_empty() {
+        if let RemoteFetchOutcome::Hit(hit) =
+            resolve_apple_hls_masters_to_cache(&media_urls.hls_masters, kind, cache_root, cache_key)
+                .await
+        {
+            return Some(hit);
+        }
+    }
+    None
+}
+
 async fn fetch_apple_music_animated(
+    db: Option<&Database>,
     cache_root: &Path,
     cache_key: &str,
     kind: &str,
@@ -1496,6 +1902,7 @@ async fn fetch_apple_music_animated(
         }
 
         let entity = if kind == "artist" { "musicArtist" } else { "album" };
+        crate::catalog::itunes::shared_itunes_guard().acquire().await;
         let search_url = format!(
             "https://itunes.apple.com/search?term={}&entity={}&limit=10&country=us",
             urlencoding::encode(&query),
@@ -1594,6 +2001,14 @@ async fn fetch_apple_music_animated(
         if !is_allowed_apple_media_url(&target_url) {
             continue;
         }
+        // Fast path: cached WebPlayKid JWT -> amp-api editorialVideo.
+        // Strictly falls back to the proven Batch 2 HTML parser on any error/expiry/miss.
+        if let Some(hit) =
+            try_fetch_amp_api_animated(db, &target_url, kind, cache_root, cache_key).await
+        {
+            return RemoteFetchOutcome::Hit(hit);
+        }
+
         let page_res = match tokio::time::timeout(META_TIMEOUT, apple_get(&target_url).send()).await
         {
             Ok(Ok(r)) => r,
@@ -1756,6 +2171,19 @@ pub async fn resolve_remote_media_with_hint(
     album_or_title: &str,
     hint: Option<&DirectMediaHint>,
 ) -> Option<CachedMediaEntry> {
+    resolve_remote_media_with_hint_and_db(cache_root, cfg, kind, artist, album_or_title, hint, None)
+        .await
+}
+
+pub async fn resolve_remote_media_with_hint_and_db(
+    cache_root: &Path,
+    cfg: &AppConfig,
+    kind: &str,
+    artist: &str,
+    album_or_title: &str,
+    hint: Option<&DirectMediaHint>,
+    db: Option<&Database>,
+) -> Option<CachedMediaEntry> {
     let allow_apple = cfg.live_media_apple_enabled;
     let allow_ytdlp = cfg.live_media_ytdlp_enabled && is_ytdlp_available();
     if !allow_apple && !allow_ytdlp {
@@ -1790,7 +2218,7 @@ pub async fn resolve_remote_media_with_hint(
         true
     };
     if allow_apple && !apple_neg {
-        match fetch_apple_music_animated(cache_root, &cache_key, kind, artist, album_or_title, hint).await
+        match fetch_apple_music_animated(db, cache_root, &cache_key, kind, artist, album_or_title, hint).await
         {
             RemoteFetchOutcome::Hit(entry) => return Some(entry),
             RemoteFetchOutcome::DefinitiveMiss => {
@@ -2102,6 +2530,77 @@ P123_Anull_video_gr250_sdr_960x960-.mp4
         // Wrong artist only -> returns empty (never poisons cache with wrong artist!)
         let wrong_only = vec![items[0].clone()];
         assert!(rank_itunes_album_candidates(&wrong_only, "OsamaSon", "Jump Out").is_empty());
+    }
+
+    #[test]
+    fn webplaykid_jwt_extraction_expiry_and_amp_api_fallback_safety() {
+        // Header: {"alg":"ES256","typ":"JWT","kid":"WebPlayKid"}
+        // Payload: {"iss":"APPLE","exp":2000000000}
+        let header = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IldlYlBsYXlLaWQifQ";
+        let payload_fresh = "eyJpc3MiOiJBUFBMSSIsImV4cCI6MjAwMDAwMDAwMH0";
+        let payload_expired = "eyJpc3MiOiJBUFBMSSIsImV4cCI6MTAwMDAwMDAwMH0";
+        let sig = "dGVzdHNpZ25hdHVyZTEyMzQ1Njc4OTA";
+        let fresh_jwt = format!("{}.{}.{}", header, payload_fresh, sig);
+        let expired_jwt = format!("{}.{}.{}", header, payload_expired, sig);
+
+        let js_bundle = format!("const config={{developerToken:\"{}\"}};", fresh_jwt);
+        assert_eq!(
+            extract_webplaykid_jwt_from_js(&js_bundle).as_deref(),
+            Some(fresh_jwt.as_str())
+        );
+        assert!(extract_webplaykid_jwt_from_js("const x = 'no-token-here';").is_none());
+
+        assert_eq!(parse_jwt_expiry_unix(&fresh_jwt), Some(2_000_000_000));
+        assert!(is_jwt_fresh(&fresh_jwt, 1_700_000_000));
+        assert!(!is_jwt_fresh(&expired_jwt, 1_700_000_000));
+
+        assert_eq!(
+            parse_apple_catalog_country_and_id(
+                "https://music.apple.com/us/album/whole-lotta-red/1546163603",
+                "album"
+            ),
+            Some(("us".to_string(), "1546163603".to_string()))
+        );
+        assert_eq!(
+            parse_apple_catalog_country_and_id(
+                "https://music.apple.com/gb/artist/playboi-carti/982372505",
+                "artist"
+            ),
+            Some(("gb".to_string(), "982372505".to_string()))
+        );
+        // SSRF host rejected cleanly -> triggers fallback
+        assert_eq!(
+            parse_apple_catalog_country_and_id(
+                "https://evil.example.com/us/album/foo/12345",
+                "album"
+            ),
+            None
+        );
+
+        let amp_json = r#"{
+            "data": [{
+                "attributes": {
+                    "editorialVideo": {
+                        "motionDetailSquare": {
+                            "video": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo/master.m3u8"
+                        },
+                        "motionDetailTall": {
+                            "video": "https://evil.example.com/blocked.m3u8"
+                        }
+                    }
+                }
+            }]
+        }"#;
+        let extracted = extract_amp_api_media_urls(amp_json, "album");
+        assert_eq!(
+            extracted.hls_masters,
+            vec!["https://mvod.itunes.apple.com/itunes-assets/HLSVideo/master.m3u8".to_string()]
+        );
+
+        // Malformed / empty amp-api payload yields empty cleanly so Batch 2 HTML fallback runs
+        let empty = extract_amp_api_media_urls("{\"errors\":[{\"status\":\"401\"}]}", "album");
+        assert!(empty.direct_mp4s.is_empty());
+        assert!(empty.hls_masters.is_empty());
     }
 
     #[tokio::test]

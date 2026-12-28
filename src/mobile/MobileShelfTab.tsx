@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
@@ -800,14 +801,24 @@ export function MobileShelfTab({
                   }}
                   className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
                 >
-                  <CoverImage
-                    src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=160`)}
-                    fallbackSrc={ar.image_url}
-                    alt={ar.display_name}
-                    radius="pill"
-                    fallbackIconName="person"
-                    className="aspect-square h-12 w-12 shrink-0 rounded-full overflow-hidden"
-                  />
+                  {(() => {
+                    const portrait = resolveArtistPortrait({
+                      localArtistId: ar.id,
+                      bannerPath: ar.banner_path,
+                      localImageUrl: ar.image_url,
+                      size: 160,
+                    });
+                    return (
+                      <CoverImage
+                        src={portrait.primary}
+                        fallbackSrc={portrait.fallback}
+                        alt={ar.display_name}
+                        radius="pill"
+                        fallbackIconName="person"
+                        className="aspect-square h-12 w-12 shrink-0 rounded-full overflow-hidden"
+                      />
+                    );
+                  })()}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <p className="pd-body-md min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
@@ -859,14 +870,24 @@ export function MobileShelfTab({
                   }}
                   className="pd-press flex min-w-0 flex-col items-center text-center disabled:opacity-90"
                 >
-                  <CoverImage
-                    src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`)}
-                    fallbackSrc={ar.image_url}
-                    alt={ar.display_name}
-                    radius="pill"
-                    fallbackIconName="person"
-                    className="aspect-square w-full rounded-full overflow-hidden"
-                  />
+                  {(() => {
+                    const portrait = resolveArtistPortrait({
+                      localArtistId: ar.id,
+                      bannerPath: ar.banner_path,
+                      localImageUrl: ar.image_url,
+                      size: 320,
+                    });
+                    return (
+                      <CoverImage
+                        src={portrait.primary}
+                        fallbackSrc={portrait.fallback}
+                        alt={ar.display_name}
+                        radius="pill"
+                        fallbackIconName="person"
+                        className="aspect-square w-full rounded-full overflow-hidden"
+                      />
+                    );
+                  })()}
                   <div className="mt-2 flex max-w-full items-center justify-center gap-1">
                     <p className="pd-body-sm min-w-0 truncate font-medium text-[var(--pd-ink-1)]">
                       {ar.display_name}

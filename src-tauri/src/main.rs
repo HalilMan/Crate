@@ -59,6 +59,9 @@ fn start_backend_services(
         .ok();
     });
 
+    // Quiet non-blocking boot pre-warm for Deezer & iTunes TLS/HTTP/2 pools
+    state.catalog.spawn_boot_prewarm();
+
     rt.spawn({
         let db = db.clone();
         let cfg = cfg.clone();

@@ -4577,10 +4577,13 @@ const server = http.createServer(async (req, res) => {
       seed_artists: ['Daft Punk', 'Tame Impala', 'Radiohead', 'Kendrick Lamar'],
     });
   }
-  if (path === '/api/v1/catalog/search') {
-    const q = (parsed.searchParams.get('q') || '').trim().toLowerCase();
+  if (path === '/api/v1/catalog/search' || path === '/api/v1/catalog/search/stream') {
+    const rawQ = (parsed.searchParams.get('q') || '').trim();
+    const q = rawQ.toLowerCase();
+    const isAppleUrl = /^https?:\/\/music\.apple\.com\//i.test(rawQ);
     const matchedArtists = Object.keys(DATA.artists)
-      .filter((n) => !q || n.toLowerCase().includes(q))
+      .filter((n) => !q || isAppleUrl || n.toLowerCase().includes(q))
+      .slice(0, isAppleUrl ? 1 : 12)
       .map((name) => {
         const meta = DATA.artists[name];
         const loc = artistByName.get(name);
@@ -4596,17 +4599,54 @@ const server = http.createServer(async (req, res) => {
       });
     const matchedAlbums = Object.keys(DATA.albums)
       .filter((k) => {
-        if (!q) return true;
+        if (!q || isAppleUrl) return true;
         const a = DATA.albums[k];
         return a.title.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q);
       })
+      .slice(0, isAppleUrl ? 1 : 20)
       .map(toCatalogAlbumResult);
+    const urlIntent =
+      isAppleUrl && matchedAlbums[0]
+        ? {
+            source: 'apple_music',
+            kind: 'album',
+            provider: matchedAlbums[0].provider,
+            id: matchedAlbums[0].id,
+            title: matchedAlbums[0].title,
+            subtitle: matchedAlbums[0].artist_name,
+            image_url: matchedAlbums[0].cover_url,
+            local_id: matchedAlbums[0].local_album_id,
+            album_id: matchedAlbums[0].id,
+          }
+        : null;
+    if (path === '/api/v1/catalog/search/stream') {
+      res.writeHead(200, {
+        ...corsHeaders(req),
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      });
+      const chunk = {
+        stage: urlIntent ? 'url_intent' : 'deezer',
+        query: rawQ,
+        corrected_query: null,
+        artists: matchedArtists,
+        albums: matchedAlbums,
+        tracks: [],
+        url_intent: urlIntent,
+        done: true,
+        elapsed_ms: 8,
+      };
+      res.end(`${JSON.stringify(chunk)}\n`);
+      return;
+    }
     return sendJson(req, res, 200, {
-      query: q,
+      query: rawQ,
       corrected_query: null,
       artists: matchedArtists,
       albums: matchedAlbums,
       tracks: [],
+      url_intent: urlIntent,
     });
   }
   if (path === '/api/v1/catalog/artist/resolve') {

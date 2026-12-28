@@ -811,6 +811,7 @@ export function MobileShell() {
                 onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
                   pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
                 onOpenOfflineAlbum={(provider, id, seed) =>
                   pushView({ tab: 'album_offline', provider, id, seed })
                 }

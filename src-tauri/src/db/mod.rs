@@ -1,3 +1,4 @@
+pub mod local_search;
 pub mod provider_map;
 pub mod telemetry;
 
@@ -74,8 +75,30 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             name TEXT NOT NULL,
             track_paths_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
+            entity_type UNINDEXED,
+            entity_id UNINDEXED,
+            name,
+            secondary_text,
+            tokenize='trigram'
         );",
     )?;
+    let fts_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM library_search_fts", [], |r| r.get(0))
+        .unwrap_or(0);
+    if fts_count == 0 {
+        let local_count: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM local_artists) + (SELECT COUNT(*) FROM local_albums) + (SELECT COUNT(*) FROM local_tracks)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if local_count > 0 {
+            let _ = local_search::rebuild_library_search_fts(conn);
+        }
+    }
     Ok(())
 }
 

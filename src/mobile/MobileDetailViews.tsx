@@ -13,6 +13,13 @@ import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
+import {
+  canonicalReleaseTitle,
+  classifyReleaseBucket,
+  normalizeReleaseTypeLabel,
+  resolveArtistPortrait,
+  stripEditionBaseTitle,
+} from '../lib/releaseNormalize';
 import { useCachedLocalArtistData } from '../lib/useArtistPrefetch';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
@@ -80,25 +87,12 @@ function fmtTotalDuration(totalMs: number): string | null {
   return `${totalMinutes} min`;
 }
 
-function formatReleaseType(raw?: string | null): string {
-  const clean = (raw ?? '').trim().toLowerCase();
-  if (!clean || clean === 'unknown' || clean === 'release') return '';
-  if (clean === 'ep') return 'EP';
-  if (clean === 'album') return 'Album';
-  if (clean === 'single') return 'Single';
-  if (clean === 'compilation') return 'Compilation';
-  return clean.charAt(0).toUpperCase() + clean.slice(1);
+function formatReleaseType(raw?: string | null, title?: string | null, trackCount?: number | null): string {
+  return normalizeReleaseTypeLabel(raw, title, trackCount);
 }
 
 function normalizeReleaseTitle(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(
-      /\s*[\(\[]\s*(deluxe|expanded|remaster(?:ed)?|explicit|clean|bonus|anniversary|edition|version)[^\)\]]*[\)\]]/gi,
-      '',
-    )
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return canonicalReleaseTitle(raw);
 }
 
 function MobileLongPressTrackRow({
@@ -1932,12 +1926,13 @@ export function MobileArtistView({
     }
   }, [effectiveLocalId, patchLocalMut, isTracked, catalogQuery.data?.artist, followCatalogMut]);
 
-  const headerArtPrimary = effectiveLocalId
-    ? mediaUrl(`/api/v1/artwork/artist/${effectiveLocalId}`)
-    : (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null);
-  const headerArtFallback = effectiveLocalId
-    ? (catalogQuery.data?.artist.image_url ?? localData?.artist.image_url ?? seed?.imageUrl ?? null)
-    : null;
+  const { primary: headerArtPrimary, fallback: headerArtFallback } = resolveArtistPortrait({
+    localArtistId: effectiveLocalId,
+    bannerPath: effectiveLocalArtist?.banner_path,
+    localImageUrl: effectiveLocalArtist?.image_url ?? seed?.imageUrl,
+    remoteImageUrl: catalogQuery.data?.artist.image_url,
+    allowLocalFallback: true,
+  });
   const headerArt = headerArtPrimary ?? headerArtFallback;
   const ambientRgb = useAmbientArtworkColor(headerArt);
   const artistDetailSettled =
@@ -1965,12 +1960,13 @@ export function MobileArtistView({
     };
   }, [ambientRgb]);
 
-  // Unified v2.0.3 deduplicated releases list
+  // Unified v2.4 deduplicated releases list (canonical matching & strict bucketing)
   const unifiedReleases = useMemo<UnifiedArtistRelease[]>(() => {
     const localAlbums = effectiveLocalAlbums;
     const localById = new Map<number, LocalAlbum>();
     const localByCatalogId = new Map<string, LocalAlbum>();
     const localByNormTitle = new Map<string, LocalAlbum>();
+    const localByBaseTitle = new Map<string, LocalAlbum>();
 
     for (const loc of localAlbums) {
       localById.set(loc.id, loc);
@@ -1979,40 +1975,52 @@ export function MobileArtistView({
       if (norm && !localByNormTitle.has(norm)) {
         localByNormTitle.set(norm, loc);
       }
+      const base = stripEditionBaseTitle(loc.title);
+      if (base && !localByBaseTitle.has(base)) {
+        localByBaseTitle.set(base, loc);
+      }
     }
 
     const matchedLocalIds = new Set<number>();
     const seenCatalogIds = new Set<string>();
-    const seenNormKeys = new Set<string>();
+    const seenCanonTitles = new Set<string>();
     const result: UnifiedArtistRelease[] = [];
 
-    const catalogBuckets: Array<{ items: CatalogAlbumResult[]; bucket: 'album' | 'single_ep' }> =
+    const catalogBuckets: Array<{ items: CatalogAlbumResult[]; defaultBucket: 'album' | 'single_ep' }> =
       catalogQuery.data
         ? [
-            { items: catalogQuery.data.albums, bucket: 'album' },
-            { items: catalogQuery.data.eps, bucket: 'single_ep' },
-            { items: catalogQuery.data.singles, bucket: 'single_ep' },
-            { items: catalogQuery.data.extras, bucket: 'album' },
+            { items: catalogQuery.data.albums, defaultBucket: 'album' },
+            { items: catalogQuery.data.eps, defaultBucket: 'single_ep' },
+            { items: catalogQuery.data.singles, defaultBucket: 'single_ep' },
+            { items: catalogQuery.data.extras, defaultBucket: 'album' },
           ]
         : [];
 
-    for (const { items, bucket } of catalogBuckets) {
+    for (const { items, defaultBucket } of catalogBuckets) {
       for (const cat of items) {
         if (seenCatalogIds.has(cat.id)) continue;
         const normTitle = normalizeReleaseTitle(cat.title);
-        const normKey = `${bucket}:${normTitle}`;
-        if (normTitle && seenNormKeys.has(normKey)) continue;
+        const baseTitle = stripEditionBaseTitle(cat.title);
+        if (normTitle && seenCanonTitles.has(normTitle)) continue;
 
         seenCatalogIds.add(cat.id);
-        if (normTitle) seenNormKeys.add(normKey);
+        if (normTitle) seenCanonTitles.add(normTitle);
 
         const matchedLocal =
           (cat.local_album_id ? localById.get(cat.local_album_id) : undefined) ??
           localByCatalogId.get(cat.id) ??
+          (cat.itunes_collection_id ? localByCatalogId.get(cat.itunes_collection_id) : undefined) ??
+          (cat.deezer_id ? localByCatalogId.get(cat.deezer_id) : undefined) ??
           (normTitle ? localByNormTitle.get(normTitle) : undefined) ??
+          (baseTitle ? localByBaseTitle.get(baseTitle) : undefined) ??
           null;
 
-        if (matchedLocal) matchedLocalIds.add(matchedLocal.id);
+        if (matchedLocal) {
+          matchedLocalIds.add(matchedLocal.id);
+          for (const pid of matchedLocal.paired_album_ids ?? []) {
+            matchedLocalIds.add(pid);
+          }
+        }
 
         const localOwned = matchedLocal
           ? (matchedLocal.effective_owned_tracks ?? matchedLocal.owned_tracks)
@@ -2025,12 +2033,21 @@ export function MobileArtistView({
           (totalTracks > 0 && ownedTracks >= totalTracks) ||
           (Boolean(matchedLocal) && missingCount === 0);
 
+        const bucket =
+          defaultBucket === 'single_ep'
+            ? 'single_ep'
+            : classifyReleaseBucket(cat.release_type, cat.title, cat.track_count ?? totalTracks);
+
         result.push({
           key: `cat:${cat.provider}:${cat.id}`,
           title: matchedLocal?.title ?? cat.title,
           artistName: cat.artist_name || artistName,
           bucket,
-          releaseTypeLabel: formatReleaseType(cat.release_type ?? matchedLocal?.release_type),
+          releaseTypeLabel: formatReleaseType(
+            cat.release_type ?? matchedLocal?.release_type,
+            cat.title,
+            cat.track_count ?? totalTracks,
+          ),
           year:
             cat.release_date?.slice(0, 4) ??
             (matchedLocal?.release_year ? String(matchedLocal.release_year) : null),
@@ -2056,15 +2073,14 @@ export function MobileArtistView({
       const owned = loc.effective_owned_tracks ?? loc.owned_tracks;
       const total = loc.expected_tracks ?? owned;
       const missingCount = total > owned ? total - owned : 0;
-      const bucket: 'album' | 'single_ep' =
-        loc.release_type === 'ep' || loc.release_type === 'single' ? 'single_ep' : 'album';
+      const bucket = classifyReleaseBucket(loc.release_type, loc.title, total);
 
       result.push({
         key: `local:${loc.id}`,
         title: loc.title,
         artistName: loc.artist_name || artistName,
         bucket,
-        releaseTypeLabel: formatReleaseType(loc.release_type),
+        releaseTypeLabel: formatReleaseType(loc.release_type, loc.title, total),
         year: loc.release_year ? String(loc.release_year) : null,
         coverPrimary: mediaUrl(`/api/v1/artwork/album/${loc.id}?size=320`),
         coverFallback: loc.cover_url ?? null,
@@ -2100,7 +2116,7 @@ export function MobileArtistView({
     [unifiedReleases],
   );
   const notInLibraryReleases = useMemo(
-    () => unifiedReleases.filter((r) => !r.isComplete && Boolean(r.catalogAlbum)),
+    () => unifiedReleases.filter((r) => !r.inLibrary && Boolean(r.catalogAlbum)),
     [unifiedReleases],
   );
 

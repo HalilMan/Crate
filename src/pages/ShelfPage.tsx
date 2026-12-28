@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LocalTrack, MissingTrackItem } from '../api/types';
@@ -1064,14 +1065,18 @@ export function ShelfPage({
                       provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
                       catalogId: artist.deezer_id ?? artist.itunes_id,
                     })}
-                    onClick={() =>
+                    onClick={() => {
+                      const portrait = resolveArtistPortrait({
+                        localArtistId: artist.id,
+                        bannerPath: artist.banner_path,
+                        localImageUrl: artist.image_url,
+                        size: 320,
+                      });
                       onOpenLocalArtist(artist.id, {
                         name: artist.display_name,
-                        imageUrl:
-                          mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`) ??
-                          artist.image_url,
-                      })
-                    }
+                        imageUrl: portrait.primary ?? portrait.fallback,
+                      });
+                    }}
                     onContextMenu={(e) =>
                       pdOpenCrateContextMenu(
                         e,
@@ -1107,14 +1112,24 @@ export function ShelfPage({
                     className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
                   >
                     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
-                      <PdCoverImage
-                        src={mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`)}
-                        fallbackSrc={artist.image_url}
-                        alt={artist.display_name}
-                        radius="pill"
-                        fallbackIconName="person"
-                        className="h-full w-full object-cover"
-                      />
+                      {(() => {
+                        const portrait = resolveArtistPortrait({
+                          localArtistId: artist.id,
+                          bannerPath: artist.banner_path,
+                          localImageUrl: artist.image_url,
+                          size: 320,
+                        });
+                        return (
+                          <PdCoverImage
+                            src={portrait.primary}
+                            fallbackSrc={portrait.fallback}
+                            alt={artist.display_name}
+                            radius="pill"
+                            fallbackIconName="person"
+                            className="h-full w-full object-cover"
+                          />
+                        );
+                      })()}
                     </div>
 
                     <div className="min-w-0 flex-1">
@@ -1163,14 +1178,18 @@ export function ShelfPage({
                     provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
                     catalogId: artist.deezer_id ?? artist.itunes_id,
                   })}
-                  onClick={() =>
+                  onClick={() => {
+                    const portrait = resolveArtistPortrait({
+                      localArtistId: artist.id,
+                      bannerPath: artist.banner_path,
+                      localImageUrl: artist.image_url,
+                      size: 320,
+                    });
                     onOpenLocalArtist(artist.id, {
                       name: artist.display_name,
-                      imageUrl:
-                        mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`) ??
-                        artist.image_url,
-                    })
-                  }
+                      imageUrl: portrait.primary ?? portrait.fallback,
+                    });
+                  }}
                   onContextMenu={(e) =>
                     pdOpenCrateContextMenu(
                       e,
@@ -1207,14 +1226,24 @@ export function ShelfPage({
                   className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                 >
                   <div className="relative aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
-                    <PdCoverImage
-                      src={mediaUrl(`/api/v1/artwork/artist/${artist.id}?size=320`)}
-                      fallbackSrc={artist.image_url}
-                      alt={artist.display_name}
-                      radius="pill"
-                      fallbackIconName="person"
-                      className="pd-cover-zoom h-full w-full object-cover"
-                    />
+                    {(() => {
+                      const portrait = resolveArtistPortrait({
+                        localArtistId: artist.id,
+                        bannerPath: artist.banner_path,
+                        localImageUrl: artist.image_url,
+                        size: 320,
+                      });
+                      return (
+                        <PdCoverImage
+                          src={portrait.primary}
+                          fallbackSrc={portrait.fallback}
+                          alt={artist.display_name}
+                          radius="pill"
+                          fallbackIconName="person"
+                          className="pd-cover-zoom h-full w-full object-cover"
+                        />
+                      );
+                    })()}
                   </div>
                   <div className="mt-2.5 flex min-w-0 items-center gap-1.5">
                     <p className="pd-body-md min-w-0 truncate font-medium leading-[1.25] text-[var(--pd-ink-1)]">

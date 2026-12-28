@@ -589,7 +589,7 @@ pub async fn scan_library(
             )?;
         }
 
-        // Rebuild FTS5 index cleanly
+        // Rebuild FTS5 indexes cleanly (legacy tracks_fts + trigram library_search_fts)
         tx.execute("DELETE FROM tracks_fts", [])?;
         tx.execute(
             "INSERT INTO tracks_fts (title, artist, album, track_id)
@@ -599,6 +599,7 @@ pub async fn scan_library(
              JOIN local_albums al ON al.id = t.album_id",
             [],
         )?;
+        crate::db::local_search::rebuild_library_search_fts(&tx)?;
 
         tx.commit()?;
         Ok(())
@@ -657,6 +658,7 @@ pub async fn upsert_single_local_file(
                 ) {
                     if old_path != tr.file_path {
                         tx.execute("DELETE FROM tracks_fts WHERE track_id = ?1", params![old_id])?;
+                        let _ = crate::db::local_search::delete_local_entity_fts(&tx, "track", old_id);
                         tx.execute("DELETE FROM local_tracks WHERE id = ?1", params![old_id])?;
                         old_album_artist = Some((old_alb, old_art));
                     }
@@ -808,6 +810,9 @@ pub async fn upsert_single_local_file(
                 "INSERT INTO tracks_fts (title, artist, album, track_id) VALUES (?1, ?2, ?3, ?4)",
                 params![tr.title, artist_display, album_title_db, track_id],
             )?;
+            let _ = crate::db::local_search::sync_local_artist_fts(&tx, artist_id);
+            let _ = crate::db::local_search::sync_local_album_fts(&tx, album_id);
+            let _ = crate::db::local_search::sync_local_track_fts(&tx, track_id);
 
             tx.execute(
                 "UPDATE local_albums SET owned_tracks = (
@@ -824,6 +829,7 @@ pub async fn upsert_single_local_file(
                         |r| r.get(0),
                     )?;
                     if rem_alb == 0 {
+                        let _ = crate::db::local_search::delete_local_entity_fts(&tx, "album", old_alb);
                         tx.execute("DELETE FROM local_albums WHERE id = ?1", params![old_alb])?;
                     } else {
                         tx.execute(
@@ -839,10 +845,13 @@ pub async fn upsert_single_local_file(
                         |r| r.get(0),
                     )?;
                     if rem_art == 0 {
-                        tx.execute(
+                        let deleted_art = tx.execute(
                             "DELETE FROM local_artists WHERE id = ?1 AND track_discography = 0",
                             params![old_art],
                         )?;
+                        if deleted_art > 0 {
+                            let _ = crate::db::local_search::delete_local_entity_fts(&tx, "artist", old_art);
+                        }
                     }
                 }
             }

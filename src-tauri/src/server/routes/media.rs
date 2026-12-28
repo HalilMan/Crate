@@ -2,7 +2,7 @@ use crate::config::media_cache_dir;
 use crate::db::provider_map::{get_album_match_override, get_artist_provider_mapping};
 use crate::media_cache::{
     classify_media_path, clear_cache, detect_local_album_media, detect_local_artist_media,
-    files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media_with_hint,
+    files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media_with_hint_and_db,
     ClearCacheResult, DirectMediaHint, MediaCacheStats, MediaKind, MediaSource,
 };
 use crate::server::state::AppState;
@@ -233,7 +233,7 @@ pub async fn resolve_live_media(
     }
 
     let cache_root = media_cache_dir();
-    if let Some(entry) = resolve_remote_media_with_hint(
+    if let Some(entry) = resolve_remote_media_with_hint_and_db(
         &cache_root,
         &cfg,
         &kind,
@@ -244,6 +244,7 @@ pub async fn resolve_live_media(
         } else {
             None
         },
+        Some(&st.db),
     )
     .await
     {

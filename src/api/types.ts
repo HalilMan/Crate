@@ -214,12 +214,40 @@ export interface CatalogTrackResult {
   shared_from_album_title?: string | null;
 }
 
+export type UrlIntentSource = 'apple_music' | 'deezer' | 'spotify';
+export type UrlIntentKind = 'artist' | 'album' | 'track';
+
+export interface UrlIntentResolution {
+  source: UrlIntentSource;
+  kind: UrlIntentKind;
+  provider: string;
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  image_url?: string | null;
+  local_id?: number | null;
+  album_id?: string | null;
+}
+
 export interface CatalogSearchResponse {
   query: string;
   corrected_query: string | null;
   artists: CatalogArtistResult[];
   albums: CatalogAlbumResult[];
   tracks: CatalogTrackResult[];
+  url_intent?: UrlIntentResolution | null;
+}
+
+export interface SearchStreamChunk {
+  stage: 'local' | 'deezer' | 'itunes' | 'url_intent' | string;
+  query: string;
+  corrected_query?: string | null;
+  artists: CatalogArtistResult[];
+  albums: CatalogAlbumResult[];
+  tracks: CatalogTrackResult[];
+  url_intent?: UrlIntentResolution | null;
+  done: boolean;
+  elapsed_ms: number;
 }
 
 export interface CatalogAlbumDetail {

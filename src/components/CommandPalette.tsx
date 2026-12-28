@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import { mediaUrl } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
@@ -166,13 +167,20 @@ export function CommandPalette({
       .slice(0, q ? 6 : 4);
 
     for (const ar of matchedArtists) {
+      const portrait = resolveArtistPortrait({
+        localArtistId: ar.id,
+        bannerPath: ar.banner_path,
+        localImageUrl: ar.image_url,
+        size: 320,
+        allowLocalFallback: true,
+      });
       list.push({
         id: `artist-${ar.id}`,
         section: 'Artists',
         title: ar.display_name,
         subtitle: `${ar.album_count} ${ar.album_count === 1 ? 'release' : 'releases'} · ${ar.track_count} ${ar.track_count === 1 ? 'track' : 'tracks'}`,
         rightBadge: ar.track_discography ? 'Following' : ar.is_local_only ? 'Ignored' : undefined,
-        thumb: mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`),
+        thumb: portrait.primary,
         iconName: 'person',
         run: () => {
           closeCommandPalette();

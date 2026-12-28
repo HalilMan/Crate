@@ -489,6 +489,8 @@ pub async fn follow_catalog_artist(
                 }
             };
 
+            let _ = crate::db::local_search::sync_local_artist_fts(conn, id);
+
             let _ = conn.execute(
                 "DELETE FROM catalog_cache WHERE cache_key = ?1",
                 params![crate::missing::radar::RADAR_CACHE_KEY],
@@ -1131,7 +1133,68 @@ pub async fn search_local_tracks(
                     audit_json: r.get(18)?,
                 })
             })?;
-            Ok(rows.flatten().collect::<Vec<_>>())
+            let mut tracks: Vec<LocalTrack> = rows.flatten().collect();
+            if tracks.is_empty() {
+                if let Ok(hits) = crate::db::local_search::search_local_library(conn, &q, 0, 0, 50) {
+                    let ids: Vec<i64> = hits
+                        .tracks
+                        .into_iter()
+                        .filter_map(|t| t.local_track_id)
+                        .collect();
+                    if !ids.is_empty() {
+                        let ph = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+                        let sql = format!(
+                            "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
+                                    t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
+                                    t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
+                                    t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                             FROM local_tracks t
+                             JOIN local_artists ar ON ar.id = t.artist_id
+                             JOIN local_albums al ON al.id = t.album_id
+                             WHERE t.id IN ({})",
+                            ph
+                        );
+                        if let Ok(mut st2) = conn.prepare(&sql) {
+                            let param_vals: Vec<rusqlite::types::Value> = ids
+                                .iter()
+                                .map(|&id| rusqlite::types::Value::Integer(id))
+                                .collect();
+                            if let Ok(rows2) = st2.query_map(rusqlite::params_from_iter(param_vals), |r| {
+                                Ok(LocalTrack {
+                                    id: r.get(0)?,
+                                    album_id: r.get(1)?,
+                                    artist_id: r.get(2)?,
+                                    artist_name: r.get(3)?,
+                                    album_title: r.get(4)?,
+                                    file_path: r.get(5)?,
+                                    filename: r.get(6)?,
+                                    file_size: r.get(7)?,
+                                    codec: r.get(8)?,
+                                    bit_depth: r.get(9)?,
+                                    sample_rate: r.get(10)?,
+                                    bitrate_kbps: r.get(11)?,
+                                    duration_ms: r.get(12)?,
+                                    title: r.get(13)?,
+                                    track_number: r.get(14)?,
+                                    disc_number: r.get(15)?,
+                                    isrc: r.get(16)?,
+                                    quality_tier: r.get(17)?,
+                                    audit_json: r.get(18)?,
+                                })
+                            }) {
+                                let by_id: std::collections::HashMap<i64, LocalTrack> =
+                                    rows2.flatten().map(|t| (t.id, t)).collect();
+                                for id in ids {
+                                    if let Some(t) = by_id.get(&id) {
+                                        tracks.push(t.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(tracks)
         })
         .await?;
     Ok(Json(tracks))

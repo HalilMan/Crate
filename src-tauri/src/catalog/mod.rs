@@ -1,9 +1,13 @@
 pub mod deezer;
 pub mod itunes;
+pub mod listenbrainz;
 pub mod musicbrainz;
 pub mod playlist;
 pub mod preview;
+pub mod singleflight;
+pub mod url_intent;
 
+use crate::db::local_search::search_local_library;
 use crate::db::provider_map::{
     find_artist_mapping_by_deezer_id, find_artist_mapping_by_itunes_id,
     get_artist_provider_mapping, upsert_artist_provider_mapping, ArtistProviderMapping,
@@ -19,16 +23,22 @@ use chrono::{NaiveDate, Utc};
 use deezer::DeezerClient;
 use futures_util::future::join_all;
 use itunes::{upscale_itunes_artwork, upscale_itunes_artwork_600, ItunesClient};
+use listenbrainz::ListenBrainzClient;
 use musicbrainz::MusicBrainzClient;
 use regex::Regex;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use singleflight::Singleflight;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-use tokio::sync::broadcast;
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc};
+use url_intent::{
+    fetch_spotify_oembed, parse_url_intent, ParsedUrlIntent, UrlIntentKind, UrlIntentResolution,
+    UrlIntentSource,
+};
 
 const CATALOG_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const CATALOG_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -169,6 +179,59 @@ pub struct CatalogSearchResponse {
     pub artists: Vec<CatalogArtistResult>,
     pub albums: Vec<CatalogAlbumResult>,
     pub tracks: Vec<CatalogTrackResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_intent: Option<UrlIntentResolution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchStreamChunk {
+    pub stage: String,
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrected_query: Option<String>,
+    #[serde(default)]
+    pub artists: Vec<CatalogArtistResult>,
+    #[serde(default)]
+    pub albums: Vec<CatalogAlbumResult>,
+    #[serde(default)]
+    pub tracks: Vec<CatalogTrackResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_intent: Option<UrlIntentResolution>,
+    pub done: bool,
+    pub elapsed_ms: u64,
+}
+
+pub fn encode_ndjson_line(chunk: &SearchStreamChunk) -> Result<String> {
+    Ok(format!("{}\n", serde_json::to_string(chunk)?))
+}
+
+/// Validates that a remote artist portrait URL is an actual portrait rather than
+/// Deezer's empty/default silhouette placeholder (MD5 of `""` = `d41d8cd98f00b204e9800998ecf8427e`).
+pub fn is_valid_artist_portrait_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("d41d8cd98f00b204e9800998ecf8427e")
+        || lower.contains("/images/artist//")
+        || lower.contains("default_artist")
+        || lower.contains("placeholder")
+    {
+        return false;
+    }
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+pub fn pick_deezer_artist_portrait(
+    picture_xl: Option<String>,
+    picture_big: Option<String>,
+    picture_medium: Option<String>,
+) -> Option<String> {
+    [picture_xl, picture_big, picture_medium]
+        .into_iter()
+        .flatten()
+        .find(|u| is_valid_artist_portrait_url(u))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -481,12 +544,21 @@ pub fn filter_unowned_recommendations(
 #[derive(Clone)]
 pub struct CatalogService {
     pub db: Database,
+    http: reqwest::Client,
     pub deezer: DeezerClient,
     pub mb: MusicBrainzClient,
     pub itunes: ItunesClient,
+    pub lb: ListenBrainzClient,
     inflight_refreshes: Arc<Mutex<HashSet<String>>>,
     interactive_inflight: Arc<AtomicUsize>,
     events_tx: Option<broadcast::Sender<serde_json::Value>>,
+    sf_search: Singleflight<CatalogSearchResponse>,
+    sf_deezer_search: Singleflight<CatalogSearchResponse>,
+    sf_itunes_search: Singleflight<Vec<CatalogAlbumResult>>,
+    sf_url_intent: Singleflight<CatalogSearchResponse>,
+    sf_artist_resolve: Singleflight<Vec<CatalogArtistResult>>,
+    sf_artist_detail: Singleflight<CatalogArtistDetail>,
+    sf_album_detail: Singleflight<CatalogAlbumDetail>,
 }
 
 pub struct InteractivePriorityGuard {
@@ -515,20 +587,59 @@ impl Drop for InflightGuard {
 impl CatalogService {
     pub fn new(db: Database) -> Self {
         let http = reqwest::Client::builder()
-            .user_agent("Crate/2.3 (local-music-manager)")
+            .user_agent("Crate/2.4 (local-music-manager)")
             .connect_timeout(CATALOG_HTTP_CONNECT_TIMEOUT)
             .timeout(CATALOG_HTTP_TIMEOUT)
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(30))
+            .http2_keep_alive_interval(Some(Duration::from_secs(30)))
+            .http2_keep_alive_while_idle(true)
+            .http2_adaptive_window(true)
             .build()
             .unwrap_or_default();
         Self {
             db,
+            http: http.clone(),
             deezer: DeezerClient::new(http.clone()),
             mb: MusicBrainzClient::new(http.clone()),
-            itunes: ItunesClient::new(http),
+            itunes: ItunesClient::new(http.clone()),
+            lb: ListenBrainzClient::new(http),
             inflight_refreshes: Arc::new(Mutex::new(HashSet::new())),
             interactive_inflight: Arc::new(AtomicUsize::new(0)),
             events_tx: None,
+            sf_search: Singleflight::new(),
+            sf_deezer_search: Singleflight::new(),
+            sf_itunes_search: Singleflight::new(),
+            sf_url_intent: Singleflight::new(),
+            sf_artist_resolve: Singleflight::new(),
+            sf_artist_detail: Singleflight::new(),
+            sf_album_detail: Singleflight::new(),
         }
+    }
+
+    /// Quiet, non-blocking boot pre-warm that establishes DNS + TLS + HTTP/2 connection pools
+    /// to Deezer and iTunes so the user's first interactive search skips cold handshakes.
+    pub fn spawn_boot_prewarm(&self) {
+        let http = self.http.clone();
+        tokio::spawn(async move {
+            let dz_fut = async {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    http.head("https://api.deezer.com/").send(),
+                )
+                .await;
+            };
+            let it_fut = async {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    http.head("https://itunes.apple.com/").send(),
+                )
+                .await;
+            };
+            tokio::join!(dz_fut, it_fut);
+            tracing::debug!("Catalog HTTP/2 connection pool pre-warmed (Deezer + iTunes)");
+        });
     }
 
     pub fn set_events_tx(&mut self, tx: broadcast::Sender<serde_json::Value>) {
@@ -738,6 +849,24 @@ impl CatalogService {
         force_refresh: bool,
     ) -> Result<CatalogSearchResponse> {
         let q = raw_query.trim().to_string();
+        if q.is_empty() {
+            return Ok(CatalogSearchResponse {
+                query: q,
+                corrected_query: None,
+                artists: Vec::new(),
+                albums: Vec::new(),
+                tracks: Vec::new(),
+                url_intent: None,
+            });
+        }
+
+        // URL Intent fast path (Apple Music / Deezer / Spotify links)
+        if let Some(intent) = parse_url_intent(&q) {
+            let mut res = self.resolve_url_intent_cached(&q, &intent).await?;
+            self.overlay_local_on_search_response(&mut res).await?;
+            return Ok(res);
+        }
+
         let cache_key = search_cache_key(&q);
         if !force_refresh {
             if let Some(entry) = self.get_cached_entry(&cache_key).await {
@@ -760,16 +889,330 @@ impl CatalogService {
             }
         }
 
-        let mut res = self.fetch_and_cache_search(&q, &cache_key).await?;
+        let svc = self.clone();
+        let q_sf = q.clone();
+        let k_sf = cache_key.clone();
+        let mut res = self
+            .sf_search
+            .do_work(&cache_key, || {
+                let s = svc.clone();
+                let q_inner = q_sf.clone();
+                let k_inner = k_sf.clone();
+                async move { s.fetch_and_cache_search(&q_inner, &k_inner).await }
+            })
+            .await?;
         self.overlay_local_on_search_response(&mut res).await?;
         Ok(res)
     }
 
-    async fn fetch_and_cache_search(
+    /// Progressive NDJSON streaming search (`GET /api/v1/catalog/search/stream?q=...`):
+    /// - URL Intent fast path for Apple Music / Deezer / Spotify URLs
+    /// - Chunk 1 (`<10ms`): SQLite FTS5 trigram + Levenshtein local hits + cached remote hits
+    /// - Chunk 2 (`~100-250ms`): Live parallel Deezer search (Singleflight) merged & deduplicated
+    /// - Chunk 3 (conditional): iTunes enrichment ONLY when Deezer is sparse & inside `<=18/min` guard
+    pub fn stream_search(
         &self,
-        q: &str,
-        cache_key: &str,
-    ) -> Result<CatalogSearchResponse> {
+        raw_query: String,
+        force_refresh: bool,
+    ) -> mpsc::Receiver<SearchStreamChunk> {
+        let (tx, rx) = mpsc::channel(8);
+        let svc = self.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let q = raw_query.trim().to_string();
+            if q.is_empty() {
+                let _ = tx
+                    .send(SearchStreamChunk {
+                        stage: "local".to_string(),
+                        query: q,
+                        corrected_query: None,
+                        artists: Vec::new(),
+                        albums: Vec::new(),
+                        tracks: Vec::new(),
+                        url_intent: None,
+                        done: true,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                    })
+                    .await;
+                return;
+            }
+
+            // Fast path: pasted Apple Music / Deezer / Spotify URL intent
+            if let Some(intent) = parse_url_intent(&q) {
+                let resolved = match svc.resolve_url_intent_cached(&q, &intent).await {
+                    Ok(mut r) => {
+                        let _ = svc.overlay_local_on_search_response(&mut r).await;
+                        r
+                    }
+                    Err(e) => {
+                        tracing::warn!(query = %q, error = %e, "url intent resolution failed");
+                        CatalogSearchResponse {
+                            query: q.clone(),
+                            corrected_query: None,
+                            artists: Vec::new(),
+                            albums: Vec::new(),
+                            tracks: Vec::new(),
+                            url_intent: None,
+                        }
+                    }
+                };
+                let _ = tx
+                    .send(SearchStreamChunk {
+                        stage: "url_intent".to_string(),
+                        query: resolved.query,
+                        corrected_query: resolved.corrected_query,
+                        artists: resolved.artists,
+                        albums: resolved.albums,
+                        tracks: resolved.tracks,
+                        url_intent: resolved.url_intent,
+                        done: true,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                    })
+                    .await;
+                return;
+            }
+
+            let cache_key = search_cache_key(&q);
+
+            // Chunk 1 (<10ms): SQLite FTS5 trigram + Levenshtein local hits + cached remote hits
+            let q_db = q.clone();
+            let (local_res, cached_entry) = tokio::join!(
+                svc.db.run(move |conn| search_local_library(conn, &q_db, 8, 12, 15)),
+                svc.get_cached_entry(&cache_key)
+            );
+            let local_hits = local_res.unwrap_or_default();
+
+            let mut fresh_cache_hit = false;
+            let mut chunk1 = CatalogSearchResponse {
+                query: q.clone(),
+                corrected_query: None,
+                artists: local_hits.artists.clone(),
+                albums: local_hits.albums.clone(),
+                tracks: local_hits.tracks.clone(),
+                url_intent: None,
+            };
+
+            if !force_refresh {
+                if let Some(entry) = cached_entry {
+                    if let Ok(mut parsed) =
+                        serde_json::from_str::<CatalogSearchResponse>(&entry.payload_json)
+                    {
+                        parsed.query = q.clone();
+                        let _ = svc.overlay_local_on_search_response(&mut parsed).await;
+                        chunk1 = merge_search_snapshots(&q, chunk1, parsed);
+                        if !entry.is_stale {
+                            fresh_cache_hit = true;
+                        }
+                    }
+                }
+            }
+
+            if tx
+                .send(SearchStreamChunk {
+                    stage: "local".to_string(),
+                    query: chunk1.query.clone(),
+                    corrected_query: chunk1.corrected_query.clone(),
+                    artists: chunk1.artists.clone(),
+                    albums: chunk1.albums.clone(),
+                    tracks: chunk1.tracks.clone(),
+                    url_intent: None,
+                    done: fresh_cache_hit,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+
+            if fresh_cache_hit {
+                return;
+            }
+
+            // Chunk 2 (~100-250ms): Live parallel Deezer search (Singleflight)
+            let mut dz_res = svc
+                .fetch_deezer_search_singleflight(&q)
+                .await
+                .unwrap_or_else(|_| CatalogSearchResponse {
+                    query: q.clone(),
+                    corrected_query: None,
+                    artists: Vec::new(),
+                    albums: Vec::new(),
+                    tracks: Vec::new(),
+                    url_intent: None,
+                });
+
+            // If Deezer had zero hits for a typo query, try the top local Levenshtein correction!
+            if dz_res.artists.is_empty() && dz_res.albums.is_empty() && dz_res.tracks.is_empty() {
+                if let Some(ref corr) = local_hits.best_artist_correction {
+                    if let Ok(mut corrected) = svc.fetch_deezer_search_singleflight(corr).await {
+                        if !corrected.artists.is_empty()
+                            || !corrected.albums.is_empty()
+                            || !corrected.tracks.is_empty()
+                        {
+                            corrected.corrected_query = Some(corr.clone());
+                            dz_res = corrected;
+                        }
+                    }
+                }
+            }
+
+            let _ = svc.overlay_local_on_search_response(&mut dz_res).await;
+            svc.persist_discovered_artist_portraits(&dz_res.artists);
+
+            let local_base = CatalogSearchResponse {
+                query: q.clone(),
+                corrected_query: dz_res.corrected_query.clone(),
+                artists: local_hits.artists.clone(),
+                albums: local_hits.albums.clone(),
+                tracks: local_hits.tracks.clone(),
+                url_intent: None,
+            };
+            let mut merged_after_dz = merge_search_snapshots(&q, local_base, dz_res.clone());
+
+            let deezer_is_sparse =
+                dz_res.artists.is_empty() && dz_res.albums.len() < 3 && dz_res.tracks.len() < 3;
+            let will_enrich_itunes = deezer_is_sparse && svc.itunes.has_soft_budget();
+
+            if !will_enrich_itunes {
+                if !dz_res.artists.is_empty()
+                    || !dz_res.albums.is_empty()
+                    || !dz_res.tracks.is_empty()
+                {
+                    if let Ok(json) = serde_json::to_string(&dz_res) {
+                        svc.set_cached(&cache_key, "deezer", &json, SEARCH_CACHE_TTL_SECS)
+                            .await;
+                    }
+                }
+            }
+
+            if tx
+                .send(SearchStreamChunk {
+                    stage: "deezer".to_string(),
+                    query: merged_after_dz.query.clone(),
+                    corrected_query: merged_after_dz.corrected_query.clone(),
+                    artists: merged_after_dz.artists.clone(),
+                    albums: merged_after_dz.albums.clone(),
+                    tracks: merged_after_dz.tracks.clone(),
+                    url_intent: None,
+                    done: !will_enrich_itunes,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+
+            if !will_enrich_itunes {
+                return;
+            }
+
+            // Chunk 3 (conditional): iTunes enrichment strictly inside <=18/min Singleflight guard
+            let it_query = merged_after_dz
+                .corrected_query
+                .as_deref()
+                .unwrap_or(&q)
+                .to_string();
+            let it_albums = svc
+                .fetch_itunes_search_singleflight(&it_query)
+                .await
+                .unwrap_or_default();
+
+            if !it_albums.is_empty() {
+                let mut it_resp = CatalogSearchResponse {
+                    query: q.clone(),
+                    corrected_query: merged_after_dz.corrected_query.clone(),
+                    artists: Vec::new(),
+                    albums: it_albums,
+                    tracks: Vec::new(),
+                    url_intent: None,
+                };
+                let _ = svc.overlay_local_on_search_response(&mut it_resp).await;
+                merged_after_dz = merge_search_snapshots(&q, merged_after_dz, it_resp);
+            }
+
+            if !merged_after_dz.artists.is_empty()
+                || !merged_after_dz.albums.is_empty()
+                || !merged_after_dz.tracks.is_empty()
+            {
+                if let Ok(json) = serde_json::to_string(&merged_after_dz) {
+                    svc.set_cached(&cache_key, "hybrid", &json, SEARCH_CACHE_TTL_SECS)
+                        .await;
+                }
+            }
+
+            let _ = tx
+                .send(SearchStreamChunk {
+                    stage: "itunes".to_string(),
+                    query: merged_after_dz.query,
+                    corrected_query: merged_after_dz.corrected_query,
+                    artists: merged_after_dz.artists,
+                    albums: merged_after_dz.albums,
+                    tracks: merged_after_dz.tracks,
+                    url_intent: None,
+                    done: true,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                })
+                .await;
+        });
+        rx
+    }
+
+    fn persist_discovered_artist_portraits(&self, artists: &[CatalogArtistResult]) {
+        let updates: Vec<(i64, String, Option<String>)> = artists
+            .iter()
+            .filter_map(|a| {
+                let lid = a.local_artist_id?;
+                let img = a
+                    .image_url
+                    .as_deref()
+                    .filter(|u| is_valid_artist_portrait_url(u))?
+                    .to_string();
+                let dz_id = if a.provider == "deezer" && !a.id.is_empty() {
+                    Some(a.id.clone())
+                } else {
+                    None
+                };
+                Some((lid, img, dz_id))
+            })
+            .collect();
+        if updates.is_empty() {
+            return;
+        }
+        let db = self.db.clone();
+        tokio::spawn(async move {
+            let _ = db
+                .run(move |conn| {
+                    for (lid, img, dz_id) in updates {
+                        let _ = conn.execute(
+                            "UPDATE local_artists
+                             SET image_url = ?1,
+                                 deezer_id = COALESCE(deezer_id, ?2)
+                             WHERE id = ?3 AND (image_url IS NULL OR image_url = '' OR image_url LIKE '%d41d8cd98f00b204e9800998ecf8427e%')",
+                            params![img, dz_id, lid],
+                        );
+                    }
+                    Ok(())
+                })
+                .await;
+        });
+    }
+
+    async fn fetch_deezer_search_singleflight(&self, q: &str) -> Result<CatalogSearchResponse> {
+        let key = format!("dz_search:{}", q.trim().to_ascii_lowercase());
+        let svc = self.clone();
+        let q_owned = q.to_string();
+        self.sf_deezer_search
+            .do_work(&key, || {
+                let s = svc.clone();
+                let q_in = q_owned.clone();
+                async move { s.fetch_deezer_search_raw(&q_in).await }
+            })
+            .await
+    }
+
+    async fn fetch_deezer_search_raw(&self, q: &str) -> Result<CatalogSearchResponse> {
         let (dz_artists_res, dz_albums_res, dz_tracks_res) = tokio::join!(
             tokio::time::timeout(CATALOG_REQ_TIMEOUT, self.deezer.search_artists(q)),
             tokio::time::timeout(CATALOG_REQ_TIMEOUT, self.deezer.search_albums(q)),
@@ -810,86 +1253,55 @@ impl CatalogService {
             }
         };
 
-        // Fallback to iTunes if Deezer returned empty (e.g. underground or very fresh drop)
-        let mut fallback_albums: Vec<CatalogAlbumResult> = Vec::new();
-        let mut provider_tag = "deezer";
-        if artists_raw.is_empty() && albums_raw.is_empty() && tracks_raw.is_empty() {
-            if let Some(it) =
-                fetch_with_timeout(CATALOG_REQ_TIMEOUT, self.itunes.search_albums(q)).await
-            {
-                provider_tag = "itunes";
-                for item in it {
-                    if let (Some(cid), Some(title), Some(artist)) =
-                        (item.collection_id, item.collection_name, item.artist_name)
-                    {
-                        fallback_albums.push(CatalogAlbumResult {
-                            provider: "itunes".to_string(),
-                            id: cid.to_string(),
-                            title,
-                            artist_id: item.artist_id.unwrap_or(0).to_string(),
-                            artist_name: artist,
-                            cover_url: upscale_itunes_artwork(item.artwork_url100.as_deref()),
-                            release_type: "album".to_string(),
-                            release_date: item.release_date,
-                            track_count: item.track_count,
-                            explicit: item.collection_explicitness.as_deref() == Some("explicit"),
-                            local_album_id: None,
-                            owned_tracks: 0,
-                            itunes_collection_id: Some(cid.to_string()),
-                            apple_music_url: item.collection_view_url,
-                            deezer_id: None,
-                        });
-                    }
-                }
-            }
-        }
-
         let artists: Vec<CatalogArtistResult> = artists_raw
             .drain(..)
             .map(|a| CatalogArtistResult {
                 provider: "deezer".to_string(),
                 id: a.id.to_string(),
                 name: a.name,
-                image_url: a.picture_xl.or(a.picture_big).or(a.picture_medium),
+                image_url: pick_deezer_artist_portrait(a.picture_xl, a.picture_big, a.picture_medium),
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
             })
             .collect();
 
-        let mut albums: Vec<CatalogAlbumResult> = albums_raw
-            .drain(..)
-            .map(|alb| {
-                let art_name = alb
-                    .artist
-                    .as_ref()
-                    .map(|a| a.name.clone())
-                    .unwrap_or_default();
-                let art_id = alb
-                    .artist
-                    .as_ref()
-                    .map(|a| a.id.to_string())
-                    .unwrap_or_default();
-                CatalogAlbumResult {
-                    provider: "deezer".to_string(),
-                    id: alb.id.to_string(),
-                    title: alb.title,
-                    artist_id: art_id,
-                    artist_name: art_name,
-                    cover_url: alb.cover_xl.or(alb.cover_big).or(alb.cover_medium),
-                    release_type: normalize_record_type(alb.record_type.as_deref(), alb.nb_tracks),
-                    release_date: alb.release_date,
-                    track_count: alb.nb_tracks,
-                    explicit: alb.explicit_lyrics.unwrap_or(false),
-                    local_album_id: None,
-                    owned_tracks: 0,
-                    itunes_collection_id: None,
-                    apple_music_url: None,
-                    deezer_id: Some(alb.id.to_string()),
-                }
-            })
-            .collect();
-        albums.extend(fallback_albums);
+        let albums: Vec<CatalogAlbumResult> = dedupe_search_albums(
+            albums_raw
+                .drain(..)
+                .map(|alb| {
+                    let art_name = alb
+                        .artist
+                        .as_ref()
+                        .map(|a| a.name.clone())
+                        .unwrap_or_default();
+                    let art_id = alb
+                        .artist
+                        .as_ref()
+                        .map(|a| a.id.to_string())
+                        .unwrap_or_default();
+                    let rtype =
+                        classify_release_type(&alb.title, alb.record_type.as_deref(), alb.nb_tracks);
+                    CatalogAlbumResult {
+                        provider: "deezer".to_string(),
+                        id: alb.id.to_string(),
+                        title: alb.title,
+                        artist_id: art_id,
+                        artist_name: art_name,
+                        cover_url: alb.cover_xl.or(alb.cover_big).or(alb.cover_medium),
+                        release_type: rtype,
+                        release_date: alb.release_date,
+                        track_count: alb.nb_tracks.filter(|&n| n > 0),
+                        explicit: alb.explicit_lyrics.unwrap_or(false),
+                        local_album_id: None,
+                        owned_tracks: 0,
+                        itunes_collection_id: None,
+                        apple_music_url: None,
+                        deezer_id: Some(alb.id.to_string()),
+                    }
+                })
+                .collect(),
+        );
 
         let tracks: Vec<CatalogTrackResult> = tracks_raw
             .into_iter()
@@ -928,15 +1340,424 @@ impl CatalogService {
             })
             .collect();
 
-        let res = CatalogSearchResponse {
+        Ok(CatalogSearchResponse {
             query: q.to_string(),
             corrected_query: None,
             artists,
             albums,
             tracks,
+            url_intent: None,
+        })
+    }
+
+    async fn fetch_itunes_search_singleflight(&self, q: &str) -> Result<Vec<CatalogAlbumResult>> {
+        let key = format!("it_search:{}", q.trim().to_ascii_lowercase());
+        let svc = self.clone();
+        let q_owned = q.to_string();
+        self.sf_itunes_search
+            .do_work(&key, || {
+                let s = svc.clone();
+                let q_in = q_owned.clone();
+                async move {
+                    let Some(Some(items)) = fetch_with_timeout(
+                        CATALOG_REQ_TIMEOUT,
+                        s.itunes.search_albums_if_budget(&q_in),
+                    )
+                    .await
+                    else {
+                        return Ok(Vec::new());
+                    };
+                    let mapped: Vec<CatalogAlbumResult> = items
+                        .into_iter()
+                        .filter_map(|item| {
+                            let cid = item.collection_id?.to_string();
+                            let title = item.collection_name?;
+                            let artist = item.artist_name?;
+                            let rtype = classify_itunes_collection_type(
+                                &title,
+                                item.collection_type.as_deref(),
+                                item.track_count,
+                            );
+                            Some(CatalogAlbumResult {
+                                provider: "itunes".to_string(),
+                                id: cid.clone(),
+                                title,
+                                artist_id: item.artist_id.unwrap_or(0).to_string(),
+                                artist_name: artist,
+                                cover_url: upscale_itunes_artwork_600(item.artwork_url100.as_deref()),
+                                release_type: rtype,
+                                release_date: item
+                                    .release_date
+                                    .map(|d| d.get(..10).unwrap_or(&d).to_string()),
+                                track_count: item.track_count.filter(|&n| n > 0),
+                                explicit: item.collection_explicitness.as_deref() == Some("explicit"),
+                                local_album_id: None,
+                                owned_tracks: 0,
+                                itunes_collection_id: Some(cid),
+                                apple_music_url: item.collection_view_url,
+                                deezer_id: None,
+                            })
+                        })
+                        .collect();
+                    Ok(dedupe_search_albums(mapped))
+                }
+            })
+            .await
+    }
+
+    async fn resolve_url_intent_cached(
+        &self,
+        raw_query: &str,
+        intent: &ParsedUrlIntent,
+    ) -> Result<CatalogSearchResponse> {
+        let sf_key = format!("url_intent:{}", intent.canonical_url.to_ascii_lowercase());
+        let svc = self.clone();
+        let q_owned = raw_query.to_string();
+        let intent_owned = intent.clone();
+        self.sf_url_intent
+            .do_work(&sf_key, || {
+                let s = svc.clone();
+                let q_in = q_owned.clone();
+                let it_in = intent_owned.clone();
+                async move { s.resolve_url_intent_raw(&q_in, &it_in).await }
+            })
+            .await
+    }
+
+    async fn resolve_url_intent_raw(
+        &self,
+        raw_query: &str,
+        intent: &ParsedUrlIntent,
+    ) -> Result<CatalogSearchResponse> {
+        let mut resp = CatalogSearchResponse {
+            query: raw_query.to_string(),
+            corrected_query: None,
+            artists: Vec::new(),
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
         };
 
+        match intent.source {
+            UrlIntentSource::Deezer => match intent.kind {
+                UrlIntentKind::Artist => {
+                    if let Ok(art) = self.deezer.artist_info(&intent.id).await {
+                        let img = pick_deezer_artist_portrait(
+                            art.picture_xl,
+                            art.picture_big,
+                            art.picture_medium,
+                        );
+                        let res = CatalogArtistResult {
+                            provider: "deezer".to_string(),
+                            id: art.id.to_string(),
+                            name: art.name.clone(),
+                            image_url: img.clone(),
+                            local_artist_id: None,
+                            in_library: false,
+                            track_discography: false,
+                        };
+                        resp.url_intent = Some(UrlIntentResolution {
+                            source: UrlIntentSource::Deezer,
+                            kind: UrlIntentKind::Artist,
+                            provider: "deezer".to_string(),
+                            id: res.id.clone(),
+                            title: art.name,
+                            subtitle: Some("Deezer Artist".to_string()),
+                            image_url: img,
+                            local_id: None,
+                            album_id: None,
+                        });
+                        resp.artists.push(res);
+                    }
+                }
+                UrlIntentKind::Album => {
+                    if let Ok(detail) = self.get_or_fetch_album_detail_cached("deezer", &intent.id).await {
+                        resp.url_intent = Some(UrlIntentResolution {
+                            source: UrlIntentSource::Deezer,
+                            kind: UrlIntentKind::Album,
+                            provider: detail.album.provider.clone(),
+                            id: detail.album.id.clone(),
+                            title: detail.album.title.clone(),
+                            subtitle: Some(detail.album.artist_name.clone()),
+                            image_url: detail.album.cover_url.clone(),
+                            local_id: detail.album.local_album_id,
+                            album_id: Some(detail.album.id.clone()),
+                        });
+                        resp.albums.push(detail.album);
+                        resp.tracks = detail.tracks.into_iter().take(15).collect();
+                    }
+                }
+                UrlIntentKind::Track => {
+                    if let Ok(tr) = self.deezer.track_detail(&intent.id).await {
+                        let art_name = tr.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                        let (alb_id, alb_title, cover_url) = tr
+                            .album
+                            .as_ref()
+                            .map(|a| {
+                                (
+                                    a.id.to_string(),
+                                    a.title.clone(),
+                                    a.cover_xl.clone().or_else(|| a.cover_big.clone()),
+                                )
+                            })
+                            .unwrap_or_else(|| (String::new(), String::new(), None));
+                        let track_res = CatalogTrackResult {
+                            provider: "deezer".to_string(),
+                            id: tr.id.to_string(),
+                            title: tr.title.clone(),
+                            artist_name: art_name.clone(),
+                            artists: if tr.contributors.len() > 1 {
+                                tr.contributors.into_iter().map(|c| c.name).collect()
+                            } else {
+                                Vec::new()
+                            },
+                            album_id: alb_id.clone(),
+                            album_title: alb_title.clone(),
+                            cover_url: cover_url.clone(),
+                            duration_ms: tr.duration.unwrap_or(0) * 1000,
+                            track_number: tr.track_position.unwrap_or(1),
+                            disc_number: tr.disk_number.unwrap_or(1),
+                            isrc: tr.isrc,
+                            preview_url: tr.preview,
+                            explicit: tr.explicit_lyrics.unwrap_or(false),
+                            local_track_id: None,
+                            local_quality_tier: None,
+                            local_codec: None,
+                            shared_from_album_id: None,
+                            shared_from_album_title: None,
+                        };
+                        resp.url_intent = Some(UrlIntentResolution {
+                            source: UrlIntentSource::Deezer,
+                            kind: UrlIntentKind::Track,
+                            provider: "deezer".to_string(),
+                            id: track_res.id.clone(),
+                            title: tr.title,
+                            subtitle: Some(format!("{} · {}", art_name, alb_title)),
+                            image_url: cover_url.clone(),
+                            local_id: None,
+                            album_id: if alb_id.is_empty() { None } else { Some(alb_id.clone()) },
+                        });
+                        resp.tracks.push(track_res);
+                        if !alb_id.is_empty() {
+                            if let Ok(det) = self.get_or_fetch_album_detail_cached("deezer", &alb_id).await {
+                                resp.albums.push(det.album);
+                            }
+                        }
+                    }
+                }
+            },
+            UrlIntentSource::AppleMusic => match intent.kind {
+                UrlIntentKind::Artist => {
+                    if let Ok(items) = self.itunes.lookup_artist_albums(&intent.id).await {
+                        let artist_item = items
+                            .iter()
+                            .find(|i| i.wrapper_type.as_deref() == Some("artist"))
+                            .or_else(|| items.first());
+                        if let Some(a) = artist_item {
+                            let name = a.artist_name.clone().unwrap_or_default();
+                            if !name.is_empty() {
+                                // Opportunistically fetch real artist portrait from Deezer
+                                let dz_img = self
+                                    .resolve_artists_by_name(&name, false)
+                                    .await
+                                    .ok()
+                                    .and_then(|list| {
+                                        let norm = normalize_title(&name);
+                                        list.into_iter()
+                                            .find(|x| normalize_title(&x.name) == norm)
+                                            .and_then(|x| x.image_url)
+                                    });
+                                let art_res = CatalogArtistResult {
+                                    provider: "itunes".to_string(),
+                                    id: intent.id.clone(),
+                                    name: name.clone(),
+                                    image_url: dz_img.clone(),
+                                    local_artist_id: None,
+                                    in_library: false,
+                                    track_discography: false,
+                                };
+                                resp.url_intent = Some(UrlIntentResolution {
+                                    source: UrlIntentSource::AppleMusic,
+                                    kind: UrlIntentKind::Artist,
+                                    provider: "itunes".to_string(),
+                                    id: intent.id.clone(),
+                                    title: name,
+                                    subtitle: Some("Apple Music Artist".to_string()),
+                                    image_url: dz_img,
+                                    local_id: None,
+                                    album_id: None,
+                                });
+                                resp.artists.push(art_res);
+                            }
+                        }
+                    }
+                }
+                UrlIntentKind::Album => {
+                    if let Ok(detail) = self.get_or_fetch_album_detail_cached("itunes", &intent.id).await {
+                        resp.url_intent = Some(UrlIntentResolution {
+                            source: UrlIntentSource::AppleMusic,
+                            kind: UrlIntentKind::Album,
+                            provider: "itunes".to_string(),
+                            id: detail.album.id.clone(),
+                            title: detail.album.title.clone(),
+                            subtitle: Some(detail.album.artist_name.clone()),
+                            image_url: detail.album.cover_url.clone(),
+                            local_id: detail.album.local_album_id,
+                            album_id: Some(detail.album.id.clone()),
+                        });
+                        resp.albums.push(detail.album);
+                        resp.tracks = detail.tracks.into_iter().take(15).collect();
+                    }
+                }
+                UrlIntentKind::Track => {
+                    let target_tid = intent.track_id.as_deref().unwrap_or(&intent.id);
+                    if let Ok(items) = self.itunes.lookup_track(target_tid).await {
+                        if let Some(t) = items
+                            .iter()
+                            .find(|i| i.wrapper_type.as_deref() == Some("track"))
+                            .or_else(|| items.first())
+                        {
+                            let title = t.track_name.clone().unwrap_or_default();
+                            let artist = t.artist_name.clone().unwrap_or_default();
+                            let album_title = t.collection_name.clone().unwrap_or_default();
+                            let alb_id = t
+                                .collection_id
+                                .map(|v| v.to_string())
+                                .unwrap_or_else(|| intent.id.clone());
+                            let cover = upscale_itunes_artwork_600(t.artwork_url100.as_deref());
+                            if !title.is_empty() {
+                                let tr = CatalogTrackResult {
+                                    provider: "itunes".to_string(),
+                                    id: target_tid.to_string(),
+                                    title: title.clone(),
+                                    artist_name: artist.clone(),
+                                    artists: Vec::new(),
+                                    album_id: alb_id.clone(),
+                                    album_title: album_title.clone(),
+                                    cover_url: cover.clone(),
+                                    duration_ms: t.track_time_millis.unwrap_or(0),
+                                    track_number: t.track_number.unwrap_or(1),
+                                    disc_number: t.disc_number.unwrap_or(1),
+                                    isrc: None,
+                                    preview_url: t.preview_url.clone(),
+                                    explicit: t.track_explicitness.as_deref() == Some("explicit"),
+                                    local_track_id: None,
+                                    local_quality_tier: None,
+                                    local_codec: None,
+                                    shared_from_album_id: None,
+                                    shared_from_album_title: None,
+                                };
+                                resp.url_intent = Some(UrlIntentResolution {
+                                    source: UrlIntentSource::AppleMusic,
+                                    kind: UrlIntentKind::Track,
+                                    provider: "itunes".to_string(),
+                                    id: tr.id.clone(),
+                                    title,
+                                    subtitle: Some(format!("{} · {}", artist, album_title)),
+                                    image_url: cover,
+                                    local_id: None,
+                                    album_id: Some(alb_id.clone()),
+                                });
+                                resp.tracks.push(tr);
+                                if let Ok(det) = self.get_or_fetch_album_detail_cached("itunes", &alb_id).await {
+                                    resp.albums.push(det.album);
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            UrlIntentSource::Spotify => {
+                if let Ok(oembed) = fetch_spotify_oembed(&self.http, &intent.canonical_url).await {
+                    let clean_title = oembed.title.unwrap_or_default().trim().to_string();
+                    if !clean_title.is_empty() {
+                        resp.corrected_query = Some(clean_title.clone());
+                        if let Ok(dz) = self.fetch_deezer_search_singleflight(&clean_title).await {
+                            resp.artists = dz.artists;
+                            resp.albums = dz.albums;
+                            resp.tracks = dz.tracks;
+                        }
+                        match intent.kind {
+                            UrlIntentKind::Artist => {
+                                if let Some(art) = resp.artists.first() {
+                                    resp.url_intent = Some(UrlIntentResolution {
+                                        source: UrlIntentSource::Spotify,
+                                        kind: UrlIntentKind::Artist,
+                                        provider: art.provider.clone(),
+                                        id: art.id.clone(),
+                                        title: art.name.clone(),
+                                        subtitle: Some("Resolved from Spotify".to_string()),
+                                        image_url: art.image_url.clone().or(oembed.thumbnail_url),
+                                        local_id: art.local_artist_id,
+                                        album_id: None,
+                                    });
+                                }
+                            }
+                            UrlIntentKind::Album => {
+                                if let Some(alb) = resp.albums.first() {
+                                    resp.url_intent = Some(UrlIntentResolution {
+                                        source: UrlIntentSource::Spotify,
+                                        kind: UrlIntentKind::Album,
+                                        provider: alb.provider.clone(),
+                                        id: alb.id.clone(),
+                                        title: alb.title.clone(),
+                                        subtitle: Some(alb.artist_name.clone()),
+                                        image_url: alb.cover_url.clone().or(oembed.thumbnail_url),
+                                        local_id: alb.local_album_id,
+                                        album_id: Some(alb.id.clone()),
+                                    });
+                                }
+                            }
+                            UrlIntentKind::Track => {
+                                if let Some(tr) = resp.tracks.first() {
+                                    resp.url_intent = Some(UrlIntentResolution {
+                                        source: UrlIntentSource::Spotify,
+                                        kind: UrlIntentKind::Track,
+                                        provider: tr.provider.clone(),
+                                        id: tr.id.clone(),
+                                        title: tr.title.clone(),
+                                        subtitle: Some(format!("{} · {}", tr.artist_name, tr.album_title)),
+                                        image_url: tr.cover_url.clone().or(oembed.thumbnail_url),
+                                        local_id: tr.local_track_id,
+                                        album_id: if tr.album_id.is_empty() {
+                                            None
+                                        } else {
+                                            Some(tr.album_id.clone())
+                                        },
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(resp)
+    }
+
+    async fn fetch_and_cache_search(
+        &self,
+        q: &str,
+        cache_key: &str,
+    ) -> Result<CatalogSearchResponse> {
+        let mut res = self.fetch_deezer_search_singleflight(q).await?;
+
+        // Fallback to iTunes only if Deezer returned empty (strictly inside <=18/min soft guard)
+        if res.artists.is_empty() && res.albums.is_empty() && res.tracks.is_empty() {
+            if self.itunes.has_soft_budget() {
+                if let Ok(it_albs) = self.fetch_itunes_search_singleflight(q).await {
+                    res.albums = dedupe_search_albums(it_albs);
+                }
+            }
+        }
+
         if !res.artists.is_empty() || !res.albums.is_empty() || !res.tracks.is_empty() {
+            let provider_tag = if res.albums.first().map(|a| a.provider.as_str()) == Some("itunes") {
+                "itunes"
+            } else {
+                "deezer"
+            };
             if let Ok(json) = serde_json::to_string(&res) {
                 self.set_cached(cache_key, provider_tag, &json, SEARCH_CACHE_TTL_SECS)
                     .await;
@@ -959,20 +1780,16 @@ impl CatalogService {
             art.track_discography = found.map(|f| f.1).unwrap_or(false);
         }
         for alb in &mut res.albums {
-            let key = format!(
-                "{}::{}",
-                normalize_title(&alb.artist_name),
-                normalize_title(&alb.title)
-            );
-            let local_hit = bundle
-                .album_by_catalog_id
-                .get(&alb.id)
-                .and_then(|id_v| bundle.albums.values().find(|(aid, _)| aid == id_v))
-                .or_else(|| bundle.albums.get(&key));
-            alb.local_album_id = local_hit.map(|h| h.0);
-            alb.owned_tracks = local_hit.map(|h| h.1).unwrap_or(0);
+            let local_hit = find_local_album_match(&bundle, alb, None);
+            if let Some((lid, owned)) = local_hit {
+                alb.local_album_id = Some(lid);
+                alb.owned_tracks = owned.max(alb.owned_tracks);
+            }
         }
         for tr in &mut res.tracks {
+            if tr.local_track_id.is_some() {
+                continue;
+            }
             let matched = match_local_track(
                 &bundle.tracks,
                 None,
@@ -1037,8 +1854,17 @@ impl CatalogService {
             }
         }
 
+        let svc = self.clone();
+        let name_sf = name.clone();
+        let key_sf = cache_key.clone();
         let mut list = self
-            .fetch_and_cache_artist_resolve(&name, &cache_key)
+            .sf_artist_resolve
+            .do_work(&cache_key, || {
+                let s = svc.clone();
+                let n = name_sf.clone();
+                let k = key_sf.clone();
+                async move { s.fetch_and_cache_artist_resolve(&n, &k).await }
+            })
             .await?;
         let bundle = self.load_local_lookup().await?;
         for art in &mut list {
@@ -1065,7 +1891,7 @@ impl CatalogService {
                 provider: "deezer".to_string(),
                 id: a.id.to_string(),
                 name: a.name,
-                image_url: a.picture_xl.or(a.picture_big).or(a.picture_medium),
+                image_url: pick_deezer_artist_portrait(a.picture_xl, a.picture_big, a.picture_medium),
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
@@ -1145,8 +1971,19 @@ impl CatalogService {
                     return Ok(parsed);
                 }
             }
+            let svc = self.clone();
+            let p_sf = norm_provider.clone();
+            let id_sf = norm_id.clone();
+            let k_sf = cache_key.clone();
             let mut detail = self
-                .fetch_and_cache_artist_detail(&norm_provider, &norm_id, &cache_key)
+                .sf_artist_detail
+                .do_work(&cache_key, || {
+                    let s = svc.clone();
+                    let p = p_sf.clone();
+                    let i = id_sf.clone();
+                    let k = k_sf.clone();
+                    async move { s.fetch_and_cache_artist_detail(&p, &i, &k).await }
+                })
                 .await?;
             let bundle = bundle_res?;
             self.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
@@ -1154,8 +1991,19 @@ impl CatalogService {
             return Ok(detail);
         }
 
+        let svc = self.clone();
+        let p_sf = norm_provider.clone();
+        let id_sf = norm_id.clone();
+        let k_sf = cache_key.clone();
+        let sf_key = format!("refresh:{}", cache_key);
         let (detail_res, bundle_res) = tokio::join!(
-            self.fetch_and_cache_artist_detail(&norm_provider, &norm_id, &cache_key),
+            self.sf_artist_detail.do_work(&sf_key, || {
+                let s = svc.clone();
+                let p = p_sf.clone();
+                let i = id_sf.clone();
+                let k = k_sf.clone();
+                async move { s.fetch_and_cache_artist_detail(&p, &i, &k).await }
+            }),
             self.load_local_lookup()
         );
         let mut detail = detail_res?;
@@ -1355,9 +2203,13 @@ impl CatalogService {
             .or_else(|| it_items_vec.first().and_then(|i| i.artist_name.clone()))
             .ok_or_else(|| anyhow::anyhow!("Artist '{}' not found on {}", id, provider))?;
 
-        let artist_image = dz_info_opt
-            .as_ref()
-            .and_then(|d| d.picture_xl.clone().or(d.picture_big.clone()).or(d.picture_medium.clone()));
+        let artist_image = dz_info_opt.as_ref().and_then(|d| {
+            pick_deezer_artist_portrait(
+                d.picture_xl.clone(),
+                d.picture_big.clone(),
+                d.picture_medium.clone(),
+            )
+        });
 
         // Persist resolved cross-provider IDs to artist_provider_map (never clobbers manual_override).
         if known_itunes_id.is_some() || known_deezer_id.is_some() || known_apple_url.is_some() {
@@ -1419,10 +2271,8 @@ impl CatalogService {
         let dz_releases: Vec<CatalogAlbumResult> = dz_albums_vec
             .into_iter()
             .map(|alb| {
-                let mut rtype = normalize_record_type(alb.record_type.as_deref(), alb.nb_tracks);
-                if rtype == "compilation" || is_extra_release_title(&alb.title) {
-                    rtype = "compilation".to_string();
-                }
+                let rtype =
+                    classify_release_type(&alb.title, alb.record_type.as_deref(), alb.nb_tracks);
                 let did = alb.id.to_string();
                 CatalogAlbumResult {
                     provider: "deezer".to_string(),
@@ -1506,22 +2356,7 @@ impl CatalogService {
             }
         }
 
-        let mut albums = Vec::new();
-        let mut eps = Vec::new();
-        let mut singles = Vec::new();
-        let mut extras = Vec::new();
-        for alb in all_albums {
-            if alb.release_type == "compilation" || is_extra_release_title(&alb.title) {
-                extras.push(alb);
-                continue;
-            }
-            match alb.release_type.as_str() {
-                "album" => albums.push(alb),
-                "ep" => eps.push(alb),
-                "single" => singles.push(alb),
-                _ => extras.push(alb),
-            }
-        }
+        let (mut albums, mut eps, mut singles, mut extras) = bucket_artist_releases(all_albums);
         let sort_desc = |v: &mut Vec<CatalogAlbumResult>| {
             v.sort_by(|a, b| b.release_date.cmp(&a.release_date));
         };
@@ -1564,6 +2399,31 @@ impl CatalogService {
                 svc.yield_if_interactive().await;
                 let mb_fut = async {
                     let mb_art = svc.mb.search_artist(&artist_name_bg).await.ok().flatten()?;
+                    // Persist resolved MBID to artist_provider_map & local_artists so
+                    // ListenBrainz Labs Similar Artists can enrich recommendations automatically.
+                    let mapping = ArtistProviderMapping {
+                        artist_key: artist_name_bg.clone(),
+                        itunes_artist_id: None,
+                        deezer_artist_id: None,
+                        apple_music_url: None,
+                        mbid: Some(mb_art.id.clone()),
+                        manual_override: false,
+                        updated_at: 0,
+                    };
+                    let mbid_save = mb_art.id.clone();
+                    let name_save = artist_name_bg.clone();
+                    let _ = svc
+                        .db
+                        .run(move |conn| {
+                            let _ = upsert_artist_provider_mapping(conn, &mapping);
+                            let _ = conn.execute(
+                                "UPDATE local_artists SET mbid = COALESCE(mbid, ?1)
+                                 WHERE LOWER(display_name) = LOWER(?2) OR LOWER(folder_name) = LOWER(?2)",
+                                params![mbid_save, name_save],
+                            );
+                            Ok(())
+                        })
+                        .await;
                     svc.mb.release_groups(&mb_art.id).await.ok()
                 };
                 let Ok(Some(rgs)) = tokio::time::timeout(CATALOG_MB_TIMEOUT, mb_fut).await else {
@@ -1573,7 +2433,7 @@ impl CatalogService {
                 for rg in rgs {
                     if let Some(pt) = rg.primary_type {
                         mb_map.insert(
-                            normalize_title(&rg.title),
+                            canonical_release_title(&rg.title),
                             (pt.to_ascii_lowercase(), rg.secondary_types),
                         );
                     }
@@ -1587,44 +2447,48 @@ impl CatalogService {
                 combined.append(&mut detail_bg.singles);
                 combined.append(&mut detail_bg.extras);
                 let mut changed = false;
-                for mut alb in combined {
-                    let norm_t = normalize_title(&alb.title);
-                    let mut is_extra = alb.release_type == "compilation"
-                        || is_extra_release_title(&alb.title);
-                    if let Some((mb_primary, mb_sec)) = mb_map.get(&norm_t) {
+                for alb in &mut combined {
+                    let canon_t = canonical_release_title(&alb.title);
+                    // Preserve strict Single/EP classification for 1-3 tracks, - Single, and short remixes/instrumentals.
+                    let strict = classify_release_type(
+                        &alb.title,
+                        Some(&alb.release_type),
+                        alb.track_count,
+                    );
+                    if strict == "single" || (is_remix_or_instrumental_title(&alb.title) && alb.track_count.map(|n| n <= 5).unwrap_or(false)) {
+                        if alb.release_type != strict {
+                            alb.release_type = strict;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if let Some((mb_primary, mb_sec)) = mb_map.get(&canon_t) {
                         if s_is_non_studio(mb_sec) {
-                            is_extra = true;
                             if alb.release_type != "compilation" {
                                 alb.release_type = "compilation".to_string();
                                 changed = true;
                             }
-                        } else if !is_extra
-                            && matches!(mb_primary.as_str(), "album" | "ep" | "single")
+                        } else if matches!(mb_primary.as_str(), "album" | "ep" | "single")
                             && alb.release_type != *mb_primary
                         {
                             alb.release_type = mb_primary.clone();
                             changed = true;
                         }
                     }
-                    if is_extra {
-                        detail_bg.extras.push(alb);
-                    } else {
-                        match alb.release_type.as_str() {
-                            "album" => detail_bg.albums.push(alb),
-                            "ep" => detail_bg.eps.push(alb),
-                            "single" => detail_bg.singles.push(alb),
-                            _ => detail_bg.extras.push(alb),
-                        }
-                    }
                 }
+                let (mut albums, mut eps, mut singles, mut extras) = bucket_artist_releases(combined);
                 if changed {
                     let sort_desc = |v: &mut Vec<CatalogAlbumResult>| {
                         v.sort_by(|a, b| b.release_date.cmp(&a.release_date));
                     };
-                    sort_desc(&mut detail_bg.albums);
-                    sort_desc(&mut detail_bg.eps);
-                    sort_desc(&mut detail_bg.singles);
-                    sort_desc(&mut detail_bg.extras);
+                    sort_desc(&mut albums);
+                    sort_desc(&mut eps);
+                    sort_desc(&mut singles);
+                    sort_desc(&mut extras);
+                    detail_bg.albums = albums;
+                    detail_bg.eps = eps;
+                    detail_bg.singles = singles;
+                    detail_bg.extras = extras;
                     if let Ok(json) = serde_json::to_string(&detail_bg) {
                         svc.set_cached(&cache_key_bg, &provider_bg, &json, ARTIST_DETAIL_TTL_SECS)
                             .await;
@@ -1683,7 +2547,23 @@ impl CatalogService {
                 }
             }
         }
-        self.fetch_and_cache_album_detail(&norm_provider, &norm_id, &cache_key)
+        let svc = self.clone();
+        let p_sf = norm_provider.clone();
+        let id_sf = norm_id.clone();
+        let k_sf = cache_key.clone();
+        let sf_key = if force_refresh {
+            format!("refresh:{}", cache_key)
+        } else {
+            cache_key.clone()
+        };
+        self.sf_album_detail
+            .do_work(&sf_key, || {
+                let s = svc.clone();
+                let p = p_sf.clone();
+                let i = id_sf.clone();
+                let k = k_sf.clone();
+                async move { s.fetch_and_cache_album_detail(&p, &i, &k).await }
+            })
             .await
     }
 
@@ -1887,6 +2767,11 @@ impl CatalogService {
                     shared_from_album_title: None,
                 })
                 .collect::<Vec<_>>();
+            let rtype = classify_itunes_collection_type(
+                &alb_title,
+                col.collection_type.as_deref(),
+                col.track_count.or(Some(tracks.len() as i64)),
+            );
             return Ok(CatalogAlbumDetail {
                 album: CatalogAlbumResult {
                     provider: "itunes".to_string(),
@@ -1895,7 +2780,7 @@ impl CatalogService {
                     artist_id: col.artist_id.unwrap_or(0).to_string(),
                     artist_name: art_name,
                     cover_url: cover,
-                    release_type: "album".to_string(),
+                    release_type: rtype,
                     release_date: col.release_date,
                     track_count: col.track_count.or(Some(tracks.len() as i64)),
                     explicit: col.collection_explicitness.as_deref() == Some("explicit"),
@@ -1955,6 +2840,8 @@ impl CatalogService {
             })
             .collect();
 
+        let dz_rtype =
+            classify_release_type(&full.title, full.record_type.as_deref(), full.nb_tracks);
         Ok(CatalogAlbumDetail {
             album: CatalogAlbumResult {
                 provider: "deezer".to_string(),
@@ -1963,7 +2850,7 @@ impl CatalogService {
                 artist_id: art_id,
                 artist_name: art_name,
                 cover_url: cover,
-                release_type: normalize_record_type(full.record_type.as_deref(), full.nb_tracks),
+                release_type: dz_rtype,
                 release_date: full.release_date,
                 track_count: full.nb_tracks,
                 explicit: full.explicit_lyrics.unwrap_or(false),
@@ -2003,6 +2890,34 @@ impl CatalogService {
             }
         }
 
+        // Re-apply canonical deduplication & strict release-type bucketing so even pre-existing
+        // cached artist details immediately benefit from Batch B rules (ALL RED dedupe, Single/EP bounds).
+        let mut combined_all = Vec::new();
+        combined_all.append(&mut detail.albums);
+        combined_all.append(&mut detail.eps);
+        combined_all.append(&mut detail.singles);
+        combined_all.append(&mut detail.extras);
+        let deduped = merge_artist_releases(combined_all, Vec::new());
+        let (mut albums_b, mut eps_b, mut singles_b, mut extras_b) = bucket_artist_releases(deduped);
+        let sort_desc = |v: &mut Vec<CatalogAlbumResult>| {
+            v.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+        };
+        sort_desc(&mut albums_b);
+        sort_desc(&mut eps_b);
+        sort_desc(&mut singles_b);
+        sort_desc(&mut extras_b);
+        detail.albums = albums_b;
+        detail.eps = eps_b;
+        detail.singles = singles_b;
+        detail.extras = extras_b;
+
+        // Filter out any placeholder artist portrait URL
+        if let Some(ref img) = detail.artist.image_url {
+            if !is_valid_artist_portrait_url(img) {
+                detail.artist.image_url = None;
+            }
+        }
+
         // Batch-load all cached album tracklists from SQLite and deserialize outside the DB mutex
         let album_keys: Vec<String> = detail
             .albums
@@ -2014,24 +2929,15 @@ impl CatalogService {
             .collect();
 
         let cached_details = self.load_cached_album_details(album_keys).await;
+        let scoped_local_artist_id = detail.artist.local_artist_id;
 
         let apply_alb = |list: &mut Vec<CatalogAlbumResult>| {
             for alb in list {
                 alb.local_album_id = None;
                 alb.owned_tracks = 0;
-                let key = format!("{}::{}", norm_art, normalize_title(&alb.title));
                 let mut folder_owned = 0i64;
-                if let Some((lid, owned)) = bundle
-                    .album_by_catalog_id
-                    .get(&alb.id)
-                    .and_then(|id_v| {
-                        bundle
-                            .albums
-                            .values()
-                            .find(|(aid, _)| aid == id_v)
-                            .copied()
-                    })
-                    .or_else(|| bundle.albums.get(&key).copied())
+                if let Some((lid, owned)) =
+                    find_local_album_match(bundle, alb, scoped_local_artist_id)
                 {
                     alb.local_album_id = Some(lid);
                     folder_owned = owned;
@@ -2242,7 +3148,11 @@ impl CatalogService {
                 provider: "deezer".to_string(),
                 id: art.id.to_string(),
                 name: art.name,
-                image_url: art.picture_xl.or(art.picture_big).or(art.picture_medium),
+                image_url: pick_deezer_artist_portrait(
+                    art.picture_xl,
+                    art.picture_big,
+                    art.picture_medium,
+                ),
                 reason: "Trending artist".to_string(),
                 local_artist_id: local_artist.map(|a| a.0),
                 in_library: local_artist.is_some(),
@@ -2450,7 +3360,52 @@ impl CatalogService {
             }
         });
 
-        let (gap_results, related_results) = tokio::join!(join_all(gap_futs), join_all(related_futs));
+        // Lookup known MBIDs for seed artists so ListenBrainz Labs Similar Artists can
+        // enrich the recommendation pool cleanly (0 API keys, 1 req/sec, cached in SQLite).
+        let seed_names_for_mbid: Vec<String> = resolved_seeds
+            .iter()
+            .take(5)
+            .map(|(s, _)| s.artist_name.clone())
+            .collect();
+        let seed_mbids: HashMap<String, String> = self
+            .db
+            .run(move |conn| {
+                let mut map = HashMap::new();
+                for name in seed_names_for_mbid {
+                    let key = normalize_title(&name);
+                    if let Ok(Some(mp)) = get_artist_provider_mapping(conn, &name) {
+                        if let Some(mbid) = mp.mbid.filter(|s| !s.trim().is_empty()) {
+                            map.insert(key.clone(), mbid);
+                            continue;
+                        }
+                    }
+                    if let Ok(Some(mbid)) = conn.query_row(
+                        "SELECT mbid FROM local_artists WHERE LOWER(display_name) = LOWER(?1) AND mbid IS NOT NULL AND mbid != '' LIMIT 1",
+                        params![&name],
+                        |r| r.get::<_, Option<String>>(0),
+                    ) {
+                        if !mbid.trim().is_empty() {
+                            map.insert(key, mbid);
+                        }
+                    }
+                }
+                Ok(map)
+            })
+            .await
+            .unwrap_or_default();
+
+        let lb_futs = resolved_seeds.iter().take(3).filter_map(|(seed, _)| {
+            let key = normalize_title(&seed.artist_name);
+            let mbid = seed_mbids.get(&key)?.clone();
+            let seed = seed.clone();
+            Some(async move {
+                let list = self.lb.similar_artists_cached(&self.db, &mbid, 6).await;
+                (seed, list)
+            })
+        });
+
+        let (gap_results, related_results, lb_results) =
+            tokio::join!(join_all(gap_futs), join_all(related_futs), join_all(lb_futs));
 
         let mut scored_gaps: Vec<ScoredRecommendation> = Vec::new();
         let mut new_release_candidates: Vec<HomeRecommendationItem> = Vec::new();
@@ -2539,10 +3494,8 @@ impl CatalogService {
                 if seed_deezer_ids.contains(&rel_id) || seed_norm_names.contains(&rel_norm) {
                     continue;
                 }
-                let image_url = rel
-                    .picture_xl
-                    .or(rel.picture_big)
-                    .or(rel.picture_medium);
+                let image_url =
+                    pick_deezer_artist_portrait(rel.picture_xl, rel.picture_big, rel.picture_medium);
                 let local_artist = bundle.artists.get(&rel_norm);
 
                 let entry = rel_map.entry(rel_id.clone()).or_insert_with(|| RelatedAgg {
@@ -2565,6 +3518,71 @@ impl CatalogService {
                 }
                 if seed.total_score > entry.best_seed.total_score {
                     entry.best_seed = seed.clone();
+                }
+            }
+        }
+
+        // Merge zero-auth ListenBrainz Labs similar artists into the recommendation pool
+        let mut lb_candidates: Vec<(crate::db::telemetry::ArtistAffinityScore, String)> = Vec::new();
+        let mut lb_seen_norms: HashSet<String> = rel_map
+            .values()
+            .map(|agg| normalize_title(&agg.name))
+            .collect();
+        for (seed, lb_list) in lb_results {
+            for lb_sim in lb_list {
+                let norm = normalize_title(&lb_sim.name);
+                if norm.is_empty() || seed_norm_names.contains(&norm) {
+                    continue;
+                }
+                if let Some(existing) = rel_map
+                    .values_mut()
+                    .find(|agg| normalize_title(&agg.name) == norm)
+                {
+                    existing.hits += 1;
+                    if !existing.seed_names.iter().any(|n| n == &seed.artist_name) {
+                        existing.seed_names.push(seed.artist_name.clone());
+                    }
+                    continue;
+                }
+                if lb_seen_norms.insert(norm) && lb_candidates.len() < 4 {
+                    lb_candidates.push((seed.clone(), lb_sim.name));
+                }
+            }
+        }
+        if !lb_candidates.is_empty() {
+            let resolve_lb = lb_candidates.into_iter().map(|(seed, name)| async move {
+                let resolved = self
+                    .resolve_artists_by_name(&name, false)
+                    .await
+                    .ok()
+                    .and_then(|list| {
+                        let norm = normalize_title(&name);
+                        list.into_iter()
+                            .find(|a| normalize_title(&a.name) == norm)
+                    });
+                (seed, resolved)
+            });
+            for (seed, resolved_opt) in join_all(resolve_lb).await {
+                let Some(rel) = resolved_opt else { continue };
+                let rel_norm = normalize_title(&rel.name);
+                if seed_deezer_ids.contains(&rel.id) || seed_norm_names.contains(&rel_norm) {
+                    continue;
+                }
+                let local_artist = bundle.artists.get(&rel_norm);
+                let entry = rel_map.entry(rel.id.clone()).or_insert_with(|| RelatedAgg {
+                    id: rel.id,
+                    name: rel.name,
+                    image_url: rel.image_url,
+                    hits: 0,
+                    best_seed: seed.clone(),
+                    seed_names: Vec::new(),
+                    in_library: local_artist.is_some(),
+                    local_artist_id: local_artist.map(|a| a.0),
+                    track_discography: local_artist.map(|a| a.1).unwrap_or(false),
+                });
+                entry.hits += 1;
+                if !entry.seed_names.iter().any(|n| n == &seed.artist_name) {
+                    entry.seed_names.push(seed.artist_name.clone());
                 }
             }
         }
@@ -2796,10 +3814,16 @@ impl CatalogService {
                 }
 
                 let mut albums = HashMap::new();
+                let mut albums_by_canonical: HashMap<String, (i64, i64)> = HashMap::new();
+                let mut albums_by_base_edition: HashMap<String, (i64, i64)> = HashMap::new();
+                let mut albums_by_artist_id: HashMap<i64, Vec<(i64, String, i64)>> = HashMap::new();
+                let mut album_owned_by_id: HashMap<i64, i64> = HashMap::new();
                 let mut owned_base_keys = HashSet::new();
                 let mut album_by_catalog_id = HashMap::new();
                 let mut album_meta = HashMap::new();
                 let mut album_artist_names: HashMap<i64, Vec<String>> = HashMap::new();
+                let mut raw_albums: Vec<(i64, i64, String, String, i64, Option<String>, Option<String>)> =
+                    Vec::new();
                 {
                     let mut st = conn.prepare(
                         "SELECT al.id, ar.id, ar.display_name, al.title, al.owned_tracks, al.catalog_id, al.album_artist
@@ -2816,30 +3840,89 @@ impl CatalogService {
                             r.get::<_, Option<String>>(6)?,
                         ))
                     })?;
-                    for (id, art_id, ar, al, owned, cid, album_artist) in rows.flatten() {
-                        let exact = format!("{}::{}", normalize_title(&ar), normalize_title(&al));
-                        albums.insert(exact.clone(), (id, owned));
-                        owned_base_keys.insert(exact);
-                        owned_base_keys.insert(canonical_album_key(&ar, &al));
+                    for row in rows.flatten() {
+                        album_owned_by_id.insert(row.0, row.4);
+                        raw_albums.push(row);
+                    }
+                }
 
-                        let mut names = vec![ar];
-                        if let Some(aa) = album_artist
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                        {
-                            owned_base_keys.insert(format!(
-                                "{}::{}",
-                                normalize_title(&aa),
-                                normalize_title(&al)
-                            ));
-                            owned_base_keys.insert(canonical_album_key(&aa, &al));
-                            names.push(aa);
+                let (pair_map, _) = load_all_album_pairs(conn).unwrap_or_default();
+
+                // Compute effective owned tracks including paired editions (e.g. MUSIC + SORRY 4 DA WAIT)
+                let effective_owned = |alb_id: i64, base_owned: i64| -> i64 {
+                    let mut sum = base_owned;
+                    if let Some(peers) = pair_map.get(&alb_id) {
+                        for &(pid, _) in peers {
+                            if let Some(&p_owned) = album_owned_by_id.get(&pid) {
+                                sum += p_owned;
+                            }
                         }
-                        album_artist_names.insert(id, names);
-                        album_meta.insert(id, (art_id, al));
-                        if let Some(c) = cid.filter(|s| !s.is_empty()) {
-                            album_by_catalog_id.insert(c, id);
+                    }
+                    sum
+                };
+
+                for (id, art_id, ar, al, owned, cid, album_artist) in raw_albums {
+                    let eff_owned = effective_owned(id, owned);
+                    let norm_ar = normalize_title(&ar);
+                    let norm_al = normalize_title(&al);
+                    let canon_al = canonical_release_title(&al);
+                    let exact = format!("{}::{}", norm_ar, norm_al);
+                    let canon_key = format!("{}::{}", norm_ar, canon_al);
+                    let base_key = canonical_album_key(&ar, &al);
+
+                    albums.insert(exact.clone(), (id, eff_owned));
+                    if !canon_al.is_empty() {
+                        albums_by_canonical
+                            .entry(canon_key)
+                            .and_modify(|e| {
+                                if eff_owned > e.1 {
+                                    *e = (id, eff_owned);
+                                }
+                            })
+                            .or_insert((id, eff_owned));
+                    }
+                    albums_by_base_edition
+                        .entry(base_key.clone())
+                        .and_modify(|e| {
+                            if eff_owned > e.1 {
+                                *e = (id, eff_owned);
+                            }
+                        })
+                        .or_insert((id, eff_owned));
+
+                    owned_base_keys.insert(exact);
+                    owned_base_keys.insert(base_key);
+                    if !canon_al.is_empty() {
+                        owned_base_keys.insert(format!("{}::{}", norm_ar, canon_al));
+                    }
+
+                    let mut names = vec![ar];
+                    if let Some(aa) = album_artist
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                    {
+                        let norm_aa = normalize_title(&aa);
+                        owned_base_keys.insert(format!("{}::{}", norm_aa, norm_al));
+                        let aa_base = canonical_album_key(&aa, &al);
+                        owned_base_keys.insert(aa_base.clone());
+                        if !canon_al.is_empty() {
+                            albums_by_canonical
+                                .entry(format!("{}::{}", norm_aa, canon_al))
+                                .or_insert((id, eff_owned));
                         }
+                        albums_by_base_edition
+                            .entry(aa_base)
+                            .or_insert((id, eff_owned));
+                        names.push(aa);
+                    }
+                    album_artist_names.insert(id, names);
+                    albums_by_artist_id
+                        .entry(art_id)
+                        .or_default()
+                        .push((id, al.clone(), eff_owned));
+                    album_meta.insert(id, (art_id, al));
+                    if let Some(c) = cid.filter(|s| !s.is_empty()) {
+                        album_by_catalog_id.insert(c, id);
                     }
                 }
 
@@ -2875,8 +3958,6 @@ impl CatalogService {
                     }
                 }
 
-                let (pair_map, _) = load_all_album_pairs(conn).unwrap_or_default();
-
                 // Propagate canonical ownership keys across paired album editions
                 for (&alb_id, peers) in &pair_map {
                     let Some(names_a) = album_artist_names.get(&alb_id) else {
@@ -2894,6 +3975,9 @@ impl CatalogService {
                 Ok(LocalLookupBundle {
                     artists,
                     albums,
+                    albums_by_canonical,
+                    albums_by_base_edition,
+                    albums_by_artist_id,
                     owned_base_keys,
                     album_by_catalog_id,
                     album_meta,
@@ -2909,11 +3993,81 @@ impl CatalogService {
 pub struct LocalLookupBundle {
     pub artists: HashMap<String, (i64, bool)>,
     pub albums: HashMap<String, (i64, i64)>,
+    pub albums_by_canonical: HashMap<String, (i64, i64)>,
+    pub albums_by_base_edition: HashMap<String, (i64, i64)>,
+    pub albums_by_artist_id: HashMap<i64, Vec<(i64, String, i64)>>,
     pub owned_base_keys: HashSet<String>,
     pub album_by_catalog_id: HashMap<String, i64>,
     pub album_meta: HashMap<i64, (i64, String)>,
     pub pair_map: HashMap<i64, Vec<(i64, bool)>>,
     pub tracks: Vec<LocalTrackLookup>,
+}
+
+/// Match a catalog album against the user's local library using catalog IDs, exact normalized
+/// title, Beets-style canonical title (stripping `- Single`, `- EP`, `(Deluxe)`, `[Explicit]`,
+/// `(feat. ...)`, etc.), edition-stripped base title (`MUSIC - SORRY 4 DA WAIT` <-> `MUSIC`),
+/// and artist-scoped title matching so an owned release NEVER splits into Not in Library.
+pub fn find_local_album_match(
+    bundle: &LocalLookupBundle,
+    alb: &CatalogAlbumResult,
+    scoped_local_artist_id: Option<i64>,
+) -> Option<(i64, i64)> {
+    // 1. Direct catalog ID match (primary ID, iTunes collection ID, or Deezer ID)
+    let id_candidates = [
+        Some(alb.id.as_str()),
+        alb.itunes_collection_id.as_deref(),
+        alb.deezer_id.as_deref(),
+    ];
+    for cid in id_candidates.into_iter().flatten() {
+        if let Some(&lid) = bundle.album_by_catalog_id.get(cid) {
+            if let Some(hit) = bundle.albums.values().find(|(aid, _)| *aid == lid).copied() {
+                return Some(hit);
+            }
+        }
+    }
+
+    let norm_art = normalize_title(&alb.artist_name);
+    let norm_title = normalize_title(&alb.title);
+    let canon_title = canonical_release_title(&alb.title);
+
+    // 2. Exact `(artist, normalized_title)`
+    let exact_key = format!("{}::{}", norm_art, norm_title);
+    if let Some(&hit) = bundle.albums.get(&exact_key) {
+        return Some(hit);
+    }
+
+    // 3. Canonical `(artist, canonical_release_title)` (fixes `ALL RED` <-> `ALL RED - Single`,
+    //    `Smaxk Or Die (feat. Playboi Carti)` <-> `Smaxk Or Die (feat. Playboi Carti) - Single`)
+    if !canon_title.is_empty() {
+        let canon_key = format!("{}::{}", norm_art, canon_title);
+        if let Some(&hit) = bundle.albums_by_canonical.get(&canon_key) {
+            return Some(hit);
+        }
+    }
+
+    // 4. Edition-stripped base key (fixes `MUSIC - SORRY 4 DA WAIT` <-> `MUSIC`)
+    let base_key = canonical_album_key(&alb.artist_name, &alb.title);
+    if let Some(&hit) = bundle.albums_by_base_edition.get(&base_key) {
+        return Some(hit);
+    }
+
+    // 5. Artist-scoped local album sweep (handles featured credits & alias mismatches on the artist's page)
+    if let Some(local_art_id) = scoped_local_artist_id {
+        if let Some(list) = bundle.albums_by_artist_id.get(&local_art_id) {
+            let alb_base = strip_edition_suffix(&alb.title);
+            for (lid, loc_title, owned) in list {
+                let loc_canon = canonical_release_title(loc_title);
+                let loc_base = strip_edition_suffix(loc_title);
+                if (!canon_title.is_empty() && !loc_canon.is_empty() && loc_canon == canon_title)
+                    || (!alb_base.is_empty() && !loc_base.is_empty() && loc_base == alb_base)
+                {
+                    return Some((*lid, *owned));
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[derive(Debug, Clone)]
@@ -3275,22 +4429,111 @@ pub fn match_local_track(
     None
 }
 
-fn normalize_record_type(raw: Option<&str>, nb_tracks: Option<i64>) -> String {
-    match raw.map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("ep") => "ep".to_string(),
-        Some("single") => "single".to_string(),
-        Some("compile") | Some("compilation") => "compilation".to_string(),
-        Some("album") => {
-            if nb_tracks.unwrap_or(10) <= 2 {
-                "single".to_string()
-            } else if nb_tracks.unwrap_or(10) <= 6 {
-                "ep".to_string()
-            } else {
-                "album".to_string()
-            }
+fn canonical_suffix_paren_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*[\(\[]\s*(single|ep|super\s+deluxe|digital\s+deluxe|deluxe(\s+edition)?|explicit|clean|bonus(\s+tracks?)?|complete(\s+edition)?|expanded(\s+edition)?|extended(\s+edition)?|anniversary(\s+edition)?|special(\s+edition)?|collector'?s?(\s+edition)?|remaster(ed)?)\s*[\)\]]").unwrap()
+    })
+}
+
+fn canonical_suffix_tail_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*[-–—]\s*(single|ep|super\s+deluxe|digital\s+deluxe|deluxe(\s+edition)?|explicit|clean|bonus(\s+tracks?)?|complete(\s+edition)?|expanded(\s+edition)?|extended(\s+edition)?)\s*$").unwrap()
+    })
+}
+
+/// Beets-style lexical normalization for release deduplication & local matching:
+/// strips trailing ` - Single`, ` - EP`, `(Deluxe)`, `(Deluxe Edition)`, `[Explicit]`,
+/// `(Explicit)`, `(Bonus Tracks)`, `[Clean]`, `(Complete)`, and featured credits while
+/// preserving meaningful variant markers like `[Instrumental]` or `[Remix]`.
+pub fn canonical_release_title(title: &str) -> String {
+    let mut cur = title.trim().to_string();
+    for _ in 0..4 {
+        let next = canonical_suffix_tail_regex().replace_all(&cur, "").to_string();
+        let next2 = canonical_suffix_paren_regex().replace_all(&next, " ").to_string();
+        if next2.trim() == cur.trim() {
+            break;
         }
+        cur = next2;
+    }
+    normalize_title(&cur)
+}
+
+pub fn has_single_title_suffix(title: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\s*[-–—]\s*single|\s*[\(\[]\s*single\s*[\)\]])\s*$").unwrap()
+    });
+    re.is_match(title.trim())
+}
+
+pub fn has_ep_title_suffix(title: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\s*[-–—]\s*ep|\s*[\(\[]\s*ep\s*[\)\]])\s*$").unwrap()
+    });
+    re.is_match(title.trim())
+}
+
+pub fn is_remix_or_instrumental_title(title: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(remix(es)?|instrumental(s)?)\b").unwrap()
+    });
+    re.is_match(title)
+}
+
+/// Strict release-type classifier shared across iTunes, Deezer, and Local Library:
+/// - Releases with `1-3` tracks OR title ending in `- Single` / `(Single)` -> `"single"`.
+/// - Releases tagged `Remix` or `Instrumental` with `<= 5` tracks -> `"single"` (1-3) or `"ep"` (4-5)
+///   so they stay in `Singles & EPs` and NEVER pollute studio `Albums`.
+/// - Releases ending in `- EP` / `(EP)` or with `4-6` tracks -> `"ep"`.
+/// - Full-length extras (`> 5` tracks remix/instrumental/live/compilation) -> `"compilation"`.
+pub fn classify_release_type(
+    title: &str,
+    provider_type: Option<&str>,
+    track_count: Option<i64>,
+) -> String {
+    if has_single_title_suffix(title) {
+        return "single".to_string();
+    }
+    if let Some(n) = track_count.filter(|&c| c > 0) {
+        if n <= 3 {
+            return "single".to_string();
+        }
+        if is_remix_or_instrumental_title(title) && n <= 5 {
+            return "ep".to_string();
+        }
+    }
+    if has_ep_title_suffix(title) {
+        return "ep".to_string();
+    }
+    let prov = provider_type
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if prov == "single" {
+        return "single".to_string();
+    }
+    if prov == "ep" {
+        return "ep".to_string();
+    }
+    if is_extra_release_title(title) || prov == "compilation" || prov == "compile" {
+        // Short unknown-track-count remixes/instrumentals stay in Singles & EPs rather than Albums.
+        if is_remix_or_instrumental_title(title) && track_count.is_none() {
+            return "single".to_string();
+        }
+        return "compilation".to_string();
+    }
+    match track_count.filter(|&c| c > 0) {
+        Some(n) if n <= 3 => "single".to_string(),
+        Some(n) if n <= 6 => "ep".to_string(),
         _ => "album".to_string(),
     }
+}
+
+fn normalize_record_type(raw: Option<&str>, nb_tracks: Option<i64>) -> String {
+    classify_release_type("", raw, nb_tracks)
 }
 
 fn s_is_non_studio(sec: &[String]) -> bool {
@@ -3304,40 +4547,155 @@ pub fn classify_itunes_collection_type(
     collection_type: Option<&str>,
     track_count: Option<i64>,
 ) -> String {
-    let lower = title.trim().to_ascii_lowercase();
-    if is_extra_release_title(title)
-        || collection_type
-            .map(|c| c.eq_ignore_ascii_case("compilation"))
-            .unwrap_or(false)
-    {
-        return "compilation".to_string();
-    }
-    if lower.ends_with("- ep") || lower.ends_with("(ep)") {
-        return "ep".to_string();
-    }
-    if lower.ends_with("- single") || lower.ends_with("(single)") {
-        return "single".to_string();
-    }
-    match track_count {
-        Some(n) if n <= 2 => "single".to_string(),
-        Some(n) if n <= 6 => "ep".to_string(),
-        _ => "album".to_string(),
-    }
+    classify_release_type(title, collection_type, track_count)
 }
 
 fn release_dedupe_key(title: &str) -> String {
-    let cleaned = title
-        .trim()
-        .trim_end_matches(" - Single")
-        .trim_end_matches(" - EP")
-        .trim_end_matches(" - single")
-        .trim_end_matches(" - ep");
-    normalize_title(cleaned)
+    canonical_release_title(title)
+}
+
+fn strip_display_release_suffix(title: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*[-–—]\s*(single|ep)\s*$").unwrap()
+    });
+    re.replace(title.trim(), "").trim().to_string()
+}
+
+fn merge_two_album_entries(existing: &mut CatalogAlbumResult, incoming: CatalogAlbumResult) {
+    let incoming_tracks = incoming.track_count.unwrap_or(0);
+    let existing_tracks = existing.track_count.unwrap_or(0);
+    let incoming_has_clean_title = !has_single_title_suffix(&incoming.title) && !has_ep_title_suffix(&incoming.title);
+    let existing_has_clean_title = !has_single_title_suffix(&existing.title) && !has_ep_title_suffix(&existing.title);
+
+    // Choose richer entry as primary while preserving IDs & metadata from BOTH sides:
+    // 1. Real remote provider beats placeholder "local" entry (while keeping local_album_id/owned_tracks)
+    // 2. Significantly higher track count wins (e.g. Deluxe/complete edition over stripped entry)
+    // 3. Explicit edition beats clean edition when track counts are equal
+    // 4. Non-empty cover artwork beats missing artwork
+    let incoming_is_richer = if existing.provider == "local" && incoming.provider != "local" {
+        true
+    } else if incoming.provider == "local" && existing.provider != "local" {
+        false
+    } else if incoming_tracks > existing_tracks && (incoming.explicit || !existing.explicit || incoming_tracks >= existing_tracks + 2) {
+        true
+    } else if existing_tracks > incoming_tracks {
+        false
+    } else if !existing.explicit && incoming.explicit {
+        true
+    } else if existing.explicit && !incoming.explicit {
+        false
+    } else if existing.cover_url.is_none() && incoming.cover_url.is_some() {
+        true
+    } else {
+        false
+    };
+
+    let (mut primary, secondary) = if incoming_is_richer {
+        (incoming, existing.clone())
+    } else {
+        (existing.clone(), incoming)
+    };
+
+    // Always preserve BOTH iTunes/Apple Music and Deezer identifiers on the merged release.
+    if primary.itunes_collection_id.is_none() {
+        primary.itunes_collection_id = secondary.itunes_collection_id.or_else(|| {
+            if secondary.provider == "itunes" {
+                Some(secondary.id.clone())
+            } else {
+                None
+            }
+        });
+    }
+    if primary.apple_music_url.is_none() {
+        primary.apple_music_url = secondary.apple_music_url;
+    }
+    if primary.deezer_id.is_none() {
+        primary.deezer_id = secondary.deezer_id.or_else(|| {
+            if secondary.provider == "deezer" {
+                Some(secondary.id.clone())
+            } else {
+                None
+            }
+        });
+    }
+    if primary.local_album_id.is_none() {
+        primary.local_album_id = secondary.local_album_id;
+    }
+    primary.owned_tracks = primary.owned_tracks.max(secondary.owned_tracks);
+    if primary.track_count.unwrap_or(0) <= 0 {
+        primary.track_count = secondary.track_count;
+    } else if let Some(sec_tc) = secondary.track_count {
+        if sec_tc > primary.track_count.unwrap_or(0) {
+            primary.track_count = Some(sec_tc);
+        }
+    }
+    if primary.release_date.is_none() {
+        primary.release_date = secondary.release_date;
+    }
+    if primary.cover_url.is_none() {
+        primary.cover_url = secondary.cover_url;
+    }
+    if !primary.explicit && secondary.explicit {
+        primary.explicit = true;
+    }
+
+    // Re-classify release type using BOTH titles so `- Single` info is never lost even when
+    // we clean up the display title (`ALL RED - Single` + `ALL RED` -> title `ALL RED`, type `single`).
+    let either_single = has_single_title_suffix(&primary.title)
+        || has_single_title_suffix(&secondary.title)
+        || primary.release_type == "single"
+        || secondary.release_type == "single";
+    let merged_type = classify_release_type(
+        &primary.title,
+        Some(if either_single { "single" } else { primary.release_type.as_str() }),
+        primary.track_count,
+    );
+    primary.release_type = merged_type;
+
+    // Prefer cleaner display title without trailing " - Single" / " - EP" when both refer to the same release
+    if !incoming_has_clean_title || !existing_has_clean_title {
+        let cleaned = strip_display_release_suffix(&primary.title);
+        if !cleaned.is_empty() {
+            primary.title = cleaned;
+        }
+    }
+
+    *existing = primary;
+}
+
+/// Strictly bucket releases into `(albums, eps, singles, extras)` without allowing
+/// 1-3 track singles or short (`<= 5` track) Remix/Instrumental releases to pollute `Albums`.
+pub fn bucket_artist_releases(
+    all_releases: Vec<CatalogAlbumResult>,
+) -> (
+    Vec<CatalogAlbumResult>,
+    Vec<CatalogAlbumResult>,
+    Vec<CatalogAlbumResult>,
+    Vec<CatalogAlbumResult>,
+) {
+    let mut albums = Vec::new();
+    let mut eps = Vec::new();
+    let mut singles = Vec::new();
+    let mut extras = Vec::new();
+
+    for mut alb in all_releases {
+        alb.release_type =
+            classify_release_type(&alb.title, Some(&alb.release_type), alb.track_count);
+        match alb.release_type.as_str() {
+            "album" => albums.push(alb),
+            "ep" => eps.push(alb),
+            "single" => singles.push(alb),
+            _ => extras.push(alb),
+        }
+    }
+
+    (albums, eps, singles, extras)
 }
 
 /// Deduplicate and merge releases across iTunes (primary) and Deezer (parallel supplemental).
-/// Preserves BOTH `itunes_collection_id`/`apple_music_url` and `deezer_id` on merged items,
-/// prefers explicit over clean editions, and retains Deezer-only underground drops.
+/// Uses Beets-style canonical normalization (`ALL RED` + `ALL RED - Single` -> 1 release),
+/// keeps the richer entry, and preserves BOTH `itunes_collection_id`/`apple_music_url` and `deezer_id`.
 pub fn merge_artist_releases(
     itunes_releases: Vec<CatalogAlbumResult>,
     deezer_releases: Vec<CatalogAlbumResult>,
@@ -3345,7 +4703,9 @@ pub fn merge_artist_releases(
     let mut merged: HashMap<String, CatalogAlbumResult> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
 
-    for alb in itunes_releases {
+    for mut alb in itunes_releases {
+        alb.release_type =
+            classify_release_type(&alb.title, Some(&alb.release_type), alb.track_count);
         let key = release_dedupe_key(&alb.title);
         if key.is_empty() {
             continue;
@@ -3356,25 +4716,14 @@ pub fn merge_artist_releases(
                 merged.insert(key, alb);
             }
             Some(existing) => {
-                // Prefer explicit edition over clean duplicate
-                if !existing.explicit && alb.explicit {
-                    *existing = alb;
-                } else {
-                    if existing.track_count.is_none() {
-                        existing.track_count = alb.track_count;
-                    }
-                    if existing.cover_url.is_none() {
-                        existing.cover_url = alb.cover_url;
-                    }
-                    if existing.apple_music_url.is_none() {
-                        existing.apple_music_url = alb.apple_music_url;
-                    }
-                }
+                merge_two_album_entries(existing, alb);
             }
         }
     }
 
-    for dz in deezer_releases {
+    for mut dz in deezer_releases {
+        dz.release_type =
+            classify_release_type(&dz.title, Some(&dz.release_type), dz.track_count);
         let key = release_dedupe_key(&dz.title);
         if key.is_empty() {
             continue;
@@ -3385,28 +4734,7 @@ pub fn merge_artist_releases(
                 merged.insert(key, dz);
             }
             Some(existing) => {
-                // Retain BOTH iTunes and Deezer identifiers on merged releases
-                if existing.deezer_id.is_none() {
-                    existing.deezer_id = dz.deezer_id.clone().or_else(|| Some(dz.id.clone()));
-                }
-                if existing.itunes_collection_id.is_none() {
-                    existing.itunes_collection_id = dz.itunes_collection_id.clone();
-                }
-                if existing.apple_music_url.is_none() {
-                    existing.apple_music_url = dz.apple_music_url.clone();
-                }
-                if existing.track_count.is_none() {
-                    existing.track_count = dz.track_count;
-                }
-                if existing.release_date.is_none() {
-                    existing.release_date = dz.release_date;
-                }
-                if existing.cover_url.is_none() {
-                    existing.cover_url = dz.cover_url;
-                }
-                if !existing.explicit && dz.explicit {
-                    existing.explicit = true;
-                }
+                merge_two_album_entries(existing, dz);
             }
         }
     }
@@ -3415,6 +4743,168 @@ pub fn merge_artist_releases(
         .into_iter()
         .filter_map(|k| merged.remove(&k))
         .collect()
+}
+
+/// Deduplicate search album results across artists using `(norm_artist, canonical_release_title)`.
+pub fn dedupe_search_albums(albums: Vec<CatalogAlbumResult>) -> Vec<CatalogAlbumResult> {
+    let mut merged: HashMap<String, CatalogAlbumResult> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for mut alb in albums {
+        alb.release_type =
+            classify_release_type(&alb.title, Some(&alb.release_type), alb.track_count);
+        let key = format!(
+            "{}::{}",
+            normalize_title(&alb.artist_name),
+            canonical_release_title(&alb.title)
+        );
+        if key == "::" {
+            continue;
+        }
+        match merged.get_mut(&key) {
+            None => {
+                order.push(key.clone());
+                merged.insert(key, alb);
+            }
+            Some(existing) => {
+                merge_two_album_entries(existing, alb);
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|k| merged.remove(&k))
+        .collect()
+}
+
+/// Merge progressive search snapshots (e.g. Chunk 1 Local + Chunk 2 Deezer + Chunk 3 iTunes)
+/// without duplicates, upgrading local artist portraits whenever a verified remote portrait arrives.
+pub fn merge_search_snapshots(
+    query: &str,
+    base: CatalogSearchResponse,
+    incoming: CatalogSearchResponse,
+) -> CatalogSearchResponse {
+    // 1. Merge artists (deduped by normalized name; prefer real remote portrait over missing/placeholder)
+    let mut artist_map: HashMap<String, CatalogArtistResult> = HashMap::new();
+    let mut artist_order: Vec<String> = Vec::new();
+    for art in base.artists.into_iter().chain(incoming.artists.into_iter()) {
+        let key = normalize_title(&art.name);
+        if key.is_empty() {
+            continue;
+        }
+        match artist_map.get_mut(&key) {
+            None => {
+                artist_order.push(key.clone());
+                artist_map.insert(key, art);
+            }
+            Some(existing) => {
+                let incoming_remote_portrait = art
+                    .image_url
+                    .as_deref()
+                    .filter(|u| is_valid_artist_portrait_url(u))
+                    .map(str::to_string);
+                let existing_has_valid_portrait = existing
+                    .image_url
+                    .as_deref()
+                    .map(|u| is_valid_artist_portrait_url(u) || u.starts_with("/api/v1/artwork/artist/"))
+                    .unwrap_or(false);
+
+                // Prefer real catalog provider/ID over local placeholder while retaining local linkage
+                if existing.provider == "local" && art.provider != "local" {
+                    existing.provider = art.provider;
+                    existing.id = art.id;
+                }
+                if existing.local_artist_id.is_none() {
+                    existing.local_artist_id = art.local_artist_id;
+                }
+                existing.in_library = existing.in_library || art.in_library;
+                existing.track_discography = existing.track_discography || art.track_discography;
+                if let Some(remote_img) = incoming_remote_portrait {
+                    // Always upgrade missing portrait (or replace local non-banner fallback) with real Deezer portrait
+                    if !existing_has_valid_portrait
+                        || existing
+                            .image_url
+                            .as_deref()
+                            .map(|u| u.starts_with("/api/v1/artwork/artist/"))
+                            .unwrap_or(false)
+                    {
+                        existing.image_url = Some(remote_img);
+                    }
+                }
+            }
+        }
+    }
+    let mut artists: Vec<CatalogArtistResult> = artist_order
+        .into_iter()
+        .filter_map(|k| artist_map.remove(&k))
+        .collect();
+    artists.truncate(12);
+
+    // 2. Merge albums via Beets-style canonical deduplication
+    let mut combined_albums = base.albums;
+    combined_albums.extend(incoming.albums);
+    let mut albums = dedupe_search_albums(combined_albums);
+    albums.truncate(20);
+
+    // 3. Merge tracks (deduped by local_track_id or `(norm_artist, norm_title, norm_album)`)
+    let mut track_map: HashMap<String, CatalogTrackResult> = HashMap::new();
+    let mut track_order: Vec<String> = Vec::new();
+    for tr in base.tracks.into_iter().chain(incoming.tracks.into_iter()) {
+        let key = format!(
+            "{}::{}",
+            normalize_title(&tr.artist_name),
+            normalize_title(&tr.title)
+        );
+        if key == "::" {
+            continue;
+        }
+        match track_map.get_mut(&key) {
+            None => {
+                track_order.push(key.clone());
+                track_map.insert(key, tr);
+            }
+            Some(existing) => {
+                if existing.provider == "local" && tr.provider != "local" {
+                    let keep_local_id = existing.local_track_id;
+                    let keep_tier = existing.local_quality_tier.clone();
+                    let keep_codec = existing.local_codec.clone();
+                    *existing = tr;
+                    if existing.local_track_id.is_none() {
+                        existing.local_track_id = keep_local_id;
+                        existing.local_quality_tier = keep_tier;
+                        existing.local_codec = keep_codec;
+                    }
+                } else {
+                    if existing.local_track_id.is_none() {
+                        existing.local_track_id = tr.local_track_id;
+                        existing.local_quality_tier = tr.local_quality_tier;
+                        existing.local_codec = tr.local_codec;
+                    }
+                    if existing.preview_url.is_none() {
+                        existing.preview_url = tr.preview_url;
+                    }
+                    if existing.cover_url.is_none() {
+                        existing.cover_url = tr.cover_url;
+                    }
+                }
+            }
+        }
+    }
+    let mut tracks: Vec<CatalogTrackResult> = track_order
+        .into_iter()
+        .filter_map(|k| track_map.remove(&k))
+        .collect();
+    tracks.truncate(25);
+
+    CatalogSearchResponse {
+        query: query.to_string(),
+        corrected_query: incoming.corrected_query.or(base.corrected_query),
+        artists,
+        albums,
+        tracks,
+        url_intent: incoming.url_intent.or(base.url_intent),
+    }
 }
 
 #[cfg(test)]
@@ -4465,5 +5955,292 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(250));
         assert_eq!(res.artist.name, "Frank Ocean");
         assert_eq!(res.albums.len(), 1);
+    }
+
+    #[test]
+    fn canonical_dedupe_and_strict_bucketing_fix_carti_and_che_bugs() {
+        let it_all_red = CatalogAlbumResult {
+            provider: "itunes".to_string(),
+            id: "1767879100".to_string(),
+            title: "ALL RED - Single".to_string(),
+            artist_id: "982372505".to_string(),
+            artist_name: "Playboi Carti".to_string(),
+            cover_url: Some("https://is1-ssl.mzstatic.com/allred/600x600bb.jpg".to_string()),
+            release_type: classify_itunes_collection_type("ALL RED - Single", Some("Album"), Some(1)),
+            release_date: Some("2024-09-13".to_string()),
+            track_count: Some(1),
+            explicit: true,
+            local_album_id: None,
+            owned_tracks: 0,
+            itunes_collection_id: Some("1767879100".to_string()),
+            apple_music_url: Some("https://music.apple.com/us/album/all-red-single/1767879100".to_string()),
+            deezer_id: None,
+        };
+        let dz_all_red = CatalogAlbumResult {
+            provider: "deezer".to_string(),
+            id: "643018721".to_string(),
+            title: "ALL RED".to_string(),
+            artist_id: "75491".to_string(),
+            artist_name: "Playboi Carti".to_string(),
+            cover_url: Some("https://cdn-images.dzcdn.net/allred.jpg".to_string()),
+            release_type: classify_release_type("ALL RED", Some("single"), Some(1)),
+            release_date: Some("2024-09-13".to_string()),
+            track_count: Some(1),
+            explicit: true,
+            local_album_id: None,
+            owned_tracks: 0,
+            itunes_collection_id: None,
+            apple_music_url: None,
+            deezer_id: Some("643018721".to_string()),
+        };
+        let timeless_inst = CatalogAlbumResult {
+            provider: "itunes".to_string(),
+            id: "1771000001".to_string(),
+            title: "Timeless [Instrumental] - Single".to_string(),
+            artist_id: "982372505".to_string(),
+            artist_name: "Playboi Carti".to_string(),
+            cover_url: None,
+            release_type: classify_itunes_collection_type(
+                "Timeless [Instrumental] - Single",
+                Some("Album"),
+                Some(1),
+            ),
+            release_date: Some("2024-09-27".to_string()),
+            track_count: Some(1),
+            explicit: false,
+            local_album_id: None,
+            owned_tracks: 0,
+            itunes_collection_id: Some("1771000001".to_string()),
+            apple_music_url: None,
+            deezer_id: None,
+        };
+        let summer_remix = CatalogAlbumResult {
+            provider: "itunes".to_string(),
+            id: "1771000002".to_string(),
+            title: "Summer Bummer [Remix] - Single".to_string(),
+            artist_id: "982372505".to_string(),
+            artist_name: "Playboi Carti".to_string(),
+            cover_url: None,
+            release_type: classify_itunes_collection_type(
+                "Summer Bummer [Remix] - Single",
+                Some("Album"),
+                Some(2),
+            ),
+            release_date: Some("2017-07-12".to_string()),
+            track_count: Some(2),
+            explicit: true,
+            local_album_id: None,
+            owned_tracks: 0,
+            itunes_collection_id: Some("1771000002".to_string()),
+            apple_music_url: None,
+            deezer_id: None,
+        };
+        let remix_pack_5 = CatalogAlbumResult {
+            provider: "deezer".to_string(),
+            id: "55555".to_string(),
+            title: "Timeless (Remixes)".to_string(),
+            artist_id: "75491".to_string(),
+            artist_name: "Playboi Carti".to_string(),
+            cover_url: None,
+            release_type: classify_release_type("Timeless (Remixes)", Some("album"), Some(5)),
+            release_date: Some("2024-10-01".to_string()),
+            track_count: Some(5),
+            explicit: false,
+            local_album_id: None,
+            owned_tracks: 0,
+            itunes_collection_id: None,
+            apple_music_url: None,
+            deezer_id: Some("55555".to_string()),
+        };
+
+        // 1. ALL RED + ALL RED - Single MUST collapse into ONE canonical release preserving BOTH IDs
+        let merged = merge_artist_releases(
+            vec![it_all_red, timeless_inst, summer_remix],
+            vec![dz_all_red, remix_pack_5],
+        );
+        let all_red_hits: Vec<&CatalogAlbumResult> = merged
+            .iter()
+            .filter(|a| canonical_release_title(&a.title) == "all red")
+            .collect();
+        assert_eq!(all_red_hits.len(), 1, "ALL RED and ALL RED - Single must collapse into 1");
+        assert_eq!(all_red_hits[0].title, "ALL RED");
+        assert_eq!(all_red_hits[0].release_type, "single");
+        assert_eq!(all_red_hits[0].itunes_collection_id.as_deref(), Some("1767879100"));
+        assert_eq!(all_red_hits[0].deezer_id.as_deref(), Some("643018721"));
+        assert!(all_red_hits[0].apple_music_url.is_some());
+
+        // 2. Strict release-type bucketing: singles and <=5 track remixes/instrumentals NEVER pollute Albums
+        let (albums, eps, singles, extras) = bucket_artist_releases(merged);
+        assert!(albums.is_empty(), "none of these singles/remixes should pollute Albums");
+        assert!(extras.is_empty(), "short remix/instrumental singles must not land in extras/compilation");
+        assert_eq!(singles.len(), 3);
+        assert!(singles.iter().any(|s| s.title.contains("Timeless [Instrumental]")));
+        assert!(singles.iter().any(|s| s.title.contains("Summer Bummer [Remix]")));
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0].title, "Timeless (Remixes)");
+    }
+
+    #[tokio::test]
+    async fn canonical_local_matching_links_smaxk_or_die_and_sorry_4_da_wait() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let svc = CatalogService::new(db.clone());
+        db.run(|conn| {
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (1, 'Playboi Carti', 'Playboi Carti', 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at)
+                 VALUES (10, 1, 'C:/M/Playboi Carti/Smaxk Or Die', 'Smaxk Or Die', 1, 1),
+                        (11, 1, 'C:/M/Playboi Carti/MUSIC', 'MUSIC', 30, 1),
+                        (12, 1, 'C:/M/Playboi Carti/MUSIC - SORRY 4 DA WAIT', 'MUSIC - SORRY 4 DA WAIT', 4, 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, title, track_number, quality_tier, updated_at)
+                 VALUES (1, 10, 1, 'C:/M/PC/S/01.flac', '01.flac', 1, 100, 'flac', 'Smaxk Or Die', 1, 'cd_verified', 1),
+                        (2, 11, 1, 'C:/M/PC/M/01.flac', '01.flac', 1, 100, 'flac', 'POP OUT', 1, 'cd_verified', 1),
+                        (3, 12, 1, 'C:/M/PC/MS/31.flac', '31.flac', 1, 100, 'flac', 'DIFFERENT DAY', 31, 'cd_verified', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let bundle = svc.load_local_lookup().await.unwrap();
+        let mut detail = CatalogArtistDetail {
+            artist: CatalogArtistResult {
+                provider: "itunes".to_string(),
+                id: "982372505".to_string(),
+                name: "Playboi Carti".to_string(),
+                image_url: None,
+                local_artist_id: None,
+                in_library: false,
+                track_discography: false,
+            },
+            albums: vec![CatalogAlbumResult {
+                provider: "itunes".to_string(),
+                id: "1802162000".to_string(),
+                title: "MUSIC - SORRY 4 DA WAIT".to_string(),
+                artist_id: "982372505".to_string(),
+                artist_name: "Playboi Carti".to_string(),
+                cover_url: None,
+                release_type: "album".to_string(),
+                release_date: Some("2025-03-25".to_string()),
+                track_count: Some(34),
+                explicit: true,
+                local_album_id: None,
+                owned_tracks: 0,
+                itunes_collection_id: Some("1802162000".to_string()),
+                apple_music_url: None,
+                deezer_id: None,
+            }],
+            eps: Vec::new(),
+            singles: vec![CatalogAlbumResult {
+                provider: "itunes".to_string(),
+                id: "1800000001".to_string(),
+                title: "Smaxk Or Die (feat. Playboi Carti) - Single".to_string(),
+                artist_id: "982372505".to_string(),
+                artist_name: "Playboi Carti".to_string(),
+                cover_url: None,
+                release_type: "single".to_string(),
+                release_date: Some("2024-01-01".to_string()),
+                track_count: Some(1),
+                explicit: true,
+                local_album_id: None,
+                owned_tracks: 0,
+                itunes_collection_id: Some("1800000001".to_string()),
+                apple_music_url: None,
+                deezer_id: None,
+            }],
+            extras: Vec::new(),
+        };
+
+        svc.overlay_local_on_artist_detail_with_bundle(&mut detail, &bundle)
+            .await
+            .unwrap();
+
+        let smaxk = &detail.singles[0];
+        assert_eq!(smaxk.local_album_id, Some(10), "Smaxk Or Die - Single must match local owned album");
+        assert_eq!(smaxk.owned_tracks, 1);
+
+        let music = &detail.albums[0];
+        assert!(music.local_album_id.is_some(), "MUSIC - SORRY 4 DA WAIT must match local owned album");
+        assert_eq!(music.owned_tracks, 34, "paired MUSIC + SORRY 4 DA WAIT must aggregate effective owned tracks");
+    }
+
+    #[test]
+    fn artist_portrait_validation_and_ndjson_chunk_serialization() {
+        assert!(!is_valid_artist_portrait_url(
+            "https://e-cdns-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
+        ));
+        assert!(!is_valid_artist_portrait_url(
+            "https://cdn-images.dzcdn.net/images/artist//1000x1000-000000-80-0-0.jpg"
+        ));
+        assert!(is_valid_artist_portrait_url(
+            "https://cdn-images.dzcdn.net/images/artist/7a1b2c3d4e5f/1000x1000-000000-80-0-0.jpg"
+        ));
+
+        // Merging local artist (no portrait) with Deezer artist upgrades to real portrait
+        let local_snap = CatalogSearchResponse {
+            query: "che".to_string(),
+            corrected_query: None,
+            artists: vec![CatalogArtistResult {
+                provider: "local".to_string(),
+                id: "local:4".to_string(),
+                name: "che".to_string(),
+                image_url: None,
+                local_artist_id: Some(4),
+                in_library: true,
+                track_discography: false,
+            }],
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
+        };
+        let dz_snap = CatalogSearchResponse {
+            query: "che".to_string(),
+            corrected_query: None,
+            artists: vec![CatalogArtistResult {
+                provider: "deezer".to_string(),
+                id: "14987654".to_string(),
+                name: "Che".to_string(),
+                image_url: Some("https://cdn-images.dzcdn.net/images/artist/realhash/1000x1000.jpg".to_string()),
+                local_artist_id: Some(4),
+                in_library: true,
+                track_discography: false,
+            }],
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
+        };
+        let merged = merge_search_snapshots("che", local_snap, dz_snap);
+        assert_eq!(merged.artists.len(), 1);
+        assert_eq!(merged.artists[0].provider, "deezer");
+        assert_eq!(
+            merged.artists[0].image_url.as_deref(),
+            Some("https://cdn-images.dzcdn.net/images/artist/realhash/1000x1000.jpg")
+        );
+
+        // NDJSON chunk serialization produces a single newline-delimited JSON line
+        let chunk = SearchStreamChunk {
+            stage: "local".to_string(),
+            query: "che".to_string(),
+            corrected_query: None,
+            artists: merged.artists,
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
+            done: false,
+            elapsed_ms: 4,
+        };
+        let line = encode_ndjson_line(&chunk).unwrap();
+        assert!(line.ends_with('\n'));
+        assert_eq!(line.matches('\n').count(), 1);
+        let decoded: SearchStreamChunk = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(decoded.stage, "local");
+        assert!(!decoded.done);
+        assert_eq!(decoded.artists.len(), 1);
     }
 }

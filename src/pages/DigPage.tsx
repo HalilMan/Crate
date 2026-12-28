@@ -2,13 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import {
+  isValidArtistPortraitUrl,
+  resolveArtistPortrait,
+} from '../lib/releaseNormalize';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
+import { useStreamingCatalogSearch } from '../lib/useStreamingCatalogSearch';
 import type {
   CatalogAlbumResult,
   CatalogArtistResult,
   CatalogTrackResult,
   SoulseekCandidate,
   SoulseekSearchResponse,
+  UrlIntentResolution,
 } from '../api/types';
 import type { DigPreset } from '../App';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
@@ -131,9 +137,7 @@ export function DigPage({
     onChangeSourceMode?.(next);
   };
   const [input, setInput] = useState(initialQuery);
-  const [catalogQuery, setCatalogQuery] = useState(
-    (controlledSourceMode ?? 'catalog') === 'catalog' ? initialQuery : '',
-  );
+  const [submitNonce, setSubmitNonce] = useState(0);
   const [peerResult, setPeerResult] = useState<SoulseekSearchResponse | null>(null);
   const [peerVisibleCount, setPeerVisibleCount] = useState(80);
   const [playlistOpen, setPlaylistOpen] = useState(false);
@@ -175,9 +179,6 @@ export function DigPage({
 
   useEffect(() => {
     setInput(initialQuery);
-    if (sourceMode === 'catalog') {
-      setCatalogQuery(initialQuery);
-    }
   }, [initialQuery, sourceMode]);
 
   const playTrack = usePlayerStore((s) => s.playTrack);
@@ -229,15 +230,22 @@ export function DigPage({
 
   const {
     data: catalogData,
-    isFetching: catalogFetching,
+    isStreaming: catalogFetching,
     error: catalogError,
-  } = useQuery({
-    queryKey: ['catalog', 'search', catalogQuery.trim().toLowerCase()],
-    queryFn: () => api.searchCatalog(catalogQuery),
-    enabled: sourceMode === 'catalog' && catalogQuery.trim().length >= 2,
-    staleTime: 10 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
+  } = useStreamingCatalogSearch({
+    query: input,
+    enabled: sourceMode === 'catalog',
+    debounceMs: 150,
+    submitNonce,
   });
+
+  const hasCatalogHits = Boolean(
+    catalogData &&
+      (catalogData.artists.length > 0 ||
+        catalogData.albums.length > 0 ||
+        catalogData.tracks.length > 0 ||
+        catalogData.url_intent),
+  );
 
   const peerSearchMut = useMutation({
     mutationFn: (q: string) => api.searchSoulseekDirect(q),
@@ -258,7 +266,7 @@ export function DigPage({
     recordRecentSearch(q);
     onChangeQuery?.(q, preset.mode);
     if (preset.mode === 'catalog') {
-      setCatalogQuery(q);
+      setSubmitNonce((n) => n + 1);
     } else {
       peerSearchMut.mutate(q);
     }
@@ -340,10 +348,58 @@ export function DigPage({
     recordRecentSearch(q);
     onChangeQuery?.(q, mode);
     if (mode === 'catalog') {
-      setCatalogQuery(q);
+      setSubmitNonce((n) => n + 1);
     } else {
       peerSearchMut.mutate(q);
     }
+  };
+
+  const openCatalogOrLocalArtist = (art: CatalogArtistResult) => {
+    recordRecentSearch(input);
+    const portrait =
+      art.image_url &&
+      (art.image_url.startsWith('/api/v1/artwork/artist/') ||
+        isValidArtistPortraitUrl(art.image_url))
+        ? mediaUrl(art.image_url)
+        : null;
+    if (art.provider === 'local' && art.local_artist_id && onOpenLocalArtist) {
+      onOpenLocalArtist(art.local_artist_id, { name: art.name, imageUrl: portrait });
+      return;
+    }
+    onOpenCatalogArtist(art.provider, art.id, { name: art.name, imageUrl: portrait });
+  };
+
+  const openCatalogOrLocalAlbum = (alb: CatalogAlbumResult) => {
+    recordRecentSearch(input);
+    const seed: AlbumDetailSeed = {
+      title: alb.title,
+      artistName: alb.artist_name,
+      coverUrl: mediaUrl(alb.cover_url),
+      year: alb.release_date ? alb.release_date.slice(0, 4) : null,
+      releaseType: alb.release_type,
+      trackCount: alb.track_count,
+    };
+    if (alb.provider === 'local' && alb.local_album_id && onOpenLocalAlbum) {
+      onOpenLocalAlbum(alb.local_album_id, seed);
+      return;
+    }
+    onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id, seed);
+  };
+
+  const openUrlIntent = (intent: UrlIntentResolution) => {
+    if (intent.kind === 'artist') {
+      onOpenCatalogArtist(intent.provider, intent.id, {
+        name: intent.title,
+        imageUrl: intent.image_url ? mediaUrl(intent.image_url) : null,
+      });
+      return;
+    }
+    const targetAlbumId = intent.album_id ?? intent.id;
+    onOpenCatalogAlbum(intent.provider, targetAlbumId, intent.local_id ?? null, {
+      title: intent.title,
+      artistName: intent.subtitle ?? undefined,
+      coverUrl: intent.image_url ? mediaUrl(intent.image_url) : null,
+    });
   };
 
   const submit = (e: React.FormEvent) => {
@@ -505,7 +561,7 @@ export function DigPage({
               onValueChange={setInput}
               placeholder={
                 sourceMode === 'catalog'
-                  ? 'Search artists, albums, or tracks…'
+                  ? 'Search artists, albums, tracks, or paste Apple Music / Deezer / Spotify URL…'
                   : 'Search raw Soulseek network peers…'
               }
             />
@@ -657,7 +713,7 @@ export function DigPage({
             </Card>
           )}
 
-          {catalogFetching && !catalogData && (
+          {catalogFetching && !hasCatalogHits && (
             <div className="space-y-6">
               <div className={`grid gap-4 ${gridClass}`}>
                 {Array.from({ length: 6 }).map((_, i) => (
@@ -671,7 +727,7 @@ export function DigPage({
             </div>
           )}
 
-          {!catalogData && !catalogFetching && (
+          {!hasCatalogHits && !catalogFetching && input.trim().length < 2 && (
             <div className="space-y-8">
               {/* Recent Searches */}
               {recentSearches.length > 0 && (
@@ -783,13 +839,24 @@ export function DigPage({
                         className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)] cursor-pointer"
                       >
                         <div className="aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
-                          <CoverImage
-                            src={mediaUrl(`/api/v1/artwork/artist/${ar.id}?size=320`)}
-                            alt={ar.display_name}
-                            radius="pill"
-                            fallbackIconName="person"
-                            className="pd-cover-zoom h-full w-full object-cover"
-                          />
+                          {(() => {
+                            const portrait = resolveArtistPortrait({
+                              localArtistId: ar.id,
+                              bannerPath: ar.banner_path,
+                              localImageUrl: ar.image_url,
+                              size: 320,
+                            });
+                            return (
+                              <CoverImage
+                                src={portrait.primary}
+                                fallbackSrc={portrait.fallback}
+                                alt={ar.display_name}
+                                radius="pill"
+                                fallbackIconName="person"
+                                className="pd-cover-zoom h-full w-full object-cover"
+                              />
+                            );
+                          })()}
                         </div>
                         <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                           {ar.display_name}
@@ -868,8 +935,81 @@ export function DigPage({
             </div>
           )}
 
-          {catalogData && (
+          {!hasCatalogHits && !catalogFetching && input.trim().length >= 2 && (
+            <EmptyState
+              icon="search_off"
+              title="No matching music found"
+              description="Try a different spelling, switch to Soulseek Peers, or paste an Apple Music, Deezer, or Spotify link."
+              action={
+                <Button
+                  variant="secondary"
+                  size="md"
+                  icon="hub"
+                  onClick={() => runQuery(input, 'peers')}
+                >
+                  Search Soulseek Peers
+                </Button>
+              }
+            />
+          )}
+
+          {catalogData && hasCatalogHits && (
             <div className="space-y-6">
+              {catalogData.url_intent && (
+                <Card
+                  radius="lg"
+                  padding="md"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--pd-accent) 10%, var(--pd-surface-2))',
+                    border: '1px solid color-mix(in srgb, var(--pd-accent) 26%, transparent)',
+                  }}
+                  className="flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div
+                      className={`h-12 w-12 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] ${
+                        catalogData.url_intent.kind === 'artist' ? 'rounded-full' : 'rounded-[8px]'
+                      }`}
+                    >
+                      <CoverImage
+                        src={catalogData.url_intent.image_url ? mediaUrl(catalogData.url_intent.image_url) : null}
+                        alt={catalogData.url_intent.title}
+                        radius={catalogData.url_intent.kind === 'artist' ? 'pill' : 'sm'}
+                        fallbackIconName={catalogData.url_intent.kind === 'artist' ? 'person' : 'album'}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="accent" icon="link">
+                          {catalogData.url_intent.source === 'apple_music'
+                            ? 'Apple Music'
+                            : catalogData.url_intent.source === 'spotify'
+                              ? 'Spotify'
+                              : 'Deezer'}
+                        </Badge>
+                        <p className="pd-body-md truncate font-semibold text-[var(--pd-ink-1)]">
+                          {catalogData.url_intent.title}
+                        </p>
+                      </div>
+                      {catalogData.url_intent.subtitle && (
+                        <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">
+                          {catalogData.url_intent.subtitle}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    icon="open_in_new"
+                    onClick={() => openUrlIntent(catalogData.url_intent!)}
+                  >
+                    {catalogData.url_intent.kind === 'artist' ? 'Open Artist' : 'Open Release'}
+                  </Button>
+                </Card>
+              )}
+
               {catalogData.corrected_query && (
                 <Card
                   radius="lg"
@@ -891,18 +1031,30 @@ export function DigPage({
 
               {/* Catalog section, release-type, and sort filters (aligned with Artist Detail tabs) */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Segmented<CatalogSectionFilter>
-                  size="md"
-                  value={catalogSection}
-                  onChange={setCatalogSection}
-                  aria-label="Filter catalog section"
-                  options={[
-                    { value: 'all', label: 'All' },
-                    { value: 'artists', label: 'Artists', badge: catalogData.artists.length },
-                    { value: 'albums', label: 'Albums', badge: filteredCatalogAlbums.length },
-                    { value: 'tracks', label: 'Songs', badge: filteredCatalogTracks.length },
-                  ]}
-                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Segmented<CatalogSectionFilter>
+                    size="md"
+                    value={catalogSection}
+                    onChange={setCatalogSection}
+                    aria-label="Filter catalog section"
+                    options={[
+                      { value: 'all', label: 'All' },
+                      { value: 'artists', label: 'Artists', badge: catalogData.artists.length },
+                      { value: 'albums', label: 'Albums', badge: filteredCatalogAlbums.length },
+                      { value: 'tracks', label: 'Songs', badge: filteredCatalogTracks.length },
+                    ]}
+                  />
+                  {catalogFetching && (
+                    <span className="pd-caption inline-flex items-center gap-1.5 text-[var(--pd-ink-2)]">
+                      <Icon
+                        name="progress_activity"
+                        size={16}
+                        className="animate-spin text-[var(--pd-accent)]"
+                      />
+                      <span>Updating catalog…</span>
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {(catalogSection === 'all' || catalogSection === 'albums') && (
                     <Select<CatalogReleaseFilter>
@@ -946,12 +1098,7 @@ export function DigPage({
                           localArtistId: art.local_artist_id,
                           artistName: art.name,
                         })}
-                        onClick={() =>
-                          onOpenCatalogArtist(art.provider, art.id, {
-                            name: art.name,
-                            imageUrl: art.image_url,
-                          })
-                        }
+                        onClick={() => openCatalogOrLocalArtist(art)}
                         onContextMenu={(e) =>
                           openCrateContextMenu(
                             e,
@@ -959,7 +1106,7 @@ export function DigPage({
                               {
                                 label: 'Open Artist',
                                 icon: 'person',
-                                onSelect: () => onOpenCatalogArtist(art.provider, art.id),
+                                onSelect: () => openCatalogOrLocalArtist(art),
                               },
                               {
                                 label: 'Copy Artist Name',
@@ -976,7 +1123,13 @@ export function DigPage({
                       >
                         <div className="aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
                           <CoverImage
-                            src={art.image_url}
+                            src={
+                              art.image_url &&
+                              (art.image_url.startsWith('/api/v1/artwork/artist/') ||
+                                isValidArtistPortraitUrl(art.image_url))
+                                ? mediaUrl(art.image_url)
+                                : null
+                            }
                             alt={art.name}
                             radius="pill"
                             fallbackIconName="person"
@@ -1022,16 +1175,7 @@ export function DigPage({
                         >
                           <button
                             type="button"
-                            onClick={() =>
-                              onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id, {
-                                title: alb.title,
-                                artistName: alb.artist_name,
-                                coverUrl: alb.cover_url,
-                                year: alb.release_date ? alb.release_date.slice(0, 4) : null,
-                                releaseType: alb.release_type,
-                                trackCount: alb.track_count,
-                              })
-                            }
+                            onClick={() => openCatalogOrLocalAlbum(alb)}
                             onContextMenu={(e) =>
                               openCrateContextMenu(
                                 e,
@@ -1039,8 +1183,7 @@ export function DigPage({
                                   {
                                     label: 'Open Release',
                                     icon: 'album',
-                                    onSelect: () =>
-                                      onOpenCatalogAlbum(alb.provider, alb.id, alb.local_album_id),
+                                    onSelect: () => openCatalogOrLocalAlbum(alb),
                                   },
                                   ...(alb.artist_id || alb.artist_name
                                     ? [
@@ -1100,7 +1243,7 @@ export function DigPage({
                               className="relative aspect-square overflow-hidden bg-[var(--pd-surface-2)]"
                             >
                               <CoverImage
-                                src={alb.cover_url}
+                                src={mediaUrl(alb.cover_url)}
                                 alt={alb.title}
                                 radius="md"
                                 className="pd-cover-zoom h-full w-full object-cover"
@@ -1343,7 +1486,7 @@ export function DigPage({
                                 }
                               >
                                 <CoverImage
-                                  src={tr.cover_url}
+                                  src={mediaUrl(tr.cover_url)}
                                   alt={tr.title}
                                   radius="sm"
                                   fallbackIconSize={18}

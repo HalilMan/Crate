@@ -39,6 +39,7 @@ import type {
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
+  SearchStreamChunk,
   SlskdStatus,
   SoulseekSearchResponse,
   UpdaterCheckResponse,
@@ -280,6 +281,98 @@ export const api = {
     apiFetch<CatalogSearchResponse>(
       `/api/v1/catalog/search?q=${encodeURIComponent(q)}${refresh ? '&refresh=true' : ''}`,
     ),
+  streamCatalogSearch: async (
+    q: string,
+    onChunk: (chunk: SearchStreamChunk) => void,
+    opts?: { signal?: AbortSignal; refresh?: boolean },
+  ): Promise<CatalogSearchResponse | null> => {
+    const path = `/api/v1/catalog/search/stream?q=${encodeURIComponent(q)}${opts?.refresh ? '&refresh=true' : ''}`;
+    const res = await fetch(apiUrl(path), {
+      headers: {
+        ...getAuthHeaders(),
+        Accept: 'application/x-ndjson',
+      },
+      signal: opts?.signal,
+      cache: 'no-store',
+    });
+    if (res.status === 401) {
+      useConnectionStore.getState().setAuthError(true);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('ndjson') && !contentType.includes('json')) {
+      const fallback = await api.searchCatalog(q, opts?.refresh ?? false);
+      onChunk({
+        stage: 'deezer',
+        query: fallback.query,
+        corrected_query: fallback.corrected_query,
+        artists: fallback.artists,
+        albums: fallback.albums,
+        tracks: fallback.tracks,
+        url_intent: fallback.url_intent ?? null,
+        done: true,
+        elapsed_ms: 0,
+      });
+      return fallback;
+    }
+
+    let latest: CatalogSearchResponse | null = null;
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const chunk = JSON.parse(trimmed) as SearchStreamChunk;
+        latest = {
+          query: chunk.query ?? q,
+          corrected_query: chunk.corrected_query ?? null,
+          artists: Array.isArray(chunk.artists) ? chunk.artists : [],
+          albums: Array.isArray(chunk.albums) ? chunk.albums : [],
+          tracks: Array.isArray(chunk.tracks) ? chunk.tracks : [],
+          url_intent: chunk.url_intent ?? null,
+        };
+        onChunk(chunk);
+      } catch {
+        // ignore malformed partial line
+      }
+    };
+
+    if (!res.body) {
+      const text = await res.text();
+      for (const line of text.split('\n')) {
+        processLine(line);
+      }
+      return latest;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf('\n');
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          processLine(line);
+          nl = buffer.indexOf('\n');
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return latest;
+  },
   resolveCatalogArtistByName: async (
     artistName: string,
     localArtistId?: number | null,

@@ -474,6 +474,10 @@ pub fn build_router(state: AppState) -> Router {
         // Catalog
         .route("/api/v1/catalog/search", get(routes::catalog::search_catalog))
         .route(
+            "/api/v1/catalog/search/stream",
+            get(routes::catalog::search_catalog_stream),
+        )
+        .route(
             "/api/v1/catalog/artist/resolve",
             get(routes::catalog::resolve_catalog_artist),
         )
@@ -1158,5 +1162,88 @@ mod tests {
         bad_req.extensions_mut().insert(ConnectInfo(lo));
         let bad_res = app.oneshot(bad_req).await.unwrap();
         assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn catalog_search_stream_emits_ndjson_local_chunk_immediately() {
+        let state = test_state(false);
+        state
+            .db
+            .run(|conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (id, folder_name, display_name, deezer_id, updated_at)
+                     VALUES (1, 'Kanye West', 'Kanye West', '230', 1)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_albums (id, artist_id, folder_path, title, release_type, release_year, owned_tracks, updated_at)
+                     VALUES (10, 1, 'C:/M/Kanye West/Graduation', 'Graduation', 'album', 2007, 13, 1)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, updated_at)
+                     VALUES (100, 10, 1, 'C:/M/KW/G/01.flac', '01.flac', 1, 100, 'flac', 'Flashing Lights', 'cd_verified', 1)",
+                    [],
+                )?;
+                crate::db::local_search::rebuild_library_search_fts(conn)?;
+                let cached = crate::catalog::CatalogSearchResponse {
+                    query: "kanyw".to_string(),
+                    corrected_query: Some("Kanye West".to_string()),
+                    artists: Vec::new(),
+                    albums: Vec::new(),
+                    tracks: Vec::new(),
+                    url_intent: None,
+                };
+                let key = crate::catalog::search_cache_key("kanyw");
+                let json = serde_json::to_string(&cached)?;
+                conn.execute(
+                    "INSERT INTO catalog_cache (cache_key, provider, payload_json, expires_at)
+                     VALUES (?1, 'deezer', ?2, ?3)",
+                    rusqlite::params![key, json, chrono::Utc::now().timestamp() + 3600],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let app = build_router(state);
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51099);
+        let res = app
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/catalog/search/stream?q=kanyw",
+                lo,
+                vec![],
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.contains("application/x-ndjson"), "unexpected content-type: {ct}");
+        assert_eq!(
+            res.headers()
+                .get("x-accel-buffering")
+                .and_then(|v| v.to_str().ok()),
+            Some("no")
+        );
+
+        let bytes = axum::body::to_bytes(res.into_body(), 1024 * 128)
+            .await
+            .unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        let lines: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert!(!lines.is_empty(), "expected at least one NDJSON line");
+        let first: crate::catalog::SearchStreamChunk = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(first.stage, "local");
+        assert!(first.done);
+        assert!(
+            first.artists.iter().any(|a| a.name == "Kanye West"),
+            "expected FTS5+Levenshtein local typo match for 'kanyw'"
+        );
     }
 }

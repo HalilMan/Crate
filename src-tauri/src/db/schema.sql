@@ -112,6 +112,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
     track_id UNINDEXED
 );
 
+CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
+    entity_type UNINDEXED,
+    entity_id UNINDEXED,
+    name,
+    secondary_text,
+    tokenize='trigram'
+);
+
 CREATE INDEX IF NOT EXISTS idx_local_tracks_album ON local_tracks(album_id);
 CREATE INDEX IF NOT EXISTS idx_local_tracks_artist ON local_tracks(artist_id);
 CREATE INDEX IF NOT EXISTS idx_local_tracks_codec ON local_tracks(codec);
