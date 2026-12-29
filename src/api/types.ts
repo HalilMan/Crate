@@ -123,6 +123,13 @@ export interface LocalTrack {
   audit_json: string | null;
 }
 
+export type IntegrityStatus =
+  | 'ok'
+  | 'corrupt'
+  | 'md5_mismatch'
+  | 'truncated'
+  | 'no_md5_crc_ok';
+
 export interface ForensicsReport {
   verdict: 'Pass' | 'Fail' | 'Suspect';
   reason: string | null;
@@ -136,6 +143,32 @@ export interface ForensicsReport {
   upper_floor_db: number | null;
   spectrum_bins_db: number[];
   max_freq_hz: number;
+  integrity_status?: IntegrityStatus | null;
+  lufs?: number | null;
+  lra?: number | null;
+  true_peak_db?: number | null;
+  dr_score?: number | null;
+  clipping_detected?: boolean | null;
+  dc_offset?: number | null;
+  fake_24bit?: boolean | null;
+  upsampled?: boolean | null;
+  soft_high_end?: boolean | null;
+}
+
+export interface IntegritySweepStatus {
+  running: boolean;
+  cancelled: boolean;
+  total: number;
+  processed: number;
+  skipped: number;
+  ok_count: number;
+  no_md5_crc_ok_count: number;
+  corrupt_count: number;
+  md5_mismatch_count: number;
+  truncated_count: number;
+  current_file: string | null;
+  started_at: number | null;
+  finished_at: number | null;
 }
 
 export interface CatalogArtistResult {

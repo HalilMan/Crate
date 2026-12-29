@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS local_tracks (
     isrc TEXT,
     quality_tier TEXT NOT NULL DEFAULT 'unverified',
     audit_json TEXT,
+    first_64kb_hash TEXT,
+    integrity_status TEXT,
+    lufs REAL,
+    true_peak_db REAL,
+    dr_score REAL,
+    fake_24bit INTEGER NOT NULL DEFAULT 0,
+    upsampled INTEGER NOT NULL DEFAULT 0,
+    soft_high_end INTEGER NOT NULL DEFAULT 0,
+    audit_fingerprint_verified_at INTEGER,
     updated_at INTEGER NOT NULL
 );
 

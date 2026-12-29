@@ -932,6 +932,7 @@ mod tests {
             )),
             mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             library_watcher_tx,
+            integrity_sweep: Arc::new(crate::server::state::IntegritySweepState::default()),
         }
     }
 
@@ -1181,6 +1182,7 @@ mod tests {
             upper_floor_db: Some(-70.0),
             spectrum_bins_db: vec![],
             max_freq_hz: 48000.0,
+            ..Default::default()
         })
         .unwrap();
 
@@ -1380,6 +1382,7 @@ mod tests {
             upper_floor_db: None,
             spectrum_bins_db: vec![],
             max_freq_hz: 22050.0,
+            ..Default::default()
         };
         let ev = build_track_imported_event(
             "job-123",

@@ -3064,6 +3064,7 @@ mod tests {
             upper_floor_db: Some(-78.0),
             spectrum_bins_db: vec![-90.0; 128],
             max_freq_hz: 22_050.0,
+            ..Default::default()
         };
 
         // Smart mode + MD5 OK -> auto-imported with soft advisory note

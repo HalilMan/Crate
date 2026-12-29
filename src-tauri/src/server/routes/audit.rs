@@ -3,19 +3,24 @@ use crate::config::{
     slskd_staging_incomplete_dir, PublicSettings,
 };
 use crate::db::LocalTrack;
-use crate::forensics::audit_audio_file;
+use crate::forensics::{
+    audit_audio_file, compute_file_fingerprint, is_fingerprint_match, FileFingerprint,
+    ForensicsReport, VerdictKind,
+};
 use crate::library::scanner::scan_library;
 use crate::server::is_direct_local_request;
-use crate::server::state::{ApiError, AppState};
+use crate::server::state::{ApiError, AppState, IntegritySweepStatus};
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
+use chrono::Utc;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 #[derive(Serialize)]
 pub struct AuditSummary {
@@ -113,44 +118,155 @@ pub async fn get_audit_summary(State(st): State<AppState>) -> Result<Json<AuditS
     Ok(Json(summary))
 }
 
+struct CachedAuditRow {
+    file_path: String,
+    file_size: i64,
+    mtime: i64,
+    first_64kb_hash: Option<String>,
+    integrity_status: Option<String>,
+    audit_json: Option<String>,
+}
+
+fn persist_audit_report(
+    conn: &mut rusqlite::Connection,
+    track_id: i64,
+    fp: &FileFingerprint,
+    report: &ForensicsReport,
+) -> anyhow::Result<()> {
+    let tier = report.recommended_quality_tier();
+    let json_str = serde_json::to_string(report)?;
+    let now = Utc::now().timestamp();
+    conn.execute(
+        "UPDATE local_tracks SET
+            quality_tier = ?1,
+            audit_json = ?2,
+            first_64kb_hash = ?3,
+            integrity_status = ?4,
+            lufs = ?5,
+            true_peak_db = ?6,
+            dr_score = ?7,
+            fake_24bit = ?8,
+            upsampled = ?9,
+            soft_high_end = ?10,
+            audit_fingerprint_verified_at = ?11,
+            mtime = ?12,
+            file_size = ?13
+         WHERE id = ?14",
+        params![
+            tier,
+            json_str,
+            fp.first_64kb_hash,
+            report.integrity_status,
+            report.lufs.map(|v| v as f64),
+            report.true_peak_db.map(|v| v as f64),
+            report.dr_score.map(|v| v as f64),
+            if report.fake_24bit == Some(true) { 1i64 } else { 0i64 },
+            if report.upsampled == Some(true) { 1i64 } else { 0i64 },
+            if report.soft_high_end == Some(true) { 1i64 } else { 0i64 },
+            now,
+            fp.mtime,
+            fp.file_size,
+            track_id,
+        ],
+    )?;
+    Ok(())
+}
+
+fn try_cached_report(row: &CachedAuditRow, cur_fp: &FileFingerprint) -> Option<ForensicsReport> {
+    if row.integrity_status.is_none() {
+        return None;
+    }
+    if !is_fingerprint_match(
+        row.file_size,
+        row.mtime,
+        row.first_64kb_hash.as_deref(),
+        cur_fp,
+    ) {
+        return None;
+    }
+    row.audit_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<ForensicsReport>(raw).ok())
+}
+
+#[derive(Deserialize, Default)]
+pub struct AuditTrackQuery {
+    pub force: Option<bool>,
+}
+
 pub async fn audit_single_track(
     State(st): State<AppState>,
     Path(track_id): Path<i64>,
+    Query(q): Query<AuditTrackQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let file_path: String = st
+    let force = q.force.unwrap_or(false);
+    let cached: CachedAuditRow = st
         .db
         .run(move |conn| {
             Ok(conn.query_row(
-                "SELECT file_path FROM local_tracks WHERE id = ?1",
+                "SELECT file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
+                 FROM local_tracks WHERE id = ?1",
                 params![track_id],
-                |r| r.get(0),
+                |r| {
+                    Ok(CachedAuditRow {
+                        file_path: r.get(0)?,
+                        file_size: r.get(1)?,
+                        mtime: r.get(2)?,
+                        first_64kb_hash: r.get(3)?,
+                        integrity_status: r.get(4)?,
+                        audit_json: r.get(5)?,
+                    })
+                },
             )?)
         })
         .await?;
 
-    let report = tokio::task::spawn_blocking(move || audit_audio_file(&PathBuf::from(file_path)))
+    let fp_path = PathBuf::from(&cached.file_path);
+    let cur_fp = tokio::task::spawn_blocking(move || compute_file_fingerprint(&fp_path))
         .await??;
-    let tier = report.recommended_quality_tier().to_string();
-    let json_str = serde_json::to_string(&report)?;
+
+    if !force {
+        if let Some(report) = try_cached_report(&cached, &cur_fp) {
+            let track = st
+                .db
+                .run_read(move |conn| {
+                    let mut list = query_tracks(conn, &format!("t.id = {}", track_id))?;
+                    Ok(list.pop().ok_or_else(|| anyhow::anyhow!("Track missing"))?)
+                })
+                .await?;
+            return Ok(Json(serde_json::json!({
+                "track": track,
+                "report": report,
+                "skipped": true,
+            })));
+        }
+    }
+
+    let audit_path = PathBuf::from(&cached.file_path);
+    let report = tokio::task::spawn_blocking(move || audit_audio_file(&audit_path))
+        .await??;
+    let report_for_db = report.clone();
 
     let track = st
         .db
         .run(move |conn| {
-            conn.execute(
-                "UPDATE local_tracks SET quality_tier = ?1, audit_json = ?2 WHERE id = ?3",
-                params![tier, json_str, track_id],
-            )?;
+            persist_audit_report(conn, track_id, &cur_fp, &report_for_db)?;
             let mut list = query_tracks(conn, &format!("t.id = {}", track_id))?;
             Ok(list.pop().ok_or_else(|| anyhow::anyhow!("Track missing"))?)
         })
         .await?;
 
-    Ok(Json(serde_json::json!({ "track": track, "report": report })))
+    Ok(Json(serde_json::json!({
+        "track": track,
+        "report": report,
+        "skipped": false,
+    })))
 }
 
 #[derive(Deserialize)]
 pub struct BatchQuery {
     pub limit: Option<i64>,
+    pub force: Option<bool>,
 }
 
 pub async fn audit_batch_flacs(
@@ -158,41 +274,275 @@ pub async fn audit_batch_flacs(
     Query(q): Query<BatchQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let limit = q.limit.unwrap_or(25).clamp(1, 100);
-    let targets: Vec<(i64, String)> = st
+    let force = q.force.unwrap_or(false);
+    let targets: Vec<(i64, CachedAuditRow)> = st
         .db
         .run(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, file_path FROM local_tracks
+                "SELECT id, file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
+                 FROM local_tracks
                  WHERE codec = 'flac' AND quality_tier = 'unverified'
                  LIMIT ?1",
             )?;
-            let rows = stmt.query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = stmt.query_map(params![limit], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    CachedAuditRow {
+                        file_path: r.get(1)?,
+                        file_size: r.get(2)?,
+                        mtime: r.get(3)?,
+                        first_64kb_hash: r.get(4)?,
+                        integrity_status: r.get(5)?,
+                        audit_json: r.get(6)?,
+                    },
+                ))
+            })?;
             Ok(rows.flatten().collect())
         })
         .await?;
 
     let mut audited = 0usize;
-    for (id, fp) in targets {
+    let mut skipped = 0usize;
+    for (id, cached) in targets {
+        let fp_path = PathBuf::from(&cached.file_path);
+        let Ok(Ok(cur_fp)) =
+            tokio::task::spawn_blocking(move || compute_file_fingerprint(&fp_path)).await
+        else {
+            continue;
+        };
+        if !force && try_cached_report(&cached, &cur_fp).is_some() {
+            skipped += 1;
+            continue;
+        }
+        let audit_path = PathBuf::from(&cached.file_path);
         if let Ok(Ok(report)) =
-            tokio::task::spawn_blocking(move || audit_audio_file(&PathBuf::from(fp))).await
+            tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)).await
         {
-            let tier = report.recommended_quality_tier().to_string();
-            let json_str = serde_json::to_string(&report)?;
             let _ = st
                 .db
-                .run(move |conn| {
-                    conn.execute(
-                        "UPDATE local_tracks SET quality_tier = ?1, audit_json = ?2 WHERE id = ?3",
-                        params![tier, json_str, id],
-                    )?;
-                    Ok(())
-                })
+                .run(move |conn| persist_audit_report(conn, id, &cur_fp, &report))
                 .await;
             audited += 1;
         }
     }
 
-    Ok(Json(serde_json::json!({ "audited": audited })))
+    Ok(Json(serde_json::json!({ "audited": audited, "skipped": skipped })))
+}
+
+#[derive(Deserialize, Default)]
+pub struct IntegritySweepBody {
+    pub force: Option<bool>,
+}
+
+pub async fn get_integrity_sweep_status(
+    State(st): State<AppState>,
+) -> Json<IntegritySweepStatus> {
+    let snap = st.integrity_sweep.status.read().unwrap().clone();
+    Json(snap)
+}
+
+pub async fn cancel_integrity_sweep(
+    State(st): State<AppState>,
+) -> Json<serde_json::Value> {
+    st.integrity_sweep.cancel_requested.store(true, Ordering::SeqCst);
+    let snap = st.integrity_sweep.status.read().unwrap().clone();
+    Json(serde_json::json!({ "cancelling": snap.running, "status": snap }))
+}
+
+pub async fn start_integrity_sweep(
+    State(st): State<AppState>,
+    body: Option<Json<IntegritySweepBody>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let force = body.and_then(|b| b.force).unwrap_or(false);
+
+    if st
+        .integrity_sweep
+        .running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        let snap = st.integrity_sweep.status.read().unwrap().clone();
+        return Ok(Json(serde_json::json!({
+            "started": false,
+            "already_running": true,
+            "status": snap,
+        })));
+    }
+    st.integrity_sweep.cancel_requested.store(false, Ordering::SeqCst);
+
+    let targets: Vec<(i64, String, CachedAuditRow)> = st
+        .db
+        .run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, filename, file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
+                 FROM local_tracks
+                 WHERE LOWER(codec) IN ('flac', 'wav', 'alac', 'aiff')
+                 ORDER BY CASE WHEN LOWER(codec) = 'flac' THEN 0 ELSE 1 END, id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    CachedAuditRow {
+                        file_path: r.get(2)?,
+                        file_size: r.get(3)?,
+                        mtime: r.get(4)?,
+                        first_64kb_hash: r.get(5)?,
+                        integrity_status: r.get(6)?,
+                        audit_json: r.get(7)?,
+                    },
+                ))
+            })?;
+            Ok(rows.flatten().collect())
+        })
+        .await?;
+
+    let init_status = IntegritySweepStatus {
+        running: true,
+        cancelled: false,
+        total: targets.len(),
+        processed: 0,
+        skipped: 0,
+        ok_count: 0,
+        no_md5_crc_ok_count: 0,
+        corrupt_count: 0,
+        md5_mismatch_count: 0,
+        truncated_count: 0,
+        current_file: None,
+        started_at: Some(Utc::now().timestamp()),
+        finished_at: None,
+    };
+    {
+        let mut g = st.integrity_sweep.status.write().unwrap();
+        *g = init_status.clone();
+    }
+    let _ = st.events.send(serde_json::json!({
+        "type": "integrity_sweep_progress",
+        "data": init_status,
+    }));
+
+    let db = st.db.clone();
+    let sweep = st.integrity_sweep.clone();
+    let events = st.events.clone();
+
+    let mut status = init_status.clone();
+    tokio::spawn(async move {
+        for (idx, (id, filename, cached)) in targets.into_iter().enumerate() {
+            if sweep.cancel_requested.load(Ordering::SeqCst) {
+                status.cancelled = true;
+                break;
+            }
+            status.current_file = Some(filename);
+
+            let fp_path = PathBuf::from(&cached.file_path);
+            let fp_res = tokio::task::spawn_blocking(move || compute_file_fingerprint(&fp_path))
+                .await
+                .ok()
+                .and_then(|r| r.ok());
+
+            let Some(cur_fp) = fp_res else {
+                status.processed += 1;
+                status.corrupt_count += 1;
+                let report = ForensicsReport {
+                    verdict: VerdictKind::Fail,
+                    reason: Some("FILE_UNREADABLE: Could not read file for integrity sweep".to_string()),
+                    integrity_status: Some("corrupt".to_string()),
+                    ..Default::default()
+                };
+                let _ = db
+                    .run(move |conn| {
+                        let json_str = serde_json::to_string(&report)?;
+                        conn.execute(
+                            "UPDATE local_tracks SET quality_tier = 'suspect', integrity_status = 'corrupt', audit_json = ?1 WHERE id = ?2",
+                            params![json_str, id],
+                        )?;
+                        Ok(())
+                    })
+                    .await;
+                continue;
+            };
+
+            if !force {
+                if let Some(existing) = try_cached_report(&cached, &cur_fp) {
+                    status.processed += 1;
+                    status.skipped += 1;
+                    match existing.integrity_status.as_deref() {
+                        Some("ok") => status.ok_count += 1,
+                        Some("no_md5_crc_ok") => status.no_md5_crc_ok_count += 1,
+                        Some("md5_mismatch") => status.md5_mismatch_count += 1,
+                        Some("truncated") => status.truncated_count += 1,
+                        Some("corrupt") => status.corrupt_count += 1,
+                        _ => status.ok_count += 1,
+                    }
+                    if idx % 10 == 0 || status.processed == status.total {
+                        *sweep.status.write().unwrap() = status.clone();
+                        let _ = events.send(serde_json::json!({
+                            "type": "integrity_sweep_progress",
+                            "data": status,
+                        }));
+                    }
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+            }
+
+            let audit_path = PathBuf::from(&cached.file_path);
+            let report = match tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => ForensicsReport {
+                    verdict: VerdictKind::Fail,
+                    reason: Some(format!("CORRUPT_DECODE: {}", e)),
+                    integrity_status: Some("corrupt".to_string()),
+                    ..Default::default()
+                },
+                Err(e) => ForensicsReport {
+                    verdict: VerdictKind::Fail,
+                    reason: Some(format!("DECODE_PANIC: {}", e)),
+                    integrity_status: Some("corrupt".to_string()),
+                    ..Default::default()
+                },
+            };
+
+            match report.integrity_status.as_deref() {
+                Some("ok") => status.ok_count += 1,
+                Some("no_md5_crc_ok") => status.no_md5_crc_ok_count += 1,
+                Some("md5_mismatch") => status.md5_mismatch_count += 1,
+                Some("truncated") => status.truncated_count += 1,
+                Some("corrupt") => status.corrupt_count += 1,
+                _ => status.ok_count += 1,
+            }
+
+            let _ = db
+                .run(move |conn| persist_audit_report(conn, id, &cur_fp, &report))
+                .await;
+
+            status.processed += 1;
+            *sweep.status.write().unwrap() = status.clone();
+            let _ = events.send(serde_json::json!({
+                "type": "integrity_sweep_progress",
+                "data": status,
+            }));
+
+            // Low-priority pacing so playback & interactive search remain snappy
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        status.running = false;
+        status.current_file = None;
+        status.finished_at = Some(Utc::now().timestamp());
+        *sweep.status.write().unwrap() = status.clone();
+        sweep.running.store(false, Ordering::SeqCst);
+        let _ = events.send(serde_json::json!({
+            "type": "integrity_sweep_progress",
+            "data": status,
+        }));
+    });
+
+    Ok(Json(serde_json::json!({
+        "started": true,
+        "already_running": false,
+        "status": init_status,
+    })))
 }
 
 pub async fn get_settings(State(st): State<AppState>) -> Json<PublicSettings> {

@@ -517,6 +517,7 @@ mod tests {
             upper_floor_db: None,
             spectrum_bins_db: vec![],
             max_freq_hz: 22050.0,
+            ..Default::default()
         };
 
         let dest = tag_and_import_file(

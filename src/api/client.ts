@@ -21,6 +21,7 @@ import type {
   ExploreResponse,
   ForensicsReport,
   HomeRecommendationsResponse,
+  IntegritySweepStatus,
   JobCandidatesResponse,
   LibraryStats,
   LocalAlbum,
@@ -644,12 +645,33 @@ export const api = {
 
   // Audit
   getAuditSummary: () => apiFetch<AuditSummary>('/api/v1/audit/summary'),
-  auditLocalTrack: (trackId: number) =>
-    apiFetch<{ track: LocalTrack; report: ForensicsReport }>(`/api/v1/audit/track/${trackId}`, {
-      method: 'POST',
-    }),
-  auditBatchFlacs: (limit = 25) =>
-    apiFetch<{ audited: number }>(`/api/v1/audit/batch?limit=${limit}`, { method: 'POST' }),
+  auditLocalTrack: (trackId: number, force = false) =>
+    apiFetch<{ track: LocalTrack; report: ForensicsReport; skipped?: boolean }>(
+      `/api/v1/audit/track/${trackId}${force ? '?force=true' : ''}`,
+      {
+        method: 'POST',
+      },
+    ),
+  auditBatchFlacs: (limit = 25, force = false) =>
+    apiFetch<{ audited: number; skipped?: number }>(
+      `/api/v1/audit/batch?limit=${limit}${force ? '&force=true' : ''}`,
+      { method: 'POST' },
+    ),
+  getIntegritySweepStatus: () =>
+    apiFetch<IntegritySweepStatus>('/api/v1/audit/integrity-sweep'),
+  startIntegritySweep: (force = false) =>
+    apiFetch<{ started: boolean; already_running: boolean; status: IntegritySweepStatus }>(
+      '/api/v1/audit/integrity-sweep',
+      {
+        method: 'POST',
+        body: JSON.stringify({ force }),
+      },
+    ),
+  cancelIntegritySweep: () =>
+    apiFetch<{ cancelling: boolean; status: IntegritySweepStatus }>(
+      '/api/v1/audit/integrity-sweep/cancel',
+      { method: 'POST' },
+    ),
 
   // Settings, Remote Pairing & UI
   getHealth: () =>

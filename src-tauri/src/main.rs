@@ -311,6 +311,7 @@ fn main() {
         )),
         mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         library_watcher_tx,
+        integrity_sweep: Arc::new(crate::server::state::IntegritySweepState::default()),
     };
 
     if is_headless {

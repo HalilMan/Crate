@@ -318,9 +318,23 @@ export function MasteringCertificateModal() {
               </p>
             </Card>
             <Card radius="lg" padding="sm" surface="surface-1">
-              <p className="pd-caption text-[var(--pd-ink-3)]">MD5 / 24-bit LSB</p>
+              <p className="pd-caption text-[var(--pd-ink-3)]">Integrity / LSB</p>
               <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
-                {report.md5_valid === null ? 'N/A' : report.md5_valid ? 'MD5 OK' : 'MD5 Fail'}
+                {report.integrity_status === 'md5_mismatch'
+                  ? 'MD5 Mismatch'
+                  : report.integrity_status === 'corrupt'
+                    ? 'Corrupt CRC'
+                    : report.integrity_status === 'truncated'
+                      ? 'Truncated'
+                      : report.integrity_status === 'no_md5_crc_ok'
+                        ? 'CRC OK (No MD5)'
+                        : report.md5_valid === null
+                          ? report.integrity_status === 'ok'
+                            ? 'Decode OK'
+                            : 'N/A'
+                          : report.md5_valid
+                            ? 'MD5 OK'
+                            : 'MD5 Fail'}
                 {report.zero_padded_ratio !== null
                   ? ` · ${(report.zero_padded_ratio * 100).toFixed(1)}% Z`
                   : ''}
@@ -334,10 +348,66 @@ export function MasteringCertificateModal() {
             </Card>
           </div>
 
+          {(report.lufs != null ||
+            report.true_peak_db != null ||
+            report.dr_score != null ||
+            report.fake_24bit ||
+            report.upsampled ||
+            report.soft_high_end) && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <Card radius="lg" padding="sm" surface="surface-1">
+                <p className="pd-caption text-[var(--pd-ink-3)]">Loudness</p>
+                <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
+                  {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '—'}
+                </p>
+              </Card>
+              <Card radius="lg" padding="sm" surface="surface-1">
+                <p className="pd-caption text-[var(--pd-ink-3)]">True Peak</p>
+                <p
+                  className={`pd-body-sm pd-tabular mt-0.5 font-semibold ${
+                    report.clipping_detected ? 'text-[var(--pd-warn)]' : 'text-[var(--pd-ink-1)]'
+                  }`}
+                >
+                  {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '—'}
+                  {report.clipping_detected ? ' · Clip' : ''}
+                </p>
+              </Card>
+              <Card radius="lg" padding="sm" surface="surface-1">
+                <p className="pd-caption text-[var(--pd-ink-3)]">Dynamic Range</p>
+                <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
+                  {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '—'}
+                  {report.lra != null ? ` · LRA ${report.lra.toFixed(1)}` : ''}
+                </p>
+              </Card>
+              <Card radius="lg" padding="sm" surface="surface-1">
+                <p className="pd-caption text-[var(--pd-ink-3)]">Audit Notes</p>
+                <p className="pd-body-sm mt-0.5 font-semibold text-[var(--pd-ink-1)]">
+                  {report.fake_24bit
+                    ? 'Fake 24-bit'
+                    : report.upsampled
+                      ? 'Upsampled'
+                      : report.soft_high_end
+                        ? 'Soft High End'
+                        : report.clipping_detected
+                          ? 'Intersample Clip'
+                          : 'Clean Master'}
+                </p>
+              </Card>
+            </div>
+          )}
+
           {report.reason && (
             <Card radius="lg" padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-1)]">
-                <span className="font-semibold text-[var(--pd-warn)]">Note: </span>
+                <span
+                  className={
+                    report.verdict === 'Pass'
+                      ? 'font-semibold text-[var(--pd-ok)]'
+                      : 'font-semibold text-[var(--pd-warn)]'
+                  }
+                >
+                  Note:{' '}
+                </span>
                 {report.reason}
               </p>
             </Card>

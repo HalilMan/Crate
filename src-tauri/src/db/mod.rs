@@ -24,6 +24,15 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE download_jobs ADD COLUMN explicit_pick INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE local_albums ADD COLUMN album_artist TEXT",
         "ALTER TABLE local_albums ADD COLUMN group_key TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN first_64kb_hash TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN integrity_status TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN lufs REAL",
+        "ALTER TABLE local_tracks ADD COLUMN true_peak_db REAL",
+        "ALTER TABLE local_tracks ADD COLUMN dr_score REAL",
+        "ALTER TABLE local_tracks ADD COLUMN fake_24bit INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE local_tracks ADD COLUMN upsampled INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE local_tracks ADD COLUMN soft_high_end INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE local_tracks ADD COLUMN audit_fingerprint_verified_at INTEGER",
     ];
     for sql in alters {
         if let Err(e) = conn.execute(sql, []) {

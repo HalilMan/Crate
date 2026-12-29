@@ -606,6 +606,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/audit/summary", get(routes::audit::get_audit_summary))
         .route("/api/v1/audit/track/{id}", post(routes::audit::audit_single_track))
         .route("/api/v1/audit/batch", post(routes::audit::audit_batch_flacs))
+        .route(
+            "/api/v1/audit/integrity-sweep",
+            get(routes::audit::get_integrity_sweep_status)
+                .post(routes::audit::start_integrity_sweep),
+        )
+        .route(
+            "/api/v1/audit/integrity-sweep/cancel",
+            post(routes::audit::cancel_integrity_sweep),
+        )
         .route("/api/v1/settings", get(routes::audit::get_settings))
         .route("/api/v1/settings", patch(routes::audit::update_settings))
         .route("/api/v1/system/pick-folder", post(routes::audit::pick_library_folder))
@@ -658,6 +667,7 @@ mod tests {
             )),
             mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             library_watcher_tx,
+            integrity_sweep: Arc::new(state::IntegritySweepState::default()),
         }
     }
 
