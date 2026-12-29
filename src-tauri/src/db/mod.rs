@@ -27,6 +27,7 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE download_jobs ADD COLUMN explicit_pick INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE local_albums ADD COLUMN album_artist TEXT",
         "ALTER TABLE local_albums ADD COLUMN group_key TEXT",
+        "ALTER TABLE local_albums ADD COLUMN release_date TEXT",
         "ALTER TABLE local_tracks ADD COLUMN first_64kb_hash TEXT",
         "ALTER TABLE local_tracks ADD COLUMN integrity_status TEXT",
         "ALTER TABLE local_tracks ADD COLUMN lufs REAL",
@@ -49,6 +50,18 @@ fn run_migrations(conn: &Connection) -> Result<()> {
     }
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_local_albums_group_key ON local_albums(group_key)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_local_tracks_mtime_id ON local_tracks(mtime, id)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_local_tracks_title_id ON local_tracks(LOWER(title), id)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_local_tracks_duration_id ON local_tracks(duration_ms, id)",
         [],
     )?;
     conn.execute_batch(
@@ -276,6 +289,8 @@ pub struct LocalAlbum {
     pub catalog_id: Option<String>,
     pub release_type: String,
     pub release_year: Option<i64>,
+    #[serde(default)]
+    pub release_date: Option<String>,
     pub expected_tracks: Option<i64>,
     pub owned_tracks: i64,
     pub cover_path: Option<String>,
@@ -304,6 +319,8 @@ pub struct LocalAlbumSummary {
     pub catalog_id: Option<String>,
     pub release_type: String,
     pub release_year: Option<i64>,
+    #[serde(default)]
+    pub release_date: Option<String>,
     pub expected_tracks: Option<i64>,
     pub owned_tracks: i64,
     pub effective_owned_tracks: i64,

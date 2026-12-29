@@ -3814,11 +3814,15 @@ for (const spec of DATA.shelfSpecs) {
     catalog_id: meta.deezerId,
     release_type: 'album',
     release_year: meta.releaseYear,
+    release_date: meta.releaseDate || null,
     expected_tracks: meta.nbTracks,
     owned_tracks: ownedList.length,
     effective_owned_tracks: ownedList.length,
     paired_album_ids: [],
-    cover_path: `${folderPath}/cover.jpg`,
+    cover_path:
+      spec.key === 'Miles Davis :: Kind of Blue' || spec.key === 'Nujabes :: Modal Soul'
+        ? null
+        : `${folderPath}/cover.jpg`,
     cover_url: meta.cover,
     auto_fill: true,
     artist_is_local_only: false,
@@ -3877,6 +3881,67 @@ for (const spec of DATA.shelfSpecs) {
 }
 
 // Only incomplete owned record in missingGroups so Highlights showcases OK Computer cleanly (no duplicate Kid A card)
+
+// Add realistic sibling edition albums for Edition Stacking verification in Showcase Mock
+for (const [baseKey, editionTitle, extraTrackTitles] of [
+  [
+    'Daft Punk :: Random Access Memories',
+    'Random Access Memories (10th Anniversary Edition)',
+    ['Horizon Ouverture', 'GLBTM (Studio Outtakes)', 'Infinity Repeating (2013 Demo)'],
+  ],
+  [
+    'Tame Impala :: Currents',
+    'Currents (Expanded Edition)',
+    ['List of People (To Try and Forget About)', 'Powerlines', 'Taxi’s Here'],
+  ],
+]) {
+  const base = albumByKey.get(baseKey);
+  if (!base) continue;
+  const artist = localArtists.find((a) => a.id === base.artist_id);
+  const edId = nextAlbumId++;
+  const edFolder = `${LIBRARY_ROOT}/${base.artist_name}/${editionTitle}`;
+  const edTracks = extraTrackTitles.map((tt, idx) => {
+    const tr = {
+      id: nextTrackId++,
+      album_id: edId,
+      artist_id: base.artist_id,
+      artist_name: base.artist_name,
+      album_title: editionTitle,
+      file_path: `${edFolder}/${String(idx + 1).padStart(2, '0')} - ${tt}.flac`,
+      filename: `${String(idx + 1).padStart(2, '0')} - ${tt}.flac`,
+      file_size: 42_000_000,
+      codec: 'flac',
+      bit_depth: 24,
+      sample_rate: 96000,
+      bitrate_kbps: 2800,
+      duration_ms: 240_000 + idx * 31_000,
+      title: tt,
+      track_number: idx + 1,
+      disc_number: 1,
+      isrc: null,
+      quality_tier: 'hires_verified',
+      audit_json: JSON.stringify(REPORT_HIRES_PASS),
+    };
+    localTracks.push(tr);
+    trackById.set(tr.id, tr);
+    if (artist) artist.track_count += 1;
+    return tr;
+  });
+  const edAlbum = {
+    ...base,
+    id: edId,
+    folder_path: edFolder,
+    title: editionTitle,
+    owned_tracks: edTracks.length,
+    effective_owned_tracks: edTracks.length,
+    expected_tracks: edTracks.length,
+    latest_mtime: base.latest_mtime + 120,
+    cover_path: `${edFolder}/cover.jpg`,
+  };
+  localAlbums.push(edAlbum);
+  albumById.set(edId, edAlbum);
+  if (artist) artist.album_count += 1;
+}
 
 
 // In-memory mutable settings
@@ -4543,6 +4608,158 @@ const server = http.createServer(async (req, res) => {
     }
     const tracks = localTracks.filter((t) => t.album_id === id);
     return sendJson(req, res, 200, { album, tracks });
+  }
+  if (path === '/api/v1/library/tracks/page' && req.method === 'GET') {
+    const sort = (parsed.searchParams.get('sort') || 'recent').toLowerCase();
+    const dir = (parsed.searchParams.get('dir') || (sort === 'recent' ? 'desc' : 'asc')).toLowerCase();
+    const limit = Math.max(1, Math.min(250, Number(parsed.searchParams.get('limit') || 100)));
+    const q = (parsed.searchParams.get('q') || '').trim().toLowerCase();
+    const missingCover = parsed.searchParams.get('missing_cover') === 'true';
+    const yearMin = parsed.searchParams.get('year_min') ? Number(parsed.searchParams.get('year_min')) : null;
+    const yearMax = parsed.searchParams.get('year_max') ? Number(parsed.searchParams.get('year_max')) : null;
+    const cursorRaw = parsed.searchParams.get('cursor');
+
+    let rows = localTracks.map((t) => {
+      const alb = albumById.get(t.album_id);
+      return {
+        track: t,
+        mtime: alb ? alb.latest_mtime + t.id : t.id,
+        hasLocalCover: Boolean(alb?.cover_path),
+        releaseYear: alb?.release_year ?? null,
+      };
+    });
+    if (q) {
+      rows = rows.filter(
+        ({ track: t }) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist_name.toLowerCase().includes(q) ||
+          t.album_title.toLowerCase().includes(q),
+      );
+    }
+    if (missingCover) {
+      rows = rows.filter((r) => !r.hasLocalCover);
+    }
+    if (yearMin != null && Number.isFinite(yearMin)) {
+      rows = rows.filter((r) => r.releaseYear != null && r.releaseYear >= yearMin);
+    }
+    if (yearMax != null && Number.isFinite(yearMax)) {
+      rows = rows.filter((r) => r.releaseYear != null && r.releaseYear <= yearMax);
+    }
+    const valOf = (r) => {
+      if (sort === 'title') return r.track.title.toLowerCase();
+      if (sort === 'artist') return r.track.artist_name.toLowerCase();
+      if (sort === 'album') return r.track.album_title.toLowerCase();
+      if (sort === 'duration') return r.track.duration_ms ?? 0;
+      return r.mtime;
+    };
+    rows.sort((a, b) => {
+      const va = valOf(a);
+      const vb = valOf(b);
+      const cmp =
+        typeof va === 'number' && typeof vb === 'number'
+          ? va - vb
+          : String(va).localeCompare(String(vb));
+      const d = cmp !== 0 ? cmp : a.track.id - b.track.id;
+      return dir === 'asc' ? d : -d;
+    });
+    const totalCount = rows.length;
+    if (cursorRaw) {
+      try {
+        const cur = JSON.parse(Buffer.from(cursorRaw, 'hex').toString('utf8'));
+        if (cur && cur.sort === sort && cur.dir === dir) {
+          rows = rows.filter((r) => {
+            const v = valOf(r);
+            const cv = cur.v;
+            const cmp =
+              typeof v === 'number' && typeof cv === 'number'
+                ? v - cv
+                : String(v).localeCompare(String(cv));
+            if (dir === 'asc') {
+              return cmp > 0 || (cmp === 0 && r.track.id > cur.id);
+            }
+            return cmp < 0 || (cmp === 0 && r.track.id < cur.id);
+          });
+        }
+      } catch {
+        // ignore invalid cursor
+      }
+    }
+    const hasMore = rows.length > limit;
+    const pageRows = rows.slice(0, limit);
+    let nextCursor = null;
+    if (hasMore && pageRows.length > 0) {
+      const last = pageRows[pageRows.length - 1];
+      nextCursor = Buffer.from(
+        JSON.stringify({ sort, dir, v: valOf(last), id: last.track.id }),
+        'utf8',
+      ).toString('hex');
+    }
+    return sendJson(req, res, 200, {
+      items: pageRows.map((r) => r.track),
+      next_cursor: nextCursor,
+      total_count: totalCount,
+    });
+  }
+  if (path === '/api/v1/library/shelves' && req.method === 'GET') {
+    const today = new Date();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const thisYear = today.getFullYear();
+    const otdCandidates = [
+      albumByKey.get('Daft Punk :: Discovery'),
+      albumByKey.get('Tame Impala :: Currents'),
+    ].filter(Boolean);
+    const onThisDay = otdCandidates.map((alb, idx) => {
+      const yr = idx === 0 ? thisYear - 20 : thisYear - 10;
+      const yearsAgo = thisYear - yr;
+      return {
+        album_id: alb.id,
+        artist_id: alb.artist_id,
+        title: alb.title,
+        artist_name: alb.artist_name,
+        release_date: `${yr}-${mm}-${dd}`,
+        release_year: yr,
+        years_ago: yearsAgo,
+        exact_match: true,
+        is_milestone: yearsAgo % 5 === 0,
+        cover_path: alb.cover_path,
+        cover_url: alb.cover_url,
+        owned_tracks: alb.owned_tracks,
+      };
+    });
+    const rfCandidates = [
+      albumByKey.get('Fleetwood Mac :: Rumours'),
+      albumByKey.get('Sade :: Love Deluxe'),
+    ].filter(Boolean);
+    const recentlyForgotten = rfCandidates.map((alb, idx) => {
+      const sample = localTracks.find((t) => t.album_id === alb.id) || null;
+      const days = 215 + idx * 48;
+      return {
+        album_id: alb.id,
+        artist_id: alb.artist_id,
+        title: alb.title,
+        artist_name: alb.artist_name,
+        cover_path: alb.cover_path,
+        cover_url: alb.cover_url,
+        release_year: alb.release_year,
+        play_count: 14 - idx * 5,
+        last_played_at: Math.floor(Date.now() / 1000) - days * 86400,
+        days_since_played: days,
+        sample_track_id: sample ? sample.id : null,
+        sample_track_title: sample ? sample.title : null,
+      };
+    });
+    const missingCoverIds = localAlbums
+      .filter((a) => !a.cover_path)
+      .map((a) => a.id);
+    return sendJson(req, res, 200, {
+      on_this_day: onThisDay,
+      recently_forgotten: recentlyForgotten,
+      missing_covers: {
+        count: missingCoverIds.length,
+        album_ids: missingCoverIds,
+      },
+    });
   }
   if (path === '/api/v1/library/tracks') {
     const q = (parsed.searchParams.get('q') || '').trim().toLowerCase();

@@ -9,7 +9,7 @@ import {
 
 export const UI_ZOOM_STEPS = [90, 100, 110, 120, 130] as const;
 export type UiZoom = (typeof UI_ZOOM_STEPS)[number];
-export type ShelfViewMode = 'albums' | 'artists';
+export type ShelfViewMode = 'albums' | 'artists' | 'songs';
 export type CardSize = 'compact' | 'comfortable' | 'large';
 export type SettingsTab =
   | 'appearance'
@@ -165,6 +165,7 @@ interface PersistedUiPrefs {
   libraryAlbumSort: PersistedAlbumSort;
   mobileAlbumSort: PersistedMobileAlbumSort;
   libraryArtistSort: PersistedArtistSort;
+  stackEditions: boolean;
   wantedSort: PersistedWantedSort;
   wantedCompactGrouped: boolean;
   wantedCollapsedGroups: string[];
@@ -213,6 +214,7 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   libraryAlbumSort: 'recent',
   mobileAlbumSort: 'recent',
   libraryArtistSort: 'name',
+  stackEditions: true,
   wantedSort: 'fewest',
   wantedCompactGrouped: false,
   wantedCollapsedGroups: [],
@@ -312,7 +314,9 @@ function readStoredPrefs(): PersistedUiPrefs {
       ? (parsed.uiZoom as UiZoom)
       : DEFAULT_PREFS.uiZoom;
     const defaultShelfView: ShelfViewMode =
-      parsed.defaultShelfView === 'artists' || parsed.defaultShelfView === 'albums'
+      parsed.defaultShelfView === 'artists' ||
+      parsed.defaultShelfView === 'albums' ||
+      parsed.defaultShelfView === 'songs'
         ? parsed.defaultShelfView
         : DEFAULT_PREFS.defaultShelfView;
     const libraryLayout: CollectionLayout =
@@ -468,6 +472,10 @@ function readStoredPrefs(): PersistedUiPrefs {
         parsed.libraryArtistSort === 'tracks'
           ? parsed.libraryArtistSort
           : DEFAULT_PREFS.libraryArtistSort,
+      stackEditions:
+        typeof parsed.stackEditions === 'boolean'
+          ? parsed.stackEditions
+          : DEFAULT_PREFS.stackEditions,
       wantedSort:
         parsed.wantedSort === 'fewest' ||
         parsed.wantedSort === 'most' ||
@@ -676,6 +684,7 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setLibraryAlbumSort: (s: PersistedAlbumSort) => void;
   setMobileAlbumSort: (s: PersistedMobileAlbumSort) => void;
   setLibraryArtistSort: (s: PersistedArtistSort) => void;
+  setStackEditions: (v: boolean) => void;
   setWantedSort: (s: PersistedWantedSort) => void;
   setWantedCompactGrouped: (v: boolean) => void;
   toggleWantedGroupCollapsed: (key: string) => void;
@@ -742,6 +751,7 @@ function persistUpdate(
     libraryAlbumSort: patch.libraryAlbumSort ?? cur.libraryAlbumSort,
     mobileAlbumSort: patch.mobileAlbumSort ?? cur.mobileAlbumSort,
     libraryArtistSort: patch.libraryArtistSort ?? cur.libraryArtistSort,
+    stackEditions: patch.stackEditions ?? cur.stackEditions,
     wantedSort: patch.wantedSort ?? cur.wantedSort,
     wantedCompactGrouped: patch.wantedCompactGrouped ?? cur.wantedCompactGrouped,
     wantedCollapsedGroups: patch.wantedCollapsedGroups ?? cur.wantedCollapsedGroups,
@@ -914,6 +924,7 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   setLibraryAlbumSort: (libraryAlbumSort) => persistUpdate(set, get, { libraryAlbumSort }),
   setMobileAlbumSort: (mobileAlbumSort) => persistUpdate(set, get, { mobileAlbumSort }),
   setLibraryArtistSort: (libraryArtistSort) => persistUpdate(set, get, { libraryArtistSort }),
+  setStackEditions: (stackEditions) => persistUpdate(set, get, { stackEditions }),
   setWantedSort: (wantedSort) => persistUpdate(set, get, { wantedSort }),
   setWantedCompactGrouped: (wantedCompactGrouped) =>
     persistUpdate(set, get, { wantedCompactGrouped }),

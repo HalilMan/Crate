@@ -14,6 +14,7 @@ import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../compo
 import { formatAudioSpec } from '../components/QualityBadge';
 import { useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { findEditionSiblings } from '../lib/editionStacking';
 import { useLiveMedia } from '../lib/liveMedia';
 import {
   canonicalReleaseTitle,
@@ -259,6 +260,17 @@ export function MobileAlbumView({
     staleTime: 2 * 60 * 1000,
     retry: 1,
   });
+
+  const { data: allLocalAlbums = [] } = useQuery({
+    queryKey: ['library', 'albums', 'recent'],
+    queryFn: () => api.getAlbums({ sort: 'recent' }),
+    enabled: !!localAlbumId && isOnline,
+  });
+
+  const editionSiblings = useMemo(
+    () => (localAlbumId ? findEditionSiblings(allLocalAlbums, localAlbumId) : null),
+    [allLocalAlbums, localAlbumId],
+  );
 
   const resolvedProvider =
     mode === 'catalog' || mode === 'offline'
@@ -1130,6 +1142,48 @@ export function MobileAlbumView({
         />
       ) : (
         <section className="space-y-3">
+          {editionSiblings && onOpenLocalAlbum && (
+            <div
+              className="flex flex-wrap items-center gap-2"
+              data-testid="mobile-album-edition-switcher"
+            >
+              {editionSiblings.editions.map((ed) => {
+                const active = ed.id === localAlbumId;
+                const label = editionSiblings.editionLabels[ed.id] ?? 'Standard';
+                return (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (active) return;
+                      onOpenLocalAlbum(ed.id, {
+                        title: ed.title,
+                        artistName: ed.artist_name,
+                        coverUrl:
+                          mediaUrl(`/api/v1/artwork/album/${ed.id}?size=320`) ?? ed.cover_url,
+                        year: ed.release_year ? String(ed.release_year) : null,
+                        releaseType: ed.release_type,
+                        trackCount: ed.expected_tracks ?? ed.effective_owned_tracks,
+                      });
+                    }}
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-1)',
+                      border: active
+                        ? '1px solid color-mix(in srgb, var(--pd-accent) 45%, transparent)'
+                        : '1px solid var(--pd-hairline)',
+                      color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                    }}
+                    className="pd-press pd-body-sm pd-tabular inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap px-3.5 font-medium transition-colors"
+                  >
+                    <Icon name="layers" size={16} filled={active} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {catTracks.length === 0 &&
             !catalogQuery.isLoading &&
             isOnline &&

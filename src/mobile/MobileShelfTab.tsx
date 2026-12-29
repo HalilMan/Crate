@@ -2,9 +2,16 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { buildStackedAlbums, type StackedAlbumEntry } from '../lib/editionStacking';
 import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
-import type { LocalAlbumSummary, LocalArtist, LocalTrack } from '../api/types';
+import type {
+  LibraryTrackSort,
+  LocalAlbumSummary,
+  LocalArtist,
+  LocalTrack,
+  SortDirection,
+} from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
 import {
@@ -19,12 +26,15 @@ import {
   type OfflineShelfSnapshot,
 } from '../state/offlineShelfCache';
 import { useUiPrefsStore } from '../state/uiPrefs';
+import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
+import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
 import { IntegritySweepProgressBar, useIntegritySweep } from '../components/IntegritySweepBar';
 import {
   UnifiedAlbumGroup,
   type UnifiedAlbumGroupRowItem,
 } from '../components/UnifiedAlbumGroup';
+import { VirtualizedLibrarySongs } from '../components/VirtualizedLibrarySongs';
 import {
   Badge,
   Button,
@@ -43,7 +53,7 @@ import { MobileActionSheet, type MobileActionSheetItem, type MobileCertPayload }
 import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { usePullToRefresh } from './usePullToRefresh';
 
-export type MobileShelfSub = 'albums' | 'artists' | 'wanted' | 'lab';
+export type MobileShelfSub = 'albums' | 'artists' | 'songs' | 'wanted' | 'lab';
 
 type AlbumFilter = 'all' | 'incomplete' | 'complete' | 'lossy' | 'hires';
 type ArtistFilter = 'all' | 'following' | 'unfollowed';
@@ -147,6 +157,8 @@ export function MobileShelfTab({
   const setLibraryLayout = useUiPrefsStore((s) => s.setLibraryLayout);
   const albumSort = useUiPrefsStore((s) => s.mobileAlbumSort);
   const setAlbumSort = useUiPrefsStore((s) => s.setMobileAlbumSort);
+  const stackEditions = useUiPrefsStore((s) => s.stackEditions);
+  const setStackEditions = useUiPrefsStore((s) => s.setStackEditions);
   const artistSort = useUiPrefsStore((s) => s.libraryArtistSort);
   const setArtistSort = useUiPrefsStore((s) => s.setLibraryArtistSort);
   const wantedSort = useUiPrefsStore((s) => s.wantedSort);
@@ -177,6 +189,10 @@ export function MobileShelfTab({
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [albumFilter, setAlbumFilter] = useState<AlbumFilter>('all');
   const [artistFilter, setArtistFilter] = useState<ArtistFilter>('all');
+  const [missingCoverOnly, setMissingCoverOnly] = useState(false);
+  const [songSort, setSongSort] = useState<LibraryTrackSort>('recent');
+  const [songDir, setSongDir] = useState<SortDirection>('desc');
+  const [editionPickerStack, setEditionPickerStack] = useState<StackedAlbumEntry | null>(null);
   const [labActionTarget, setLabActionTarget] = useState<MasteringIssueItem | null>(null);
   const [bestAvailableSheetOpen, setBestAvailableSheetOpen] = useState(false);
   const integritySweep = useIntegritySweep(isOnline && sub === 'lab');
@@ -232,6 +248,12 @@ export function MobileShelfTab({
     enabled: isOnline && (sub === 'artists' || sub === 'albums'),
   });
 
+  const { data: shelvesData } = useQuery({
+    queryKey: ['library', 'shelves'],
+    queryFn: api.getLibraryShelves,
+    enabled: isOnline && (sub === 'albums' || sub === 'songs'),
+  });
+
   const albums = albumsData ?? EMPTY_ALBUMS;
   const artists = artistsData ?? EMPTY_ARTISTS;
 
@@ -281,6 +303,7 @@ export function MobileShelfTab({
   const handleRefresh = () => {
     if (sub === 'albums') return refetchAlbums();
     if (sub === 'artists') return refetchArtists();
+    if (sub === 'songs') return qc.invalidateQueries({ queryKey: ['library', 'tracks-page'] });
     if (sub === 'wanted') return scanMissingMut.mutateAsync();
     return refetchAudit();
   };
@@ -289,6 +312,17 @@ export function MobileShelfTab({
 
   const effectiveAlbums = isOnline ? albums : (offlineSnap?.albums ?? []);
   const effectiveArtists = isOnline ? artists : (offlineSnap?.artists ?? []);
+  const missingCoverIdSet = useMemo(
+    () => new Set(shelvesData?.missing_covers.album_ids ?? []),
+    [shelvesData],
+  );
+  const missingCoverCount = shelvesData?.missing_covers.count ?? 0;
+
+  useEffect(() => {
+    if (missingCoverOnly && missingCoverCount === 0) {
+      setMissingCoverOnly(false);
+    }
+  }, [missingCoverOnly, missingCoverCount]);
 
   const q = filter.trim().toLowerCase();
 
@@ -300,6 +334,12 @@ export function MobileShelfTab({
         !(a.artist_name ?? '').toLowerCase().includes(q)
       ) {
         return false;
+      }
+      if (missingCoverOnly) {
+        const isMissing = missingCoverIdSet.size > 0
+          ? missingCoverIdSet.has(a.id)
+          : !a.cover_path?.trim();
+        if (!isMissing) return false;
       }
       const total = a.expected_tracks ?? 0;
       const incomplete = !a.artist_is_local_only && total > 0 && a.effective_owned_tracks < total;
@@ -329,7 +369,16 @@ export function MobileShelfTab({
       return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
     });
     return sorted;
-  }, [effectiveAlbums, q, albumFilter, albumSort]);
+  }, [effectiveAlbums, q, albumFilter, albumSort, missingCoverOnly, missingCoverIdSet]);
+
+  const stackedAlbums = useMemo(
+    () => buildStackedAlbums(filteredAlbums, stackEditions),
+    [filteredAlbums, stackEditions],
+  );
+  const stackedGroupCount = useMemo(
+    () => buildStackedAlbums(effectiveAlbums, true).filter((e) => e.editions.length > 1).length,
+    [effectiveAlbums],
+  );
 
   const filteredArtists = useMemo(() => {
     const base = effectiveArtists.filter((a) => {
@@ -421,8 +470,9 @@ export function MobileShelfTab({
   }, [q, artistFilter, artistSort, sub]);
 
   const hasActiveFilter =
-    (sub === 'albums' && (albumSort !== 'recent' || albumFilter !== 'all')) ||
+    (sub === 'albums' && (albumSort !== 'recent' || albumFilter !== 'all' || missingCoverOnly)) ||
     (sub === 'artists' && (artistSort !== 'name' || artistFilter !== 'all')) ||
+    (sub === 'songs' && (songSort !== 'recent' || songDir !== 'desc' || missingCoverOnly)) ||
     (sub === 'wanted' && wantedSort !== 'fewest') ||
     (sub === 'lab' && labSort !== 'artist');
 
@@ -430,9 +480,14 @@ export function MobileShelfTab({
     if (sub === 'albums') {
       setAlbumSort('recent');
       setAlbumFilter('all');
+      setMissingCoverOnly(false);
     } else if (sub === 'artists') {
       setArtistSort('name');
       setArtistFilter('all');
+    } else if (sub === 'songs') {
+      setSongSort('recent');
+      setSongDir('desc');
+      setMissingCoverOnly(false);
     } else if (sub === 'wanted') {
       setWantedSort('fewest');
     } else {
@@ -505,17 +560,18 @@ export function MobileShelfTab({
       <PullToRefreshIndicator state={ptr} />
       <div className="space-y-4">
 
-      {/* Uniform 44px controls — all 4 tabs fit inside 360px with zero scroll or truncation */}
+      {/* Uniform 44px controls — all 5 tabs fit inside 360px with zero scroll or truncation */}
       <div className="space-y-2.5">
         <Segmented<MobileShelfSub>
           size="lg"
           fullWidth
           value={sub}
           onChange={onChangeSub}
-          className="[&>button]:px-1.5 [&>button]:text-[12.5px]"
+          className="[&>button]:px-1 [&>button]:text-[11.5px]"
           options={[
             { value: 'albums', label: 'Albums' },
             { value: 'artists', label: 'Artists' },
+            { value: 'songs', label: 'Songs' },
             { value: 'wanted', label: 'Wanted' },
             { value: 'lab', label: 'Mastering' },
           ]}
@@ -607,193 +663,328 @@ export function MobileShelfTab({
         </Card>
       )}
 
-      {!isOnline && (sub === 'wanted' || sub === 'lab') ? (
+      {!isOnline && (sub === 'wanted' || sub === 'lab' || sub === 'songs') ? (
         <Card radius="lg" padding="lg" className="pd-body-sm text-center text-[var(--pd-ink-2)]">
-          Wanted &amp; Mastering require your PC online. Browse cached Albums &amp; Artists or use
-          Search to queue offline.
+          Songs, Wanted &amp; Mastering require your PC online. Browse cached Albums &amp; Artists
+          or use Search to queue offline.
         </Card>
       ) : (
-        sub === 'albums' &&
-        (albumsFetching && effectiveAlbums.length === 0 ? (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="space-y-2">
-                <Skeleton className="aspect-square w-full" radius="md" />
-                <Skeleton className="h-3.5 w-3/4" radius="sm" />
-                <Skeleton className="h-3 w-1/2" radius="sm" />
+        sub === 'albums' && (
+          <div className="space-y-4">
+            {isOnline && (
+              <LibraryDynamicShelves
+                mobile
+                shelves={shelvesData}
+                onOpenLocalAlbum={onOpenLocalAlbum}
+              />
+            )}
+
+            {(missingCoverCount > 0 || stackedGroupCount > 0) && (
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterChip
+                  active={stackEditions}
+                  label={
+                    stackedGroupCount > 0
+                      ? `Stack Editions (${stackedGroupCount})`
+                      : 'Stack Editions'
+                  }
+                  onClick={() => setStackEditions(!stackEditions)}
+                />
+                {missingCoverCount > 0 && (
+                  <FilterChip
+                    active={missingCoverOnly}
+                    label={`Missing Covers (${missingCoverCount})`}
+                    onClick={() => setMissingCoverOnly((v) => !v)}
+                  />
+                )}
               </div>
-            ))}
-          </div>
-        ) : filteredAlbums.length === 0 ? (
-          <EmptyState
-            icon="album"
-            title="No albums found"
-            description={
-              q || albumFilter !== 'all'
-                ? 'Try clearing your search or filter.'
-                : 'Your library albums will appear here.'
-            }
-          />
-        ) : libraryLayout === 'list' ? (
-          <div className="space-y-3">
-          <div className="divide-y divide-[var(--pd-hairline)]">
-            {filteredAlbums.slice(0, albumLimit).map((alb) => {
-              const total = alb.expected_tracks ?? 0;
-              const incomplete =
-                !alb.artist_is_local_only && total > 0 && alb.effective_owned_tracks < total;
-              return (
-                <button
-                  key={alb.id}
-                  type="button"
-                  disabled={!isOnline}
-                  {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
-                  onClick={() => {
-                    if (isOnline) {
-                      onOpenLocalAlbum(alb.id, {
-                        title: alb.title,
-                        artistName: alb.artist_name,
-                        coverUrl:
-                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
-                        year: alb.release_year ? String(alb.release_year) : null,
-                        releaseType: alb.release_type,
-                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
-                      });
-                    }
-                  }}
-                  className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
-                >
-                  <CoverImage
-                    src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=160`)}
-                    fallbackSrc={alb.cover_url}
-                    alt={alb.title}
-                    radius="sm"
-                    className="aspect-square h-12 w-12 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                      {alb.title}
-                    </p>
-                    <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                      {[alb.artist_name, alb.release_year ? String(alb.release_year) : null]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
+            )}
+
+            {albumsFetching && effectiveAlbums.length === 0 ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="space-y-2">
+                    <Skeleton className="aspect-square w-full" radius="md" />
+                    <Skeleton className="h-3.5 w-3/4" radius="sm" />
+                    <Skeleton className="h-3 w-1/2" radius="sm" />
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {(alb.mp3_count ?? 0) > 0 ? (
-                      <Badge tone="warn">Upgrade</Badge>
-                    ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
-                      <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
-                        {alb.quality_summary || alb.primary_codec.toUpperCase()}
-                      </Badge>
-                    ) : null}
-                    {incomplete ? (
-                      <Badge tone="accent">
-                        {alb.effective_owned_tracks}/{total}
-                      </Badge>
-                    ) : (
-                      <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
-                        {alb.effective_owned_tracks}t
-                      </span>
-                    )}
-                    <Icon name="chevron_right" size={18} className="text-[var(--pd-ink-3)]" />
-                  </div>
-                </button>
-              );
-            })}
+                ))}
+              </div>
+            ) : stackedAlbums.length === 0 ? (
+              <EmptyState
+                icon="album"
+                title="No albums found"
+                description={
+                  q || albumFilter !== 'all' || missingCoverOnly
+                    ? 'Try clearing your search or filter.'
+                    : 'Your library albums will appear here.'
+                }
+              />
+            ) : libraryLayout === 'list' ? (
+              <div className="space-y-3">
+                <div className="divide-y divide-[var(--pd-hairline)]">
+                  {stackedAlbums.slice(0, albumLimit).map((entry) => {
+                    const alb = entry.primary;
+                    const isStacked = entry.editions.length > 1;
+                    const total = alb.expected_tracks ?? 0;
+                    const incomplete =
+                      !alb.artist_is_local_only &&
+                      total > 0 &&
+                      alb.effective_owned_tracks < total;
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        disabled={!isOnline}
+                        {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
+                        onClick={() => {
+                          if (!isOnline) return;
+                          if (isStacked) {
+                            setEditionPickerStack(entry);
+                            return;
+                          }
+                          onOpenLocalAlbum(alb.id, {
+                            title: alb.title,
+                            artistName: alb.artist_name,
+                            coverUrl:
+                              mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ??
+                              alb.cover_url,
+                            year: alb.release_year ? String(alb.release_year) : null,
+                            releaseType: alb.release_type,
+                            trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                          });
+                        }}
+                        className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left disabled:opacity-90"
+                      >
+                        <div className="relative h-12 w-12 shrink-0">
+                          {isStacked && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                borderRadius: 'var(--r-sm)',
+                                backgroundColor: 'var(--pd-surface-3)',
+                                border: '1px solid var(--pd-hairline-strong)',
+                              }}
+                              className="pointer-events-none absolute -top-1 left-1 right-1 h-2"
+                            />
+                          )}
+                          <CoverImage
+                            src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=160`)}
+                            fallbackSrc={alb.cover_url}
+                            alt={entry.displayTitle}
+                            radius="sm"
+                            className="relative aspect-square h-12 w-12 shrink-0"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                            {entry.displayTitle}
+                          </p>
+                          <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                            {[
+                              alb.artist_name,
+                              alb.release_year ? String(alb.release_year) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isStacked ? (
+                            <Badge tone="neutral">{entry.editions.length} ed.</Badge>
+                          ) : (alb.mp3_count ?? 0) > 0 ? (
+                            <Badge tone="warn">Upgrade</Badge>
+                          ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
+                            <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
+                              {alb.quality_summary || alb.primary_codec.toUpperCase()}
+                            </Badge>
+                          ) : null}
+                          {incomplete ? (
+                            <Badge tone="accent">
+                              {alb.effective_owned_tracks}/{total}
+                            </Badge>
+                          ) : (
+                            <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
+                              {alb.effective_owned_tracks}t
+                            </span>
+                          )}
+                          <Icon name="chevron_right" size={18} className="text-[var(--pd-ink-3)]" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <ProgressiveSentinel
+                  hasMore={stackedAlbums.length > albumLimit}
+                  remaining={stackedAlbums.length - albumLimit}
+                  onLoadMore={() => setAlbumLimit((n) => n + 60)}
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                  {stackedAlbums.slice(0, albumLimit).map((entry) => {
+                    const alb = entry.primary;
+                    const isStacked = entry.editions.length > 1;
+                    const total = alb.expected_tracks ?? 0;
+                    const pct =
+                      total > 0
+                        ? Math.min(100, Math.round((alb.effective_owned_tracks / total) * 100))
+                        : 100;
+                    const incomplete =
+                      !alb.artist_is_local_only &&
+                      total > 0 &&
+                      alb.effective_owned_tracks < total;
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        disabled={!isOnline}
+                        {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
+                        onClick={() => {
+                          if (!isOnline) return;
+                          if (isStacked) {
+                            setEditionPickerStack(entry);
+                            return;
+                          }
+                          onOpenLocalAlbum(alb.id, {
+                            title: alb.title,
+                            artistName: alb.artist_name,
+                            coverUrl:
+                              mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ??
+                              alb.cover_url,
+                            year: alb.release_year ? String(alb.release_year) : null,
+                            releaseType: alb.release_type,
+                            trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                          });
+                        }}
+                        className="pd-press min-w-0 text-left disabled:opacity-90"
+                      >
+                        <div className={`relative w-full ${isStacked ? 'pt-2' : ''}`}>
+                          {isStacked && (
+                            <>
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  borderRadius: 'var(--r-sm)',
+                                  backgroundColor: 'var(--pd-surface-3)',
+                                  border: '1px solid var(--pd-hairline)',
+                                }}
+                                className="pointer-events-none absolute inset-x-3.5 top-0 h-3 opacity-60"
+                              />
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  borderRadius: 'var(--r-sm)',
+                                  backgroundColor: 'var(--pd-surface-3)',
+                                  border: '1px solid var(--pd-hairline-strong)',
+                                }}
+                                className="pointer-events-none absolute inset-x-1.5 top-1 h-3 opacity-90"
+                              />
+                            </>
+                          )}
+                          <div className="relative">
+                            <CoverImage
+                              src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                              fallbackSrc={alb.cover_url}
+                              alt={entry.displayTitle}
+                              radius="md"
+                              className="aspect-square w-full"
+                            />
+                            {isStacked && (
+                              <span
+                                data-testid="stacked-edition-pill"
+                                aria-label={`${entry.editions.length} editions`}
+                                style={{
+                                  borderRadius: 'var(--r-pill)',
+                                  backgroundColor: 'rgba(12, 12, 15, 0.78)',
+                                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                                  color: '#f7f7f8',
+                                }}
+                                className="pd-micro pd-tabular pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 px-2 py-0.5 font-medium backdrop-blur-sm"
+                              >
+                                <Icon name="layers" size={13} />
+                                <span>{entry.editions.length}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
+                          {entry.displayTitle}
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {alb.artist_name}
+                        </p>
+                        {incomplete ? (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--pd-accent)] transition-[width] duration-200"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="pd-micro pd-tabular text-[var(--pd-ink-2)]">
+                              {alb.effective_owned_tracks}/{total}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 flex items-center justify-between gap-1.5">
+                            <p className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
+                              {alb.effective_owned_tracks}{' '}
+                              {alb.effective_owned_tracks === 1 ? 'track' : 'tracks'}
+                            </p>
+                            {entry.anyUpgradeable ? (
+                              <Badge tone="warn">Upgrade</Badge>
+                            ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
+                              <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
+                                {alb.quality_summary || alb.primary_codec.toUpperCase()}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        )}
+                        {incomplete && entry.anyUpgradeable && (
+                          <div className="mt-1">
+                            <Badge tone="warn">Upgrade</Badge>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <ProgressiveSentinel
+                  hasMore={stackedAlbums.length > albumLimit}
+                  remaining={stackedAlbums.length - albumLimit}
+                  onLoadMore={() => setAlbumLimit((n) => n + 60)}
+                />
+              </div>
+            )}
           </div>
-          <ProgressiveSentinel
-            hasMore={filteredAlbums.length > albumLimit}
-            remaining={filteredAlbums.length - albumLimit}
-            onLoadMore={() => setAlbumLimit((n) => n + 60)}
+        )
+      )}
+
+      {isOnline && sub === 'songs' && (
+        <div className="space-y-3">
+          {missingCoverCount > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <FilterChip
+                active={missingCoverOnly}
+                label={`Missing Covers (${missingCoverCount})`}
+                onClick={() => setMissingCoverOnly((v) => !v)}
+              />
+            </div>
+          )}
+          <VirtualizedLibrarySongs
+            mobile
+            scrollRef={scrollRef}
+            sort={songSort}
+            dir={songDir}
+            searchQuery={filter}
+            missingCoverOnly={missingCoverOnly}
+            onOpenLocalAlbum={(id) => onOpenLocalAlbum(id)}
+            onOpenLocalArtist={(id) => onOpenLocalArtist(id)}
+            onInspectTrackMobile={(tr) => void openMasteringCert(tr)}
           />
-          </div>
-        ) : (
-          <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-            {filteredAlbums.slice(0, albumLimit).map((alb) => {
-              const total = alb.expected_tracks ?? 0;
-              const pct =
-                total > 0
-                  ? Math.min(100, Math.round((alb.effective_owned_tracks / total) * 100))
-                  : 100;
-              const incomplete =
-                !alb.artist_is_local_only && total > 0 && alb.effective_owned_tracks < total;
-              return (
-                <button
-                  key={alb.id}
-                  type="button"
-                  disabled={!isOnline}
-                  {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
-                  onClick={() => {
-                    if (isOnline) {
-                      onOpenLocalAlbum(alb.id, {
-                        title: alb.title,
-                        artistName: alb.artist_name,
-                        coverUrl:
-                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
-                        year: alb.release_year ? String(alb.release_year) : null,
-                        releaseType: alb.release_type,
-                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
-                      });
-                    }
-                  }}
-                  className="pd-press min-w-0 text-left disabled:opacity-90"
-                >
-                  <CoverImage
-                    src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                    fallbackSrc={alb.cover_url}
-                    alt={alb.title}
-                    radius="md"
-                    className="aspect-square w-full"
-                  />
-                  <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                    {alb.title}
-                  </p>
-                  <p className="pd-caption truncate text-[var(--pd-ink-2)]">{alb.artist_name}</p>
-                  {incomplete ? (
-                    <div className="mt-1.5 flex items-center gap-2">
-                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--pd-accent)] transition-[width] duration-200"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <span className="pd-micro pd-tabular text-[var(--pd-ink-2)]">
-                        {alb.effective_owned_tracks}/{total}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="mt-0.5 flex items-center justify-between gap-1.5">
-                      <p className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
-                        {alb.effective_owned_tracks}{' '}
-                        {alb.effective_owned_tracks === 1 ? 'track' : 'tracks'}
-                      </p>
-                      {(alb.mp3_count ?? 0) > 0 ? (
-                        <Badge tone="warn">Upgrade</Badge>
-                      ) : studioTelemetry && (alb.quality_summary || alb.primary_codec) ? (
-                        <Badge tone={(alb.hires_count ?? 0) > 0 ? 'hires' : 'ok'}>
-                          {alb.quality_summary || alb.primary_codec.toUpperCase()}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  )}
-                  {incomplete && (alb.mp3_count ?? 0) > 0 && (
-                    <div className="mt-1">
-                      <Badge tone="warn">Upgrade</Badge>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <ProgressiveSentinel
-            hasMore={filteredAlbums.length > albumLimit}
-            remaining={filteredAlbums.length - albumLimit}
-            onLoadMore={() => setAlbumLimit((n) => n + 60)}
-          />
-          </div>
-        ))
+        </div>
       )}
 
       {isOnline || (sub !== 'wanted' && sub !== 'lab')
@@ -1447,9 +1638,11 @@ export function MobileShelfTab({
             ? 'Library Albums'
             : sub === 'artists'
               ? 'Library Artists'
-              : sub === 'wanted'
-                ? 'Wanted Releases'
-                : 'Mastering'
+              : sub === 'songs'
+                ? 'Library Songs'
+                : sub === 'wanted'
+                  ? 'Wanted Releases'
+                  : 'Mastering'
         }
       >
         <div className="space-y-5">
@@ -1495,8 +1688,84 @@ export function MobileShelfTab({
                       onClick={() => setAlbumFilter(opt.value)}
                     />
                   ))}
+                  {missingCoverCount > 0 && (
+                    <FilterChip
+                      active={missingCoverOnly}
+                      label={`Missing Covers (${missingCoverCount})`}
+                      onClick={() => setMissingCoverOnly((v) => !v)}
+                    />
+                  )}
                 </div>
               </div>
+
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Display</p>
+                <div className="flex flex-wrap gap-2">
+                  <FilterChip
+                    active={stackEditions}
+                    label="Stack Editions"
+                    onClick={() => setStackEditions(!stackEditions)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {sub === 'songs' && (
+            <>
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Sort By</p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { value: 'recent' as LibraryTrackSort, label: 'Recently Added' },
+                      { value: 'title' as LibraryTrackSort, label: 'Title (A–Z)' },
+                      { value: 'artist' as LibraryTrackSort, label: 'Artist (A–Z)' },
+                      { value: 'album' as LibraryTrackSort, label: 'Album (A–Z)' },
+                      { value: 'duration' as LibraryTrackSort, label: 'Duration' },
+                    ] as const
+                  ).map((opt) => (
+                    <FilterChip
+                      key={opt.value}
+                      active={songSort === opt.value}
+                      label={opt.label}
+                      onClick={() => {
+                        setSongSort(opt.value);
+                        setSongDir(opt.value === 'recent' ? 'desc' : 'asc');
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Direction</p>
+                <div className="flex flex-wrap gap-2">
+                  <FilterChip
+                    active={songDir === 'asc'}
+                    label="Ascending"
+                    onClick={() => setSongDir('asc')}
+                  />
+                  <FilterChip
+                    active={songDir === 'desc'}
+                    label="Descending"
+                    onClick={() => setSongDir('desc')}
+                  />
+                </div>
+              </div>
+
+              {missingCoverCount > 0 && (
+                <div className="space-y-2">
+                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Filter</p>
+                  <div className="flex flex-wrap gap-2">
+                    <FilterChip
+                      active={missingCoverOnly}
+                      label={`Missing Covers (${missingCoverCount})`}
+                      onClick={() => setMissingCoverOnly((v) => !v)}
+                    />
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -1711,6 +1980,13 @@ export function MobileShelfTab({
           </div>
         )}
       </MobileSheet>
+
+      <EditionPickerOverlay
+        mobile
+        stack={editionPickerStack}
+        onClose={() => setEditionPickerStack(null)}
+        onSelectEdition={(alb, seed) => onOpenLocalAlbum(alb.id, seed)}
+      />
 
       <MobileActionSheet
         open={labActionTarget !== null}

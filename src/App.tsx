@@ -271,7 +271,9 @@ function parseHashToView(rawHash: string): ViewState {
     const params = queryPart ? new URLSearchParams(queryPart) : null;
     const rawView = params?.get('view');
     const collectionView: ShelfViewMode | undefined =
-      rawView === 'artists' || rawView === 'albums' ? rawView : undefined;
+      rawView === 'artists' || rawView === 'albums' || rawView === 'songs'
+        ? rawView
+        : undefined;
     if (sub === 'wanted' || sub === 'lab' || sub === 'collection') {
       return normalizeView({ tab: 'shelf', sub, collectionView });
     }
@@ -1132,6 +1134,7 @@ function Shell() {
               )}
               {view.tab === 'shelf' && (
                 <ShelfPage
+                  scrollRef={mainRef}
                   subTab={view.sub}
                   collectionView={view.collectionView}
                   albumSort={view.albumSort}
@@ -1266,6 +1269,7 @@ function Shell() {
                   mode="local"
                   localAlbumId={view.id}
                   seed={view.seed}
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
                   onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                   onOpenCatalogArtist={(provider, id, seed) =>
                     pushView({ tab: 'artist_catalog', provider, id, seed })

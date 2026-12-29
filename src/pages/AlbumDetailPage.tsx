@@ -8,6 +8,7 @@ import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../compo
 import { parseTrackArtistCredits } from '../lib/artistCredits';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { findEditionSiblings } from '../lib/editionStacking';
 import { useLiveMedia } from '../lib/liveMedia';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import {
@@ -88,6 +89,7 @@ export function AlbumDetailPage({
   catalogProvider,
   catalogId,
   seed,
+  onOpenLocalAlbum,
   onOpenLocalArtist,
   onOpenCatalogArtist,
   onOpenArtistName,
@@ -97,6 +99,7 @@ export function AlbumDetailPage({
   catalogProvider?: string;
   catalogId?: string;
   seed?: AlbumDetailSeed;
+  onOpenLocalAlbum?: (albumId: number, seed?: AlbumDetailSeed) => void;
   onOpenLocalArtist?: (artistId: number, seed?: ArtistDetailSeed) => void;
   onOpenCatalogArtist?: (provider: string, id: string, seed?: ArtistDetailSeed) => void;
   onOpenArtistName?: (name: string) => void;
@@ -118,6 +121,15 @@ export function AlbumDetailPage({
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const { data: jobs = [] } = useLiveDownloadJobs();
+  const { data: allLocalAlbums = [] } = useQuery({
+    queryKey: ['library', 'albums', 'recent'],
+    queryFn: () => api.getAlbums({ sort: 'recent' }),
+    enabled: Boolean(localAlbumId),
+  });
+  const editionSiblings = useMemo(
+    () => (localAlbumId ? findEditionSiblings(allLocalAlbums, localAlbumId) : null),
+    [allLocalAlbums, localAlbumId],
+  );
   const enqueueMut = useEnqueueDownloads();
 
   const { data: settings } = useQuery({
@@ -750,6 +762,55 @@ export function AlbumDetailPage({
           </div>
         </div>
       </div>
+
+      {/* Inline Edition Switcher Pill when multiple editions exist in the library */}
+      {editionSiblings && onOpenLocalAlbum && (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          data-testid="album-edition-switcher"
+        >
+          <span className="pd-caption inline-flex items-center gap-1.5 text-[var(--pd-ink-3)]">
+            <Icon name="layers" size={16} />
+            Editions:
+          </span>
+          {editionSiblings.editions.map((ed) => {
+            const active = ed.id === localAlbumId;
+            const label = editionSiblings.editionLabels[ed.id] ?? 'Standard';
+            return (
+              <button
+                key={ed.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  if (active) return;
+                  onOpenLocalAlbum(ed.id, {
+                    title: ed.title,
+                    artistName: ed.artist_name,
+                    coverUrl:
+                      mediaUrl(`/api/v1/artwork/album/${ed.id}?size=320`) ?? ed.cover_url,
+                    year: ed.release_year ? String(ed.release_year) : null,
+                    releaseType: ed.release_type,
+                    trackCount: ed.expected_tracks ?? ed.effective_owned_tracks,
+                  });
+                }}
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                  border: active
+                    ? '1px solid color-mix(in srgb, var(--pd-accent) 45%, transparent)'
+                    : '1px solid var(--pd-hairline)',
+                  color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+              >
+                <span>{label}</span>
+                <span className="opacity-70">{ed.owned_tracks}t</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Inline Catalog Fallback / Retry Banner when tracks are missing or catalog failed */}
       {isInitialLoading && hasSeedHero && (

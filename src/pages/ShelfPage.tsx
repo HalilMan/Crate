@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import { buildStackedAlbums, type StackedAlbumEntry } from '../lib/editionStacking';
 import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
-import type { LocalTrack, MissingTrackItem } from '../api/types';
+import type { LibraryTrackSort, LocalTrack, MissingTrackItem, SortDirection } from '../api/types';
+import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
+import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { LiveCardCover } from '../components/LiveCardCover';
+import { VirtualizedLibrarySongs } from '../components/VirtualizedLibrarySongs';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
@@ -103,6 +107,7 @@ function formatReleaseType(raw?: string | null): string {
 }
 
 export function ShelfPage({
+  scrollRef,
   subTab,
   collectionView: controlledCollectionView,
   albumSort: controlledAlbumSort,
@@ -114,6 +119,7 @@ export function ShelfPage({
   onOpenCatalogAlbum,
   onOpenLocalArtist,
 }: {
+  scrollRef?: RefObject<HTMLElement | null>;
   subTab: 'collection' | 'wanted' | 'lab';
   collectionView?: ShelfViewMode;
   albumSort?: AlbumSortMode;
@@ -152,6 +158,8 @@ export function ShelfPage({
     setLibraryLayout,
     libraryAlbumSort,
     setLibraryAlbumSort,
+    stackEditions,
+    setStackEditions,
     masteringCompactGrouped: labCompactGrouped,
     setMasteringCompactGrouped: setLabCompactGrouped,
     masteringFilter: labFilter,
@@ -212,6 +220,11 @@ export function ShelfPage({
   const [diagCopied, setDiagCopied] = useState(false);
   const [confirmApproveSuspectOpen, setConfirmApproveSuspectOpen] = useState(false);
   const [bestAvailableModalOpen, setBestAvailableModalOpen] = useState(false);
+  const [missingCoverOnly, setMissingCoverOnly] = useState(false);
+  const [songSort, setSongSort] = useState<LibraryTrackSort>('recent');
+  const [songDir, setSongDir] = useState<SortDirection>('desc');
+  const [songsTotalCount, setSongsTotalCount] = useState<number | null>(null);
+  const [editionPickerStack, setEditionPickerStack] = useState<StackedAlbumEntry | null>(null);
   const integritySweep = useIntegritySweep(subTab === 'lab');
   const unlockBestMut = useMutation({
     mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
@@ -249,6 +262,16 @@ export function ShelfPage({
   const { data: artists = [], isLoading: artistsLoading } = useQuery({
     queryKey: ['library', 'artists', ''],
     queryFn: () => api.getArtists(),
+  });
+  const { data: libraryStats } = useQuery({
+    queryKey: ['library', 'stats'],
+    queryFn: api.getLibraryStats,
+    enabled: subTab === 'collection',
+  });
+  const { data: shelvesData } = useQuery({
+    queryKey: ['library', 'shelves'],
+    queryFn: api.getLibraryShelves,
+    enabled: subTab === 'collection',
   });
   const { data: missingData, isLoading: missingLoading } = useQuery({
     queryKey: ['missing', 'summary'],
@@ -368,11 +391,29 @@ export function ShelfPage({
     return s;
   }, [missingData]);
 
+  const missingCoverIdSet = useMemo(
+    () => new Set(shelvesData?.missing_covers.album_ids ?? []),
+    [shelvesData],
+  );
+  const missingCoverCount = shelvesData?.missing_covers.count ?? 0;
+
+  useEffect(() => {
+    if (missingCoverOnly && missingCoverCount === 0) {
+      setMissingCoverOnly(false);
+    }
+  }, [missingCoverOnly, missingCoverCount]);
+
   const filteredAlbums = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return albums.filter((al) => {
       if (q && !al.title.toLowerCase().includes(q) && !al.artist_name.toLowerCase().includes(q)) {
         return false;
+      }
+      if (missingCoverOnly) {
+        const isMissing = missingCoverIdSet.size > 0
+          ? missingCoverIdSet.has(al.id)
+          : !al.cover_path?.trim();
+        if (!isMissing) return false;
       }
       if (collectionScope === 'following') return al.artist_track_discography;
       if (collectionScope === 'ignored') return al.artist_is_local_only;
@@ -386,7 +427,17 @@ export function ShelfPage({
       }
       return true;
     });
-  }, [albums, searchText, collectionScope, incompleteAlbumIds]);
+  }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverOnly, missingCoverIdSet]);
+
+  const stackedAlbums = useMemo(
+    () => buildStackedAlbums(filteredAlbums, stackEditions),
+    [filteredAlbums, stackEditions],
+  );
+  const stackedGroupCount = useMemo(
+    () => buildStackedAlbums(albums, true).filter((e) => e.editions.length > 1).length,
+    [albums],
+  );
+  const displayedSongBadge = songsTotalCount ?? libraryStats?.total_tracks;
 
   const filteredArtists = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -506,7 +557,7 @@ export function ShelfPage({
           }
         : {
             title: 'Library',
-            subtitle: 'Your local albums and artists.',
+            subtitle: 'Your local albums, artists, and songs.',
           };
 
   return (
@@ -674,6 +725,12 @@ export function ShelfPage({
       {/* TAB 1: COLLECTION */}
       {subTab === 'collection' && (
         <div className="space-y-5">
+          {/* Dynamic Library Shelves (On This Day, Recently Forgotten) — rendered ONLY when populated */}
+          <LibraryDynamicShelves
+            shelves={shelvesData}
+            onOpenLocalAlbum={onOpenLocalAlbum}
+          />
+
           {/* Uniform 38px (md) Toolbar — clean fit at 900px without orphan wrapping */}
           <div className="flex flex-wrap items-center gap-2">
             <Segmented<ShelfViewMode>
@@ -681,24 +738,27 @@ export function ShelfPage({
               value={collectionView}
               onChange={setCollectionView}
               options={[
-                { value: 'albums', label: 'Albums', badge: albums.length },
+                { value: 'albums', label: 'Albums', badge: stackEditions ? stackedAlbums.length : albums.length },
                 { value: 'artists', label: 'Artists', badge: artists.length },
+                { value: 'songs', label: 'Songs', badge: displayedSongBadge },
               ]}
             />
 
-            <Select<CollectionFilter>
-              size="md"
-              value={collectionScope}
-              onChange={setCollectionScope}
-              aria-label="Filter collection scope"
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'incomplete', label: 'Incomplete' },
-                { value: 'following', label: 'Following' },
-                { value: 'upgradeable', label: 'Upgradeable' },
-                { value: 'ignored', label: 'Ignored' },
-              ]}
-            />
+            {collectionView !== 'songs' && (
+              <Select<CollectionFilter>
+                size="md"
+                value={collectionScope}
+                onChange={setCollectionScope}
+                aria-label="Filter collection scope"
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'incomplete', label: 'Incomplete' },
+                  { value: 'following', label: 'Following' },
+                  { value: 'upgradeable', label: 'Upgradeable' },
+                  { value: 'ignored', label: 'Ignored' },
+                ]}
+              />
+            )}
 
             {collectionView === 'albums' && (
               <Select<AlbumSortMode>
@@ -715,28 +775,62 @@ export function ShelfPage({
               />
             )}
 
-            <div className="min-w-[152px] flex-1">
+            {collectionView === 'songs' && (
+              <>
+                <Select<LibraryTrackSort>
+                  size="md"
+                  value={songSort}
+                  onChange={(nextSort) => {
+                    setSongSort(nextSort);
+                    setSongDir(nextSort === 'recent' ? 'desc' : 'asc');
+                  }}
+                  aria-label="Sort songs"
+                  options={[
+                    { value: 'recent', label: 'Recently Added' },
+                    { value: 'title', label: 'Title' },
+                    { value: 'artist', label: 'Artist' },
+                    { value: 'album', label: 'Album' },
+                    { value: 'duration', label: 'Duration' },
+                  ]}
+                />
+                <IconButton
+                  size="md"
+                  variant="secondary"
+                  icon={songDir === 'asc' ? 'arrow_upward' : 'arrow_downward'}
+                  label={songDir === 'asc' ? 'Ascending order — click to reverse' : 'Descending order — click to reverse'}
+                  onClick={() => setSongDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                />
+              </>
+            )}
+
+            <div className="min-w-[140px] flex-1">
               <SearchInput
                 size="md"
                 data-crate-search="true"
                 value={searchText}
                 onValueChange={setSearchText}
                 placeholder={
-                  collectionView === 'albums' ? 'Filter albums...' : 'Filter artists...'
+                  collectionView === 'albums'
+                    ? 'Filter albums...'
+                    : collectionView === 'songs'
+                      ? 'Filter songs...'
+                      : 'Filter artists...'
                 }
               />
             </div>
 
-            <Segmented<CollectionLayout>
-              size="md"
-              value={libraryLayout}
-              onChange={setLibraryLayout}
-              aria-label="Library layout"
-              options={[
-                { value: 'grid', icon: 'grid_view', tooltip: 'Grid view', ariaLabel: 'Grid view' },
-                { value: 'list', icon: 'view_list', tooltip: 'List view', ariaLabel: 'List view' },
-              ]}
-            />
+            {collectionView !== 'songs' && (
+              <Segmented<CollectionLayout>
+                size="md"
+                value={libraryLayout}
+                onChange={setLibraryLayout}
+                aria-label="Library layout"
+                options={[
+                  { value: 'grid', icon: 'grid_view', tooltip: 'Grid view', ariaLabel: 'Grid view' },
+                  { value: 'list', icon: 'view_list', tooltip: 'List view', ariaLabel: 'List view' },
+                ]}
+              />
+            )}
 
             <IconButton
               size="md"
@@ -749,8 +843,70 @@ export function ShelfPage({
             />
           </div>
 
+          {/* Quiet Filter & Stacking Chips Row (Albums & Songs) */}
+          {(collectionView === 'albums' || (collectionView === 'songs' && missingCoverCount > 0)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {collectionView === 'albums' && (
+                <button
+                  type="button"
+                  aria-pressed={stackEditions}
+                  onClick={() => setStackEditions(!stackEditions)}
+                  style={{
+                    height: 'var(--pd-h-sm)',
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: stackEditions ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                    border: stackEditions
+                      ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                      : '1px solid var(--pd-hairline)',
+                    color: stackEditions ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                  }}
+                  className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+                >
+                  <Icon name="layers" size={16} filled={stackEditions} />
+                  <span>
+                    Stack Editions{stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}
+                  </span>
+                </button>
+              )}
+
+              {missingCoverCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={missingCoverOnly}
+                  onClick={() => setMissingCoverOnly((v) => !v)}
+                  style={{
+                    height: 'var(--pd-h-sm)',
+                    borderRadius: 'var(--r-pill)',
+                    backgroundColor: missingCoverOnly
+                      ? 'var(--pd-accent-soft)'
+                      : 'var(--pd-surface-2)',
+                    border: missingCoverOnly
+                      ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                      : '1px solid var(--pd-hairline)',
+                    color: missingCoverOnly ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                  }}
+                  className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+                >
+                  <Icon name="hide_image" size={16} filled={missingCoverOnly} />
+                  <span>Missing Covers ({missingCoverCount})</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div key={collectionView} className="pd-view-enter">
-          {collectionView === 'albums' ? (
+          {collectionView === 'songs' ? (
+            <VirtualizedLibrarySongs
+              scrollRef={scrollRef}
+              sort={songSort}
+              dir={songDir}
+              searchQuery={searchText}
+              missingCoverOnly={missingCoverOnly}
+              onOpenLocalAlbum={(id) => onOpenLocalAlbum(id)}
+              onOpenLocalArtist={(id) => onOpenLocalArtist(id)}
+              onTotalCountChange={setSongsTotalCount}
+            />
+          ) : collectionView === 'albums' ? (
             albumsLoading ? (
               <div className={`grid gap-4 ${gridClass}`}>
                 {Array.from({ length: 12 }).map((_, i) => (
@@ -761,19 +917,20 @@ export function ShelfPage({
                   </div>
                 ))}
               </div>
-            ) : filteredAlbums.length === 0 ? (
+            ) : stackedAlbums.length === 0 ? (
               <EmptyState
                 icon="album"
                 title="No albums match your filter"
                 description="Try clearing your search or switching the collection scope."
                 action={
-                  (searchText || collectionScope !== 'all') && (
+                  (searchText || collectionScope !== 'all' || missingCoverOnly) && (
                     <Button
                       size="sm"
                       variant="secondary"
                       onClick={() => {
                         setSearchText('');
                         setCollectionScope('all');
+                        setMissingCoverOnly(false);
                       }}
                     >
                       Reset Filters
@@ -784,32 +941,46 @@ export function ShelfPage({
             ) : libraryLayout === 'list' ? (
               <Card radius="xl" padding="none" className="overflow-hidden">
                 <div className="divide-y divide-[var(--pd-hairline)]">
-                  {filteredAlbums.map((alb) => {
+                  {stackedAlbums.map((entry) => {
+                    const alb = entry.primary;
+                    const isStacked = entry.editions.length > 1;
                     const total = alb.expected_tracks ?? 0;
-                    const missingCount =
-                      !alb.artist_is_local_only && total > alb.effective_owned_tracks
-                        ? total - alb.effective_owned_tracks
-                        : 0;
-                    const isLossy = alb.mp3_count > 0 && alb.flac_count === 0;
+                    const missingCount = entry.primaryMissingCount;
+                    const isLossy = entry.anyUpgradeable;
+
+                    const handleOpenEntry = () => {
+                      if (isStacked) {
+                        setEditionPickerStack(entry);
+                        return;
+                      }
+                      onOpenLocalAlbum(alb.id, {
+                        title: alb.title,
+                        artistName: alb.artist_name,
+                        coverUrl:
+                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                        year: alb.release_year ? String(alb.release_year) : null,
+                        releaseType: alb.release_type,
+                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                      });
+                    };
 
                     return (
                       <div
-                        key={alb.id}
-                        onClick={() =>
-                          onOpenLocalAlbum(alb.id, {
-                            title: alb.title,
-                            artistName: alb.artist_name,
-                            coverUrl:
-                              mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
-                            year: alb.release_year ? String(alb.release_year) : null,
-                            releaseType: alb.release_type,
-                            trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
-                          })
-                        }
+                        key={entry.key}
+                        onClick={handleOpenEntry}
                         onContextMenu={(e) =>
                           pdOpenCrateContextMenu(
                             e,
                             [
+                              ...(isStacked
+                                ? [
+                                    {
+                                      label: `Choose Edition (${entry.editions.length})`,
+                                      icon: 'layers',
+                                      onSelect: () => setEditionPickerStack(entry),
+                                    },
+                                  ]
+                                : []),
                               {
                                 label: 'Open Album',
                                 icon: 'album',
@@ -821,7 +992,7 @@ export function ShelfPage({
                                 icon: 'content_copy',
                                 onSelect: () =>
                                   void pdCopyTextWithToast(
-                                    `${alb.artist_name} — ${alb.title}`,
+                                    `${alb.artist_name} — ${entry.displayTitle}`,
                                     'Copied album title',
                                   ),
                               },
@@ -859,37 +1030,56 @@ export function ShelfPage({
                                   ]
                                 : []),
                             ],
-                            alb.title,
+                            entry.displayTitle,
                           )
                         }
                         className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
                       >
-                        <div
-                          style={{ borderRadius: 'var(--r-sm)' }}
-                          className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                        >
-                          <PdCoverImage
-                            src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                            fallbackSrc={alb.cover_url}
-                            alt={alb.title}
-                            radius="sm"
-                            className="h-full w-full object-cover"
-                          />
+                        <div className="relative h-10 w-10 shrink-0">
+                          {isStacked && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                borderRadius: 'var(--r-sm)',
+                                backgroundColor: 'var(--pd-surface-3)',
+                                border: '1px solid var(--pd-hairline-strong)',
+                              }}
+                              className="pointer-events-none absolute -top-1 left-1 right-1 h-2"
+                            />
+                          )}
+                          <div
+                            style={{ borderRadius: 'var(--r-sm)' }}
+                            className="relative h-10 w-10 overflow-hidden bg-[var(--pd-surface-3)]"
+                          >
+                            <PdCoverImage
+                              src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                              fallbackSrc={alb.cover_url}
+                              alt={entry.displayTitle}
+                              radius="sm"
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
                         </div>
 
                         <div className="min-w-0 flex-1">
                           <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                            {alb.title}
+                            {entry.displayTitle}
                           </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                             {alb.artist_name}
                           </p>
                         </div>
 
-                        {(missingCount > 0 ||
+                        {(isStacked ||
+                          missingCount > 0 ||
                           isLossy ||
                           (studioTelemetry && alb.quality_summary)) && (
                           <div className="flex shrink-0 items-center justify-end gap-1.5">
+                            {isStacked && (
+                              <Badge tone="neutral" icon="layers">
+                                {entry.editions.length} editions
+                              </Badge>
+                            )}
                             {missingCount > 0 && (
                               <Badge tone="accent" icon="playlist_add">
                                 {missingCount} missing
@@ -933,20 +1123,22 @@ export function ShelfPage({
               </Card>
             ) : (
               <div className={`grid gap-4 ${gridClass}`}>
-                {filteredAlbums.map((alb) => {
-                  const total = alb.expected_tracks ?? 0;
-                  const missingCount =
-                    !alb.artist_is_local_only && total > alb.effective_owned_tracks
-                      ? total - alb.effective_owned_tracks
-                      : 0;
-                  const isLossy = alb.mp3_count > 0 && alb.flac_count === 0;
+                {stackedAlbums.map((entry) => {
+                  const alb = entry.primary;
+                  const isStacked = entry.editions.length > 1;
+                  const missingCount = entry.primaryMissingCount;
+                  const isLossy = entry.anyUpgradeable;
 
                   return (
                     <button
-                      key={alb.id}
+                      key={entry.key}
                       type="button"
                       {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
-                      onClick={() =>
+                      onClick={() => {
+                        if (isStacked) {
+                          setEditionPickerStack(entry);
+                          return;
+                        }
                         onOpenLocalAlbum(alb.id, {
                           title: alb.title,
                           artistName: alb.artist_name,
@@ -955,12 +1147,21 @@ export function ShelfPage({
                           year: alb.release_year ? String(alb.release_year) : null,
                           releaseType: alb.release_type,
                           trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
-                        })
-                      }
+                        });
+                      }}
                       onContextMenu={(e) =>
                         pdOpenCrateContextMenu(
                           e,
                           [
+                            ...(isStacked
+                              ? [
+                                  {
+                                    label: `Choose Edition (${entry.editions.length})`,
+                                    icon: 'layers',
+                                    onSelect: () => setEditionPickerStack(entry),
+                                  },
+                                ]
+                              : []),
                             {
                               label: 'Open Album',
                               icon: 'album',
@@ -972,7 +1173,7 @@ export function ShelfPage({
                               icon: 'content_copy',
                               onSelect: () =>
                                 void pdCopyTextWithToast(
-                                  `${alb.artist_name} — ${alb.title}`,
+                                  `${alb.artist_name} — ${entry.displayTitle}`,
                                   'Copied album title',
                                 ),
                             },
@@ -1010,48 +1211,88 @@ export function ShelfPage({
                                 ]
                               : []),
                           ],
-                          alb.title,
+                          entry.displayTitle,
                         )
                       }
                       style={{ borderRadius: 'var(--r-xl)' }}
                       className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                     >
-                      <div
-                        style={{ borderRadius: 'var(--r-md)' }}
-                        className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
-                      >
-                        <LiveCardCover
-                          localAlbumId={alb.id}
-                          artist={alb.artist_name}
-                          album={alb.title}
-                          src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                          fallbackSrc={alb.cover_url}
-                          alt={alb.title}
-                          radius="md"
-                          className="pd-cover-zoom h-full w-full object-cover"
-                        />
-                        {missingCount > 0 && <MissingCoverBadge count={missingCount} />}
-                        {/* 3-Layer Progressive Disclosure: Upgrade / Studio Telemetry */}
-                        {(isLossy || (studioTelemetry && alb.quality_summary)) && (
-                          <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-end gap-1.5">
-                            {isLossy && (
-                              <Badge tone="warn" icon="upgrade">
-                                Upgrade
-                              </Badge>
-                            )}
-                            {!isLossy && studioTelemetry && alb.quality_summary && (
-                              <Badge
-                                tone={alb.hires_count > 0 ? 'hires' : 'ok'}
-                                icon="verified"
-                              >
-                                {alb.quality_summary}
-                              </Badge>
-                            )}
-                          </div>
+                      <div className={`relative w-full ${isStacked ? 'pt-2' : ''}`}>
+                        {isStacked && (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              style={{
+                                borderRadius: 'var(--r-sm)',
+                                backgroundColor: 'var(--pd-surface-3)',
+                                border: '1px solid var(--pd-hairline)',
+                              }}
+                              className="pointer-events-none absolute inset-x-4 top-0 h-3 opacity-60 transition-transform duration-150 group-hover:-translate-y-0.5"
+                            />
+                            <div
+                              aria-hidden="true"
+                              style={{
+                                borderRadius: 'var(--r-sm)',
+                                backgroundColor: 'var(--pd-surface-3)',
+                                border: '1px solid var(--pd-hairline-strong)',
+                              }}
+                              className="pointer-events-none absolute inset-x-2 top-1 h-3 opacity-90 transition-transform duration-150 group-hover:-translate-y-0.5"
+                            />
+                          </>
                         )}
+                        <div
+                          style={{ borderRadius: 'var(--r-md)' }}
+                          className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+                        >
+                          <LiveCardCover
+                            localAlbumId={alb.id}
+                            artist={alb.artist_name}
+                            album={alb.title}
+                            src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                            fallbackSrc={alb.cover_url}
+                            alt={entry.displayTitle}
+                            radius="md"
+                            className="pd-cover-zoom h-full w-full object-cover"
+                          />
+                          {isStacked && (
+                            <span
+                              data-testid="stacked-edition-pill"
+                              aria-label={`${entry.editions.length} editions`}
+                              style={{
+                                borderRadius: 'var(--r-pill)',
+                                backgroundColor: 'rgba(12, 12, 15, 0.78)',
+                                border: '1px solid rgba(255, 255, 255, 0.14)',
+                                color: '#f7f7f8',
+                              }}
+                              className="pd-micro pd-tabular pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 px-2 py-0.5 font-medium backdrop-blur-sm"
+                            >
+                              <Icon name="layers" size={13} />
+                              <span>{entry.editions.length}</span>
+                            </span>
+                          )}
+                          {missingCount > 0 && <MissingCoverBadge count={missingCount} />}
+                          {/* 3-Layer Progressive Disclosure: Upgrade / Studio Telemetry */}
+                          {(isLossy || (studioTelemetry && alb.quality_summary)) && (
+                            <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-end gap-1.5">
+                              {isLossy && (
+                                <Badge tone="warn" icon="upgrade">
+                                  Upgrade
+                                </Badge>
+                              )}
+                              {!isLossy && studioTelemetry && alb.quality_summary && (
+                                <Badge
+                                  tone={alb.hires_count > 0 ? 'hires' : 'ok'}
+                                  icon="verified"
+                                >
+                                  {alb.quality_summary}
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                        {alb.title}
+                        {entry.displayTitle}
                       </p>
                       <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                         {alb.artist_name}
@@ -2022,6 +2263,12 @@ export function ShelfPage({
           </div>
         )}
       </Modal>
+
+      <EditionPickerOverlay
+        stack={editionPickerStack}
+        onClose={() => setEditionPickerStack(null)}
+        onSelectEdition={(alb, seed) => onOpenLocalAlbum(alb.id, seed)}
+      />
 
       <ConfirmModal
         open={confirmApproveSuspectOpen}

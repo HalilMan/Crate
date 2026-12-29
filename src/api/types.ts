@@ -50,6 +50,7 @@ export interface LocalAlbum {
   catalog_id: string | null;
   release_type: ReleaseType;
   release_year: number | null;
+  release_date?: string | null;
   expected_tracks: number | null;
   owned_tracks: number;
   cover_path: string | null;
@@ -69,6 +70,7 @@ export interface LocalAlbumSummary {
   catalog_id: string | null;
   release_type: ReleaseType;
   release_year: number | null;
+  release_date?: string | null;
   expected_tracks: number | null;
   owned_tracks: number;
   effective_owned_tracks: number;
@@ -87,6 +89,59 @@ export interface LocalAlbumSummary {
   max_sample_rate: number | null;
   primary_codec: string;
   quality_summary: string;
+  album_artist?: string | null;
+  group_key?: string | null;
+  grouped_album_ids?: number[];
+}
+
+export type LibraryTrackSort = 'title' | 'artist' | 'album' | 'recent' | 'duration';
+export type SortDirection = 'asc' | 'desc';
+
+export interface TrackPageResponse {
+  items: LocalTrack[];
+  next_cursor: string | null;
+  total_count: number;
+}
+
+export interface OnThisDayAlbumItem {
+  album_id: number;
+  artist_id: number;
+  title: string;
+  artist_name: string;
+  release_date: string;
+  release_year: number;
+  years_ago: number;
+  exact_match: boolean;
+  is_milestone: boolean;
+  cover_path: string | null;
+  cover_url: string | null;
+  owned_tracks: number;
+}
+
+export interface RecentlyForgottenItem {
+  album_id: number;
+  artist_id: number;
+  title: string;
+  artist_name: string;
+  cover_path: string | null;
+  cover_url: string | null;
+  release_year: number | null;
+  play_count: number;
+  last_played_at: number;
+  days_since_played: number;
+  sample_track_id: number | null;
+  sample_track_title: string | null;
+}
+
+export interface MissingCoversSummary {
+  count: number;
+  album_ids: number[];
+}
+
+export interface LibraryShelvesResponse {
+  on_this_day: OnThisDayAlbumItem[];
+  recently_forgotten: RecentlyForgottenItem[];
+  missing_covers: MissingCoversSummary;
 }
 
 export interface PairedAlbumInfo {

@@ -23,7 +23,9 @@ import type {
   HomeRecommendationsResponse,
   IntegritySweepStatus,
   JobCandidatesResponse,
+  LibraryShelvesResponse,
   LibraryStats,
+  LibraryTrackSort,
   LocalAlbum,
   LocalAlbumSummary,
   LocalArtist,
@@ -44,7 +46,9 @@ import type {
   SearchStreamChunk,
   ShareHealthResponse,
   SlskdStatus,
+  SortDirection,
   SoulseekSearchResponse,
+  TrackPageResponse,
   UpdaterCheckResponse,
 } from './types';
 
@@ -268,6 +272,29 @@ export const api = {
     }),
   searchLocalTracks: (q: string) =>
     apiFetch<LocalTrack[]>(`/api/v1/library/tracks?q=${encodeURIComponent(q)}`),
+  getTracksPage: (opts?: {
+    sort?: LibraryTrackSort;
+    dir?: SortDirection;
+    cursor?: string | null;
+    limit?: number;
+    q?: string;
+    missing_cover?: boolean;
+    year_min?: number;
+    year_max?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts?.sort) params.set('sort', opts.sort);
+    if (opts?.dir) params.set('dir', opts.dir);
+    if (opts?.cursor) params.set('cursor', opts.cursor);
+    if (opts?.limit && opts.limit > 0) params.set('limit', String(opts.limit));
+    if (opts?.q && opts.q.trim()) params.set('q', opts.q.trim());
+    if (opts?.missing_cover) params.set('missing_cover', 'true');
+    if (opts?.year_min != null) params.set('year_min', String(opts.year_min));
+    if (opts?.year_max != null) params.set('year_max', String(opts.year_max));
+    const qs = params.toString();
+    return apiFetch<TrackPageResponse>(`/api/v1/library/tracks/page${qs ? `?${qs}` : ''}`);
+  },
+  getLibraryShelves: () => apiFetch<LibraryShelvesResponse>('/api/v1/library/shelves'),
   revealInExplorer: (body: { album_id?: number; track_id?: number }) =>
     apiFetch<{ ok: boolean; path?: string }>('/api/v1/library/reveal', {
       method: 'POST',

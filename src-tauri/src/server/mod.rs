@@ -441,6 +441,8 @@ pub fn build_router(state: AppState) -> Router {
             delete(routes::library::remove_album_pair),
         )
         .route("/api/v1/library/tracks", get(routes::library::search_local_tracks))
+        .route("/api/v1/library/tracks/page", get(routes::library::list_tracks_page))
+        .route("/api/v1/library/shelves", get(routes::library::get_library_shelves))
         .route("/api/v1/artwork/artist/{id}", get(routes::library::artwork_artist))
         .route("/api/v1/artwork/album/{id}", get(routes::library::artwork_album))
         .route("/api/v1/library/reveal", post(routes::library::reveal_in_explorer))

@@ -176,6 +176,7 @@ fn has_codec_frame_periodicity(mono_samples: &[f32], sample_rate: u32) -> bool {
     mp3_peak > 0.14 || aac_peak > 0.14
 }
 
+#[cfg(test)]
 pub fn analyze_spectrum(mono_samples: &[f32], sample_rate: u32, codec: &str) -> SpectralAnalysis {
     analyze_spectrum_with_windows(mono_samples, sample_rate, codec, None)
 }

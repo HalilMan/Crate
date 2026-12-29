@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS local_albums (
     catalog_id TEXT,
     release_type TEXT NOT NULL DEFAULT 'unknown',
     release_year INTEGER,
+    release_date TEXT,
     expected_tracks INTEGER,
     owned_tracks INTEGER NOT NULL DEFAULT 0,
     cover_path TEXT,
@@ -146,6 +147,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
 CREATE INDEX IF NOT EXISTS idx_local_tracks_album ON local_tracks(album_id);
 CREATE INDEX IF NOT EXISTS idx_local_tracks_artist ON local_tracks(artist_id);
 CREATE INDEX IF NOT EXISTS idx_local_tracks_codec ON local_tracks(codec);
+CREATE INDEX IF NOT EXISTS idx_local_tracks_mtime_id ON local_tracks(mtime, id);
+CREATE INDEX IF NOT EXISTS idx_local_tracks_title_id ON local_tracks(LOWER(title), id);
+CREATE INDEX IF NOT EXISTS idx_local_tracks_duration_id ON local_tracks(duration_ms, id);
 CREATE INDEX IF NOT EXISTS idx_download_jobs_status ON download_jobs(status);
 
 CREATE TABLE IF NOT EXISTS album_pairs (

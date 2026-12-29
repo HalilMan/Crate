@@ -50,7 +50,83 @@ struct ExtractedTrack {
     disc_number: Option<i64>,
     isrc: Option<String>,
     release_year: Option<i64>,
+    release_date: Option<String>,
     quality_tier: String,
+}
+
+pub const LOOSE_TRACKS_ALBUM_TITLE: &str = "Loose Tracks";
+
+/// Normalizes a raw date tag (e.g. `2015-07-17`, `2015-07-17T00:00:00Z`, `2015/07/17`)
+/// into a validated `YYYY-MM-DD` string.
+pub fn parse_iso_release_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 10 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let sep1 = bytes[4] as char;
+    let sep2 = bytes[7] as char;
+    if (sep1 != '-' && sep1 != '/') || sep1 != sep2 {
+        return None;
+    }
+    let year: i32 = trimmed[0..4].parse().ok()?;
+    let month: u32 = trimmed[5..7].parse().ok()?;
+    let day: u32 = trimmed[8..10].parse().ok()?;
+    chrono::NaiveDate::from_ymd_opt(year, month, day)?;
+    Some(format!("{:04}-{:02}-{:02}", year, month, day))
+}
+
+/// Resolves deterministic `(artist_folder, album_title)` for loose and nested files.
+/// - Dedicated album subfolder (`Artist/Album/track.flac`): uses tag album, else subfolder name, else `"Loose Tracks"`.
+/// - Directly in artist folder (`Artist/track.flac`): uses tag album, else `"Loose Tracks"`.
+/// - Directly in library root (`track.flac`): uses tag album_artist/artist (else `"Unknown Artist"`), and tag album (else `"Loose Tracks"`).
+pub fn resolve_loose_track_identity(
+    rel_components: &[String],
+    tag_album: Option<&str>,
+    tag_artist: Option<&str>,
+    tag_album_artist: Option<&str>,
+) -> (String, String) {
+    let clean_album = tag_album.map(str::trim).filter(|s| !s.is_empty());
+    let clean_aa = tag_album_artist.map(str::trim).filter(|s| !s.is_empty());
+    let clean_artist = tag_artist.map(str::trim).filter(|s| !s.is_empty());
+
+    if rel_components.len() >= 3 {
+        let artist = rel_components[0].trim();
+        let artist_name = if artist.is_empty() {
+            clean_aa.or(clean_artist).unwrap_or("Unknown Artist").to_string()
+        } else {
+            artist.to_string()
+        };
+        let folder_album = rel_components[1].trim();
+        let album_title = clean_album
+            .or_else(|| (!folder_album.is_empty()).then_some(folder_album))
+            .unwrap_or(LOOSE_TRACKS_ALBUM_TITLE)
+            .to_string();
+        (artist_name, album_title)
+    } else if rel_components.len() == 2 {
+        let artist = rel_components[0].trim();
+        let artist_name = if artist.is_empty() {
+            clean_aa.or(clean_artist).unwrap_or("Unknown Artist").to_string()
+        } else {
+            artist.to_string()
+        };
+        let album_title = clean_album.unwrap_or(LOOSE_TRACKS_ALBUM_TITLE).to_string();
+        (artist_name, album_title)
+    } else {
+        let artist_name = clean_aa
+            .or(clean_artist)
+            .unwrap_or("Unknown Artist")
+            .to_string();
+        let album_title = clean_album.unwrap_or(LOOSE_TRACKS_ALBUM_TITLE).to_string();
+        (artist_name, album_title)
+    }
+}
+
+fn is_various_artists_label(raw: &str) -> bool {
+    matches!(
+        normalize_key_part(raw).as_str(),
+        "various artists" | "va" | "v.a." | "various"
+    )
 }
 
 fn is_audio_file(path: &Path) -> bool {
@@ -101,14 +177,7 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
         .components()
         .map(|c| c.as_os_str().to_string_lossy().to_string())
         .collect();
-    let artist_folder = comps.first().cloned().unwrap_or_else(|| "Unknown Artist".to_string());
     let album_dir = path.parent().unwrap_or(root);
-    let album_folder_path = album_dir.to_string_lossy().to_string();
-    let album_folder_name = if comps.len() >= 3 {
-        comps[1].clone()
-    } else {
-        "Singles".to_string()
-    };
 
     let mut codec = ext.clone();
     let mut bit_depth = None;
@@ -119,14 +188,15 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| filename.clone());
-    let mut album_title = album_folder_name.clone();
-    let mut artist_display = artist_folder.clone();
+    let mut tag_album: Option<String> = None;
+    let mut tag_artist: Option<String> = None;
     let mut album_artist: Option<String> = None;
     let mut is_compilation = false;
     let mut track_number = parse_leading_track_num(&filename);
     let mut disc_number = None;
     let mut isrc = None;
     let mut release_year = None;
+    let mut release_date: Option<String> = None;
 
     if let Ok(probe) = Probe::open(path) {
         let opts = ParseOptions::new().read_cover_art(false);
@@ -150,7 +220,12 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
                 }
                 if let Some(a) = tag.album() {
                     if !a.trim().is_empty() {
-                        album_title = a.trim().to_string();
+                        tag_album = Some(a.trim().to_string());
+                    }
+                }
+                if let Some(ar) = tag.artist() {
+                    if !ar.trim().is_empty() {
+                        tag_artist = Some(ar.trim().to_string());
                     }
                 }
                 if let Some(aa) = tag.get_string(&lofty::tag::ItemKey::AlbumArtist) {
@@ -168,15 +243,6 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
                         is_compilation = true;
                     }
                 }
-                if let Some(ar) = tag
-                    .get_string(&lofty::tag::ItemKey::AlbumArtist)
-                    .map(str::to_string)
-                    .or_else(|| tag.artist().map(|c| c.to_string()))
-                {
-                    if !ar.trim().is_empty() && !artist_folder.eq_ignore_ascii_case("Various Artists") {
-                        artist_display = artist_folder.clone();
-                    }
-                }
                 if let Some(tn) = tag.track() {
                     track_number = Some(tn as i64);
                 }
@@ -186,12 +252,56 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
                 if let Some(y) = tag.year() {
                     release_year = Some(y as i64);
                 }
+                for key in [
+                    lofty::tag::ItemKey::RecordingDate,
+                    lofty::tag::ItemKey::ReleaseDate,
+                    lofty::tag::ItemKey::OriginalReleaseDate,
+                ] {
+                    if release_date.is_none() {
+                        if let Some(raw_d) = tag.get_string(&key) {
+                            if let Some(iso) = parse_iso_release_date(raw_d) {
+                                if release_year.is_none() {
+                                    release_year = iso[0..4].parse::<i64>().ok();
+                                }
+                                release_date = Some(iso);
+                            }
+                        }
+                    }
+                }
                 if let Some(code) = tag.get_string(&lofty::tag::ItemKey::Isrc) {
                     isrc = Some(code.trim().to_string());
                 }
             }
         }
     }
+
+    let (artist_folder, album_title) = resolve_loose_track_identity(
+        &comps,
+        tag_album.as_deref(),
+        tag_artist.as_deref(),
+        album_artist.as_deref(),
+    );
+    let artist_display = artist_folder.clone();
+    let album_folder_path = if comps.len() >= 3 {
+        album_dir.to_string_lossy().to_string()
+    } else if comps.len() == 2 {
+        if album_title == LOOSE_TRACKS_ALBUM_TITLE {
+            album_dir.to_string_lossy().to_string()
+        } else {
+            format!(
+                "{}::{}",
+                album_dir.to_string_lossy(),
+                normalize_key_part(&album_title)
+            )
+        }
+    } else {
+        format!(
+            "{}::__loose__::{}::{}",
+            root.to_string_lossy(),
+            normalize_key_part(&artist_folder),
+            normalize_key_part(&album_title)
+        )
+    };
 
     let quality_tier = if codec == "mp3" || codec == "aac" || codec == "ogg" || codec == "opus" {
         "lossy_upgradeable".to_string()
@@ -220,6 +330,7 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
         disc_number,
         isrc,
         release_year,
+        release_date,
         quality_tier,
     })
 }
@@ -263,7 +374,9 @@ pub fn compute_compilation_group_key(
             .unwrap_or_else(|| "various artists".to_string());
         Some(format!("{}::{}", artist_norm, title_norm))
     } else if let Some(aa) = aa_trimmed {
-        if appears_across_multiple_artists {
+        if is_various_artists_label(aa) {
+            Some(format!("various artists::{}", title_norm))
+        } else if appears_across_multiple_artists {
             Some(format!("{}::{}", normalize_key_part(aa), title_norm))
         } else {
             None
@@ -399,16 +512,56 @@ pub async fn scan_library(
             }
         }
 
+        // Pre-pass: detect multi-artist compilation anchors so compilations
+        // (e.g. JACKBOYS 2 across Travis Scott & Don Toliver folders, or Various Artists)
+        // anchor on `album_artist` and never spawn duplicate artist cards.
+        let mut aa_title_folders: HashMap<(String, String), HashSet<String>> = HashMap::new();
+        for tr in &extracted {
+            if let Some(aa_str) = tr.album_artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let key = (normalize_key_part(aa_str), normalize_key_part(&tr.album_title));
+                aa_title_folders
+                    .entry(key)
+                    .or_default()
+                    .insert(normalize_key_part(&tr.artist_folder));
+            }
+        }
+
         for tr in &extracted {
             seen_paths.insert(tr.file_path.clone());
 
-            let artist_id = if let Some(&id) = artist_ids.get(&tr.artist_folder) {
+            let aa_trimmed = tr.album_artist.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let spans_multiple_folders = aa_trimmed
+                .map(|aa| {
+                    let key = (normalize_key_part(aa), normalize_key_part(&tr.album_title));
+                    aa_title_folders
+                        .get(&key)
+                        .map(|s| s.len() > 1)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            let anchor_as_compilation = tr.is_compilation
+                || aa_trimmed.map(is_various_artists_label).unwrap_or(false)
+                || spans_multiple_folders;
+
+            let effective_artist_folder = if anchor_as_compilation {
+                aa_trimmed.unwrap_or("Various Artists").to_string()
+            } else {
+                tr.artist_folder.clone()
+            };
+            let effective_artist_display = if anchor_as_compilation {
+                effective_artist_folder.clone()
+            } else {
+                tr.artist_display.clone()
+            };
+
+            let artist_id = if let Some(&id) = artist_ids.get(&effective_artist_folder) {
                 id
             } else {
-                let banner = find_artist_banner(&root.join(&tr.artist_folder));
-                let default_local_only = local_only_set.contains(&tr.artist_folder.to_ascii_lowercase());
+                let banner = find_artist_banner(&root.join(&effective_artist_folder));
+                let default_local_only =
+                    local_only_set.contains(&effective_artist_folder.to_ascii_lowercase());
                 let (track_disc, local_only) = existing_artists
-                    .get(&tr.artist_folder)
+                    .get(&effective_artist_folder)
                     .map(|(_, td, lo)| (*td, *lo))
                     .unwrap_or((false, default_local_only));
 
@@ -419,8 +572,8 @@ pub async fn scan_library(
                         banner_path = COALESCE(excluded.banner_path, local_artists.banner_path),
                         updated_at = excluded.updated_at",
                     params![
-                        tr.artist_folder,
-                        tr.artist_display,
+                        effective_artist_folder,
+                        effective_artist_display,
                         banner,
                         if track_disc { 1 } else { 0 },
                         if local_only { 1 } else { 0 },
@@ -429,10 +582,10 @@ pub async fn scan_library(
                 )?;
                 let id: i64 = tx.query_row(
                     "SELECT id FROM local_artists WHERE folder_name = ?1",
-                    params![tr.artist_folder],
+                    params![effective_artist_folder],
                     |r| r.get(0),
                 )?;
-                artist_ids.insert(tr.artist_folder.clone(), id);
+                artist_ids.insert(effective_artist_folder.clone(), id);
                 id
             };
 
@@ -441,20 +594,28 @@ pub async fn scan_library(
                     if entry.2.is_none() && tr.album_artist.is_some() {
                         entry.2 = tr.album_artist.clone();
                     }
-                    if tr.is_compilation {
+                    if tr.is_compilation || spans_multiple_folders {
                         entry.3 = true;
                     }
+                }
+                if let Some(ref rd) = tr.release_date {
+                    let _ = tx.execute(
+                        "UPDATE local_albums SET release_date = COALESCE(release_date, ?1) WHERE id = ?2",
+                        params![rd, id],
+                    );
                 }
                 id
             } else {
                 let cover = find_album_cover(Path::new(&tr.album_folder_path));
                 tx.execute(
-                    "INSERT INTO local_albums (artist_id, folder_path, title, release_year, cover_path, album_artist, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    "INSERT INTO local_albums (artist_id, folder_path, title, release_year, release_date, cover_path, album_artist, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(folder_path) DO UPDATE SET
+                        artist_id = excluded.artist_id,
                         title = excluded.title,
                         cover_path = COALESCE(excluded.cover_path, local_albums.cover_path),
                         release_year = COALESCE(local_albums.release_year, excluded.release_year),
+                        release_date = COALESCE(local_albums.release_date, excluded.release_date),
                         album_artist = COALESCE(excluded.album_artist, local_albums.album_artist),
                         updated_at = excluded.updated_at",
                     params![
@@ -462,6 +623,7 @@ pub async fn scan_library(
                         tr.album_folder_path,
                         tr.album_title,
                         tr.release_year,
+                        tr.release_date,
                         cover,
                         tr.album_artist,
                         now
@@ -475,7 +637,12 @@ pub async fn scan_library(
                 album_ids.insert(tr.album_folder_path.clone(), id);
                 album_meta.insert(
                     id,
-                    (artist_id, tr.album_title.clone(), tr.album_artist.clone(), tr.is_compilation),
+                    (
+                        artist_id,
+                        tr.album_title.clone(),
+                        tr.album_artist.clone(),
+                        tr.is_compilation || spans_multiple_folders,
+                    ),
                 );
                 id
             };
@@ -719,12 +886,13 @@ pub async fn upsert_single_local_file(
                 None
             };
             tx.execute(
-                "INSERT INTO local_albums (artist_id, folder_path, title, release_year, cover_path, album_artist, group_key, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO local_albums (artist_id, folder_path, title, release_year, release_date, cover_path, album_artist, group_key, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(folder_path) DO UPDATE SET
                     title = excluded.title,
                     cover_path = COALESCE(excluded.cover_path, local_albums.cover_path),
                     release_year = COALESCE(local_albums.release_year, excluded.release_year),
+                    release_date = COALESCE(local_albums.release_date, excluded.release_date),
                     album_artist = COALESCE(excluded.album_artist, local_albums.album_artist),
                     group_key = COALESCE(excluded.group_key, local_albums.group_key),
                     updated_at = excluded.updated_at",
@@ -733,6 +901,7 @@ pub async fn upsert_single_local_file(
                     tr.album_folder_path,
                     tr.album_title,
                     tr.release_year,
+                    tr.release_date,
                     cover,
                     tr.album_artist,
                     inc_group_key,
@@ -1039,5 +1208,114 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn loose_tracks_fallback_groups_cleanly_and_dedicated_folder_preserves_name() {
+        use super::{
+            compute_compilation_group_key, parse_iso_release_date, resolve_loose_track_identity,
+            LOOSE_TRACKS_ALBUM_TITLE,
+        };
+
+        // 1. Track directly inside Artist/ without album tag -> "Loose Tracks"
+        let (art, alb) = resolve_loose_track_identity(
+            &["Sade".to_string(), "demo.flac".to_string()],
+            None,
+            None,
+            None,
+        );
+        assert_eq!(art, "Sade");
+        assert_eq!(alb, LOOSE_TRACKS_ALBUM_TITLE);
+
+        // 2. Track inside Artist/Dedicated Folder/ without album tag -> folder name
+        let (art2, alb2) = resolve_loose_track_identity(
+            &[
+                "Sade".to_string(),
+                "Unreleased Sessions".to_string(),
+                "01.flac".to_string(),
+            ],
+            Some("   "),
+            None,
+            None,
+        );
+        assert_eq!(art2, "Sade");
+        assert_eq!(alb2, "Unreleased Sessions");
+
+        // 3. Track directly at library root -> uses tag artist / "Unknown Artist" + "Loose Tracks"
+        let (art3, alb3) = resolve_loose_track_identity(
+            &["orphan.mp3".to_string()],
+            None,
+            Some("Nujabes"),
+            None,
+        );
+        assert_eq!(art3, "Nujabes");
+        assert_eq!(alb3, LOOSE_TRACKS_ALBUM_TITLE);
+
+        // 4. Various Artists anchor automatically forms compilation group_key
+        assert_eq!(
+            compute_compilation_group_key("Drive OST", Some("Various Artists"), false, false)
+                .as_deref(),
+            Some("various artists::drive ost")
+        );
+
+        // 5. Release date tag normalization
+        assert_eq!(
+            parse_iso_release_date("2015-07-17T00:00:00Z").as_deref(),
+            Some("2015-07-17")
+        );
+        assert_eq!(parse_iso_release_date("2015-99-99"), None);
+    }
+
+    #[tokio::test]
+    async fn scan_library_groups_loose_tracks_and_anchors_compilations_without_duplicate_artists() {
+        use super::scan_library;
+        use crate::server::routes::library::{query_library_albums, query_library_artists};
+
+        let root = std::env::temp_dir().join(format!("crate_loose_scan_{}", uuid::Uuid::new_v4()));
+        let loose_artist_dir = root.join("Daft Punk");
+        let dedicated_dir = root.join("Daft Punk").join("Alive Rehearsals");
+        std::fs::create_dir_all(&dedicated_dir).unwrap();
+        std::fs::write(loose_artist_dir.join("01 Loose One.flac"), b"dummy").unwrap();
+        std::fs::write(loose_artist_dir.join("02 Loose Two.flac"), b"dummy").unwrap();
+        std::fs::write(dedicated_dir.join("01 Rehearsal.flac"), b"dummy").unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.library_path = root.to_string_lossy().to_string();
+        let (tx, _) = broadcast::channel(16);
+
+        let scanned = scan_library(db.clone(), cfg, tx).await.unwrap();
+        assert_eq!(scanned, 3);
+
+        db.with_conn(|conn| {
+            let albums = query_library_albums(conn, "", "alpha", None)?;
+            assert_eq!(albums.len(), 2);
+            assert_eq!(albums[0].title, "Alive Rehearsals");
+            assert_eq!(albums[0].owned_tracks, 1);
+            assert_eq!(albums[1].title, "Loose Tracks");
+            assert_eq!(albums[1].owned_tracks, 2);
+
+            // Also verify query_library_artists hides guest-only compilation stubs
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, updated_at)
+                 VALUES (10, 'JACKBOYS', 'JACKBOYS', 1), (11, 'Don Toliver', 'Don Toliver', 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, album_artist, group_key, updated_at)
+                 VALUES (10, 10, 'C:/Music/JACKBOYS/JACKBOYS 2', 'JACKBOYS 2', 3, 'JACKBOYS', 'jackboys::jackboys 2', 10),
+                        (11, 11, 'C:/Music/Don Toliver/JACKBOYS 2', 'JACKBOYS 2', 2, 'JACKBOYS', 'jackboys::jackboys 2', 20)",
+                [],
+            )?;
+            let artists = query_library_artists(conn, "")?;
+            let names: Vec<&str> = artists.iter().map(|a| a.display_name.as_str()).collect();
+            assert!(names.contains(&"Daft Punk"));
+            assert!(names.contains(&"JACKBOYS"));
+            assert!(!names.contains(&"Don Toliver"));
+            Ok(())
+        })
+        .unwrap();
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

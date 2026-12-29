@@ -1644,6 +1644,7 @@ pub fn select_best_album_pack_peers(
             .cmp(&(b.peer_fake_count > 0))
             .then_with(|| (!a.is_coherent).cmp(&(!b.is_coherent)))
             .then_with(|| (!a.uniform_format).cmp(&(!b.uniform_format)))
+            .then_with(|| (!a.all_durations_within_3s).cmp(&(!b.all_durations_within_3s)))
             .then_with(|| (!a.uniform_specs).cmp(&(!b.uniform_specs)))
             .then_with(|| a.quality_tier.cmp(&b.quality_tier))
             .then_with(|| b.matched_jobs.len().cmp(&a.matched_jobs.len()))
