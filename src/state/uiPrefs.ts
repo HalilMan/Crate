@@ -34,33 +34,11 @@ export type PersistedMasteringSort = 'artist' | 'title' | 'bitrate';
 export type PersistedMasteringFilter = 'corrupted' | 'suspect' | 'lossy' | 'all' | null;
 export type PersistedMasteringViewMode = 'album' | 'tracks';
 export type PersistedDownloadsFilter = 'all' | 'active' | 'needs_action' | 'done';
-export type DisplayFontPreset = 'cabinet' | 'clash' | 'bricolage';
-export type UiFontPreset = 'rethink' | 'aspekta' | 'clash';
 export type MobileLiveCoversPolicy = 'wifi' | 'always' | 'never';
 export type NotificationLevel = 'all' | 'errors' | 'silent';
 
 export const FONT_SCALE_MIN = 0.85;
 export const FONT_SCALE_MAX = 1.25;
-
-export const DISPLAY_FONT_PRESETS: ReadonlyArray<{
-  id: DisplayFontPreset;
-  label: string;
-  tagline: string;
-}> = [
-  { id: 'cabinet', label: 'Cabinet Grotesk', tagline: 'Default warm studio display' },
-  { id: 'clash', label: 'Clash Grotesk', tagline: 'Sharp geometric neo-grotesk' },
-  { id: 'bricolage', label: 'Bricolage Grotesque', tagline: 'Expressive editorial grotesk' },
-] as const;
-
-export const UI_FONT_PRESETS: ReadonlyArray<{
-  id: UiFontPreset;
-  label: string;
-  tagline: string;
-}> = [
-  { id: 'rethink', label: 'Rethink Sans', tagline: 'Default balanced UI voice' },
-  { id: 'aspekta', label: 'Aspekta', tagline: 'Crisp technical neo-grotesk' },
-  { id: 'clash', label: 'Clash Grotesk', tagline: 'Unified geometric UI voice' },
-] as const;
 
 function clampFontScale(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
@@ -174,8 +152,6 @@ interface PersistedUiPrefs {
   animatedArtistBanners: boolean;
   dynamicColorMode: PdDynamicColorMode;
   accentSwatch: AccentSwatchId;
-  displayFont: DisplayFontPreset;
-  uiFont: UiFontPreset;
   fontScale: number;
   contrastBoost: boolean;
   incognitoListening: boolean;
@@ -230,8 +206,6 @@ export const DEFAULT_PREFS: PersistedUiPrefs = {
   animatedArtistBanners: true,
   dynamicColorMode: 'accent',
   accentSwatch: 'crimson',
-  displayFont: 'cabinet',
-  uiFont: 'rethink',
   fontScale: 1,
   contrastBoost: false,
   incognitoListening: false,
@@ -400,16 +374,6 @@ function readStoredPrefs(): PersistedUiPrefs {
       typeof parsed.accentSwatch === 'string' && validSwatches.has(parsed.accentSwatch)
         ? parsed.accentSwatch
         : DEFAULT_PREFS.accentSwatch;
-    const displayFont: DisplayFontPreset =
-      parsed.displayFont === 'cabinet' ||
-      parsed.displayFont === 'clash' ||
-      parsed.displayFont === 'bricolage'
-        ? parsed.displayFont
-        : DEFAULT_PREFS.displayFont;
-    const uiFont: UiFontPreset =
-      parsed.uiFont === 'rethink' || parsed.uiFont === 'aspekta' || parsed.uiFont === 'clash'
-        ? parsed.uiFont
-        : DEFAULT_PREFS.uiFont;
     const fontScale = clampFontScale(parsed.fontScale);
     const contrastBoost =
       typeof parsed.contrastBoost === 'boolean'
@@ -474,8 +438,6 @@ function readStoredPrefs(): PersistedUiPrefs {
       animatedArtistBanners,
       dynamicColorMode,
       accentSwatch,
-      displayFont,
-      uiFont,
       fontScale,
       contrastBoost,
       incognitoListening,
@@ -663,8 +625,8 @@ export function applyPrefsToRoot(prefs: PersistedUiPrefs) {
   root.dataset.theme = prefs.theme;
   root.dataset.pdTheme = pdTheme;
   root.dataset.density = prefs.uiDensity;
-  root.dataset.pdDisplayFont = prefs.displayFont;
-  root.dataset.pdUiFont = prefs.uiFont;
+  delete root.dataset.pdDisplayFont;
+  delete root.dataset.pdUiFont;
   root.dataset.pdContrastBoost = String(prefs.contrastBoost);
   root.style.setProperty('--pd-font-scale', String(prefs.fontScale));
   delete root.dataset.reduceMotion;
@@ -749,8 +711,6 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setAnimatedArtistBanners: (val: boolean) => void;
   setDynamicColorMode: (mode: PdDynamicColorMode) => void;
   setAccentSwatch: (swatch: AccentSwatchId) => void;
-  setDisplayFont: (font: DisplayFontPreset) => void;
-  setUiFont: (font: UiFontPreset) => void;
   setFontScale: (scale: number) => void;
   setContrastBoost: (val: boolean) => void;
   setIncognitoListening: (val: boolean) => void;
@@ -839,8 +799,6 @@ function persistUpdate(
     animatedArtistBanners: patch.animatedArtistBanners ?? cur.animatedArtistBanners,
     dynamicColorMode: patch.dynamicColorMode ?? cur.dynamicColorMode,
     accentSwatch: patch.accentSwatch ?? cur.accentSwatch,
-    displayFont: patch.displayFont ?? cur.displayFont,
-    uiFont: patch.uiFont ?? cur.uiFont,
     fontScale: patch.fontScale !== undefined ? clampFontScale(patch.fontScale) : cur.fontScale,
     contrastBoost: patch.contrastBoost ?? cur.contrastBoost,
     incognitoListening: patch.incognitoListening ?? cur.incognitoListening,
@@ -927,8 +885,6 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
     persistUpdate(set, get, { animatedArtistBanners }),
   setDynamicColorMode: (dynamicColorMode) => persistUpdate(set, get, { dynamicColorMode }),
   setAccentSwatch: (accentSwatch) => persistUpdate(set, get, { accentSwatch }),
-  setDisplayFont: (displayFont) => persistUpdate(set, get, { displayFont }),
-  setUiFont: (uiFont) => persistUpdate(set, get, { uiFont }),
   setFontScale: (fontScale) => persistUpdate(set, get, { fontScale: clampFontScale(fontScale) }),
   setContrastBoost: (contrastBoost) => persistUpdate(set, get, { contrastBoost }),
   setIncognitoListening: (incognitoListening) => persistUpdate(set, get, { incognitoListening }),
@@ -942,8 +898,6 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
       theme: DEFAULT_PREFS.theme,
       dynamicColorMode: DEFAULT_PREFS.dynamicColorMode,
       accentSwatch: DEFAULT_PREFS.accentSwatch,
-      displayFont: DEFAULT_PREFS.displayFont,
-      uiFont: DEFAULT_PREFS.uiFont,
       fontScale: DEFAULT_PREFS.fontScale,
       contrastBoost: DEFAULT_PREFS.contrastBoost,
       uiZoom: DEFAULT_PREFS.uiZoom,

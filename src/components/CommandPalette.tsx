@@ -248,19 +248,13 @@ export function CommandPalette({
 
     const settingsJumps: PaletteEntry[] = [
       {
-        id: 'set-appearance-fonts',
+        id: 'set-appearance-scale',
         section: 'Settings',
-        title: 'Settings · Appearance, Fonts & OLED Contrast',
-        subtitle: 'Display & UI font presets, font scale, theme, dynamic color, OLED boost',
+        title: 'Settings · Appearance, Scale & OLED Contrast',
+        subtitle: 'Font scale, theme, dynamic color, accent swatches, OLED boost',
         keywords: [
           'font',
-          'fonts',
           'typography',
-          'cabinet',
-          'clash',
-          'bricolage',
-          'rethink',
-          'aspekta',
           'oled',
           'contrast',
           'scale',

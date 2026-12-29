@@ -346,8 +346,8 @@ export function DeskPage({
     staleTime: 1000 * 60 * 2,
   });
   const { data: recentAlbums = [], isLoading: albumsLoading } = useQuery({
-    queryKey: ['library', 'albums', 'recent', 12],
-    queryFn: () => api.getAlbums({ sort: 'recent', limit: 12 }),
+    queryKey: ['library', 'albums', 'recent', 16],
+    queryFn: () => api.getAlbums({ sort: 'recent', limit: 16 }),
     staleTime: 1000 * 60 * 2,
   });
   const { data: audit } = useQuery({
@@ -370,6 +370,11 @@ export function DeskPage({
     queryFn: api.getRadarDrops,
     staleTime: 1000 * 60 * 5,
   });
+  const { data: shelvesData } = useQuery({
+    queryKey: ['library', 'shelves'],
+    queryFn: api.getLibraryShelves,
+    staleTime: 1000 * 60 * 5,
+  });
   const {
     data: recommendations,
     isLoading: recsLoading,
@@ -377,6 +382,16 @@ export function DeskPage({
   } = useQuery({
     queryKey: ['catalog', 'recommendations'],
     queryFn: () => api.getHomeRecommendations(false),
+    staleTime: 1000 * 60 * 15,
+    retry: false,
+  });
+  const needsExploreBackfill =
+    !recsLoading &&
+    (recommendations?.recommended?.length ?? 0) + (recommendations?.discography_gaps?.length ?? 0) < 14;
+  const { data: exploreBackfill } = useQuery({
+    queryKey: ['catalog', 'explore'],
+    queryFn: () => api.getCatalogExplore(false),
+    enabled: needsExploreBackfill,
     staleTime: 1000 * 60 * 15,
     retry: false,
   });
@@ -416,34 +431,66 @@ export function DeskPage({
   const recommendedAlbums = recommendations?.recommended ?? [];
   const isAlbumOwned = useOwnedAlbumMatcher();
   const discographyGaps = recommendations?.discography_gaps ?? [];
-  // Ensure Recommended For You fills the desktop row cleanly and rotates genuinely new items to the front on Refresh
+  // Ensure Recommended For You always backfills to 12–16 diverse cards inside a scrollable rail
   const displayRecommended = useMemo(() => {
     const seen = new Set<string>();
     const pool: HomeRecommendationItem[] = [];
-    for (const item of [...recommendedAlbums, ...discographyGaps]) {
+    const pushUnique = (item: HomeRecommendationItem) => {
       const k = `${item.provider}:${item.id}`;
       if (!seen.has(k)) {
         seen.add(k);
         pool.push(item);
       }
+    };
+    for (const item of [...recommendedAlbums, ...discographyGaps]) {
+      pushUnique(item);
       if (pool.length >= 16) break;
+    }
+    if (pool.length < 16 && exploreBackfill) {
+      for (const item of [
+        ...(exploreBackfill.albums_for_you ?? []),
+        ...(exploreBackfill.new_releases ?? []),
+        ...(exploreBackfill.heavy_rotation ?? []),
+        ...(exploreBackfill.discography_gaps ?? []),
+      ]) {
+        pushUnique(item);
+        if (pool.length >= 16) break;
+      }
+    }
+    if (pool.length < 16 && radarReleases.length > 0) {
+      for (const rel of radarReleases) {
+        pushUnique({
+          provider: rel.provider,
+          id: rel.id,
+          title: rel.title,
+          artist_id: rel.artist_id,
+          artist_name: rel.artist_name,
+          cover_url: rel.cover_url,
+          release_date: rel.release_date,
+          release_type: (rel.release_type as HomeRecommendationItem['release_type']) || 'album',
+          track_count: rel.track_count,
+          explicit: false,
+          reason: `New release from ${rel.artist_name}`,
+        });
+        if (pool.length >= 16) break;
+      }
     }
     if (recRefreshEpoch > 0 && pool.length > 5 && lastShownRecKeysRef.current.size > 0) {
       const prev = lastShownRecKeysRef.current;
       const fresh = pool.filter((item) => !prev.has(`${item.provider}:${item.id}`));
       const earlier = pool.filter((item) => prev.has(`${item.provider}:${item.id}`));
-      const ordered = [...fresh, ...earlier].slice(0, 12);
+      const ordered = [...fresh, ...earlier].slice(0, 16);
       lastShownRecKeysRef.current = new Set(
         ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
       );
       return ordered;
     }
-    const ordered = pool.slice(0, 12);
+    const ordered = pool.slice(0, 16);
     lastShownRecKeysRef.current = new Set(
       ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
     );
     return ordered;
-  }, [recommendedAlbums, discographyGaps, recRefreshEpoch]);
+  }, [recommendedAlbums, discographyGaps, exploreBackfill, radarReleases, recRefreshEpoch]);
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
     [jobs],
@@ -811,7 +858,46 @@ export function DeskPage({
       });
     }
 
-    // 4. Vault / Verified Master Pick
+    // 4. On This Day Anniversary Spotlight (fallback: Vault / Verified Master Pick)
+    const onThisDayPool = shelvesData?.on_this_day ?? [];
+    const anniversaryPick =
+      onThisDayPool.length > 0 ? onThisDayPool[rotationSeed % onThisDayPool.length] : null;
+    if (anniversaryPick) {
+      items.push({
+        id: `otd-${anniversaryPick.album_id}`,
+        badge: `${anniversaryPick.years_ago} ${anniversaryPick.years_ago === 1 ? 'year' : 'years'} today`,
+        badgeIcon: 'cake',
+        title: anniversaryPick.title,
+        subtitle: `${anniversaryPick.artist_name} · Released ${anniversaryPick.release_year}`,
+        coverSrc: mediaUrl(`/api/v1/artwork/album/${anniversaryPick.album_id}?size=320`),
+        coverFallback: anniversaryPick.cover_url,
+        gradient:
+          'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 38%, #191622) 0%, #14131a 100%)',
+        lightGradient:
+          'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 16%, var(--pd-surface-2)) 0%, color-mix(in srgb, var(--pd-hires) 5%, var(--pd-surface-2)) 100%)',
+        toneVar: 'var(--pd-hires)',
+        actionLabel: 'Open Record',
+        actionIcon: 'arrow_forward',
+        onAction: () => onOpenLocalAlbum(anniversaryPick.album_id),
+        onCardClick: () => onOpenLocalAlbum(anniversaryPick.album_id),
+        menuItems: [
+          {
+            label: 'Open Album',
+            icon: 'album',
+            onSelect: () => onOpenLocalAlbum(anniversaryPick.album_id),
+          },
+          {
+            label: 'Copy Album Title',
+            icon: 'content_copy',
+            onSelect: () =>
+              void copyTextWithToast(
+                `${anniversaryPick.artist_name} — ${anniversaryPick.title}`,
+                'Copied album title',
+              ),
+          },
+        ],
+      });
+    } else {
     const hiresMasters = recentAlbums.filter((a) => a.hires_count > 0 && a.mp3_count === 0);
     const losslessMasters = recentAlbums.filter((a) => a.flac_count > 0 && a.mp3_count === 0);
     const masterPool =
@@ -878,11 +964,13 @@ export function DeskPage({
         ],
       });
     }
+    }
 
     return items;
   }, [
     radarReleases,
     radar?.followed_artists,
+    shelvesData?.on_this_day,
     incompleteGroups,
     upgradeTracks,
     recentAlbums,
@@ -1014,7 +1102,10 @@ export function DeskPage({
             />
           ) : (
             <div className={recentGridClass}>
-              {recentAlbums.map((alb) => {
+              {(homeRecentCols === 'compact'
+                ? recentAlbums.slice(0, 16)
+                : recentAlbums.slice(0, 12)
+              ).map((alb) => {
                 const isLossy = alb.mp3_count > 0 && alb.flac_count === 0;
                 return (
                   <button

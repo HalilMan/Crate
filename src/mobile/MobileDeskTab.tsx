@@ -295,6 +295,13 @@ export function MobileDeskTab({
     enabled: isOnline,
   });
 
+  const { data: shelvesData } = useQuery({
+    queryKey: ['library', 'shelves'],
+    queryFn: api.getLibraryShelves,
+    enabled: isOnline,
+    staleTime: 1000 * 60 * 5,
+  });
+
   const {
     data: recommendations,
     isLoading: recsLoading,
@@ -603,6 +610,26 @@ export function MobileDeskTab({
       });
     }
 
+    // On This Day anniversary card (fed from library shelves into Home Highlights)
+    const onThisDayPool = shelvesData?.on_this_day ?? [];
+    const otd =
+      onThisDayPool.length > 0 ? onThisDayPool[rotationSeed % onThisDayPool.length] : null;
+    if (otd && !usedLocalIds.has(otd.album_id)) {
+      usedLocalIds.add(otd.album_id);
+      cards.push({
+        key: `otd-${otd.album_id}`,
+        eyebrow: `${otd.years_ago} ${otd.years_ago === 1 ? 'year' : 'years'} today`,
+        title: otd.title,
+        subtitle: `${otd.artist_name} · Released ${otd.release_year}`,
+        gradient:
+          'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 34%, #191622) 0%, #14131a 100%)',
+        accentDot: 'var(--pd-hires)',
+        coverUrl: mediaUrl(`/api/v1/artwork/album/${otd.album_id}?size=320`),
+        coverFallback: otd.cover_url,
+        onOpen: () => onOpenLocalAlbum(otd.album_id),
+      });
+    }
+
     // Cycle among Verified Master / lossless vault albums, avoiding duplicating the upgrade card
     const verifiedMasters = recentAlbums.filter(
       (a) =>
@@ -666,7 +693,7 @@ export function MobileDeskTab({
     }
 
     return cards;
-  }, [radar, missing, audit, stats, recentAlbums, rotationSeed]);
+  }, [radar, missing, audit, stats, recentAlbums, shelvesData?.on_this_day, rotationSeed]);
 
   const highlightsSignature = useMemo(
     () => highlights.map((c) => c.key).join('|'),

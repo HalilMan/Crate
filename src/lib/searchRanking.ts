@@ -539,7 +539,19 @@ export function rankAllSearchResults(input: {
         ? 0.22
         : 0;
     const pop = computePopularityPrior(item.rank, originalIndex, input.tracks.length, 1_000_000);
-    const ownedBoost = inLib && tier >= 2 ? 0.09 : inLib && tier === 1 ? 0.04 : 0;
+    // Keep strong owned local title matches pinned near the top even after Chunk 2 Deezer tracks merge in
+    const ownedBoost =
+      inLib && !isDerivative
+        ? titleMatch.tier >= 4
+          ? 0.26
+          : titleMatch.tier === 3
+            ? 0.22
+            : tier >= 2
+              ? 0.12
+              : tier === 1
+                ? 0.05
+                : 0
+        : 0;
     const isrcBonus = item.isrc ? 0.02 : 0;
     const spamArtistPenalty = artistHasSpamPunctuation(item.artist_name) ? 0.08 : 0;
 

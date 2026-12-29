@@ -132,11 +132,6 @@ export function AlbumDetailPage({
   );
   const enqueueMut = useEnqueueDownloads();
 
-  const { data: settings } = useQuery({
-    queryKey: ['settings'],
-    queryFn: api.getSettings,
-  });
-
   const localQuery = useQuery({
     queryKey: ['library', 'album', localAlbumId],
     queryFn: () => api.getAlbumDetail(localAlbumId!),
@@ -1016,10 +1011,10 @@ export function AlbumDetailPage({
                                         catalog_album_id: catAlbum?.id,
                                         catalog_track_id: t.id,
                                         cover_url: catAlbum?.cover_url,
-                                        require_selection: settings?.manual_source_selection ?? false,
+                                        require_selection: false,
                                       },
                                     ],
-                                    openPickerIfManual: true,
+                                    openPickerIfManual: false,
                                   }),
                               },
                             ]),
@@ -1133,10 +1128,10 @@ export function AlbumDetailPage({
                               catalog_album_id: catAlbum?.id,
                               catalog_track_id: t.id,
                               cover_url: catAlbum?.cover_url,
-                              require_selection: settings?.manual_source_selection ?? false,
+                              require_selection: false,
                             },
                           ],
-                          openPickerIfManual: true,
+                          openPickerIfManual: false,
                         })
                       }
                       onChooseSource={() =>

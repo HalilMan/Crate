@@ -742,6 +742,7 @@ export function DownloadsPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <ShareHealthBar variant="pill" />
           {counts.suspect > 0 && (
             <Button
               size="md"
@@ -838,9 +839,6 @@ export function DownloadsPage() {
           </div>
         </Card>
       )}
-
-      {/* Calm collapsible Share Health & Port Status Bar */}
-      <ShareHealthBar />
 
       {/* Row 2: Uniform Filter, Search & Group Controls (all md = 38px on one row) */}
       <div className="flex items-center gap-2">
@@ -974,73 +972,130 @@ export function DownloadsPage() {
                 : null;
               const isErrExpanded = !!expandedErrors[job.id];
 
-              const primaryBtn =
+              const renderCompactBtn = (
+                icon: string,
+                label: string,
+                onClick: (e: React.MouseEvent<HTMLButtonElement>) => void,
+                opts?: { disabled?: boolean; tone?: 'accent' | 'ok' | 'warn' },
+              ) => (
+                <button
+                  type="button"
+                  disabled={opts?.disabled}
+                  aria-label={label}
+                  data-pd-tooltip={label}
+                  data-tone={opts?.tone}
+                  onClick={onClick}
+                  className="pd-press pd-micro-action"
+                >
+                  <Icon name={icon} size={16} />
+                </button>
+              );
+
+              const primaryBtn = compactGrouped ? (
                 job.status === 'needs_review' ? (
-                  <IconButton
-                    size="sm"
-                    variant="secondary"
-                    icon="check_circle"
-                    label="Approve and import"
-                    disabled={approveMut.isPending}
-                    style={{
-                      backgroundColor: 'color-mix(in srgb, var(--pd-ok) 14%, transparent)',
-                      color: 'var(--pd-ok)',
-                    }}
-                    onClick={() => approveMut.mutate(job.id)}
-                  />
+                  renderCompactBtn(
+                    'check_circle',
+                    'Approve and import',
+                    () => approveMut.mutate(job.id),
+                    { disabled: approveMut.isPending, tone: 'ok' },
+                  )
                 ) : job.status === 'failed' ? (
-                  <IconButton
-                    size="sm"
-                    variant="secondary"
-                    icon="refresh"
-                    label="Retry download"
-                    disabled={retryMut.isPending}
-                    onClick={() => retryMut.mutate(job.id)}
-                  />
+                  renderCompactBtn('refresh', 'Retry download', () => retryMut.mutate(job.id), {
+                    disabled: retryMut.isPending,
+                  })
                 ) : job.status === 'awaiting_selection' ? (
-                  <IconButton
-                    size="sm"
-                    variant="secondary"
-                    icon="tune"
-                    label="Pick Soulseek source"
-                    onClick={() => openPicker(job)}
-                  />
+                  renderCompactBtn('tune', 'Pick Soulseek source', () => openPicker(job))
                 ) : job.status === 'completed' ? (
                   report ? (
-                    <IconButton
-                      size="sm"
-                      variant="secondary"
-                      icon={report.verdict === 'Pass' ? 'verified' : 'graphic_eq'}
-                      label="Inspect Mastering Certificate"
-                      onClick={() =>
+                    renderCompactBtn(
+                      report.verdict === 'Pass' ? 'verified' : 'graphic_eq',
+                      'Inspect Mastering Certificate',
+                      () =>
                         openFromReport({
                           title: job.target_track,
                           artist: job.target_artist,
                           album: job.target_album,
                           peerSource: job.chosen_peer,
                           report,
-                        })
-                      }
-                    />
+                        }),
+                    )
                   ) : (
-                    <IconButton
-                      size="sm"
-                      variant="secondary"
-                      icon="refresh"
-                      label="Trash and repick source"
-                      disabled={trashRepickMut.isPending}
-                      onClick={() => trashRepickMut.mutate(job.id)}
-                    />
+                    renderCompactBtn(
+                      'refresh',
+                      'Trash and repick source',
+                      () => trashRepickMut.mutate(job.id),
+                      { disabled: trashRepickMut.isPending },
+                    )
                   )
+                ) : (
+                  renderCompactBtn('tune', 'Pick Soulseek source', () => openPicker(job))
+                )
+              ) : job.status === 'needs_review' ? (
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="check_circle"
+                  label="Approve and import"
+                  disabled={approveMut.isPending}
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--pd-ok) 14%, transparent)',
+                    color: 'var(--pd-ok)',
+                  }}
+                  onClick={() => approveMut.mutate(job.id)}
+                />
+              ) : job.status === 'failed' ? (
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="refresh"
+                  label="Retry download"
+                  disabled={retryMut.isPending}
+                  onClick={() => retryMut.mutate(job.id)}
+                />
+              ) : job.status === 'awaiting_selection' ? (
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="tune"
+                  label="Pick Soulseek source"
+                  onClick={() => openPicker(job)}
+                />
+              ) : job.status === 'completed' ? (
+                report ? (
+                  <IconButton
+                    size="sm"
+                    variant="secondary"
+                    icon={report.verdict === 'Pass' ? 'verified' : 'graphic_eq'}
+                    label="Inspect Mastering Certificate"
+                    onClick={() =>
+                      openFromReport({
+                        title: job.target_track,
+                        artist: job.target_artist,
+                        album: job.target_album,
+                        peerSource: job.chosen_peer,
+                        report,
+                      })
+                    }
+                  />
                 ) : (
                   <IconButton
                     size="sm"
                     variant="secondary"
-                    icon="tune"
-                    label="Pick Soulseek source"
-                    onClick={() => openPicker(job)}
+                    icon="refresh"
+                    label="Trash and repick source"
+                    disabled={trashRepickMut.isPending}
+                    onClick={() => trashRepickMut.mutate(job.id)}
                   />
-                );
+                )
+              ) : (
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon="tune"
+                  label="Pick Soulseek source"
+                  onClick={() => openPicker(job)}
+                />
+              );
 
               return {
                 id: job.id,
@@ -1111,12 +1166,8 @@ export function DownloadsPage() {
                 actionSlot: (
                   <div className="flex shrink-0 items-center justify-end gap-1.5">
                     {primaryBtn}
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      icon="more_horiz"
-                      label="Download actions"
-                      onClick={(e) => {
+                    {compactGrouped ? (
+                      renderCompactBtn('more_horiz', 'Download actions', (e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         openJobContextMenu(
                           {
@@ -1127,8 +1178,27 @@ export function DownloadsPage() {
                           } as unknown as React.MouseEvent,
                           job,
                         );
-                      }}
-                    />
+                      })
+                    ) : (
+                      <IconButton
+                        size="sm"
+                        variant="ghost"
+                        icon="more_horiz"
+                        label="Download actions"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openJobContextMenu(
+                            {
+                              preventDefault: () => {},
+                              stopPropagation: () => {},
+                              clientX: rect.left,
+                              clientY: rect.bottom + 6,
+                            } as unknown as React.MouseEvent,
+                            job,
+                          );
+                        }}
+                      />
+                    )}
                   </div>
                 ),
                 progressPct: showProgress ? jobPct : null,

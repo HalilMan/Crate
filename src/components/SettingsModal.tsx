@@ -8,14 +8,11 @@ import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
 import {
   CURATED_ACCENT_SWATCHES,
   DEFAULT_PREFS,
-  DISPLAY_FONT_PRESETS,
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
-  UI_FONT_PRESETS,
   UI_ZOOM_STEPS,
   useUiPrefsStore,
   type CardSize,
-  type DisplayFontPreset,
   type HomeSectionId,
   type MobileLiveCoversPolicy,
   type NotificationLevel,
@@ -24,7 +21,6 @@ import {
   type ShelfViewMode,
   type SidebarNavId,
   type SurfaceTheme,
-  type UiFontPreset,
   type UiZoom,
 } from '../state/uiPrefs';
 import { APP_VERSION, GITHUB_REPO, getAppVersion, useUpdaterStore } from '../state/updater';
@@ -122,22 +118,13 @@ interface SettingsSearchItem {
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
   {
-    id: 'search-fonts',
-    section: 'appearance',
-    sectionLabel: 'Appearance',
-    title: 'Curated Font Presets & Live Preview',
-    subtitle: 'Display Font (Cabinet, Clash, Bricolage) & UI Font (Rethink, Aspekta, Clash)',
-    icon: 'title',
-    keywords: ['font', 'fonts', 'typography', 'cabinet', 'clash', 'bricolage', 'rethink', 'aspekta', 'preview'],
-  },
-  {
     id: 'search-theme-oled',
     section: 'appearance',
     sectionLabel: 'Appearance',
     title: 'Theme, Dynamic Color & OLED Contrast Boost',
     subtitle: 'Obsidian dark, Paper light, true-black OLED boost, accent swatches',
     icon: 'contrast',
-    keywords: ['theme', 'dark', 'light', 'obsidian', 'paper', 'oled', 'contrast', 'black', 'dynamic', 'color', 'accent', 'swatch'],
+    keywords: ['theme', 'dark', 'light', 'obsidian', 'paper', 'oled', 'contrast', 'black', 'dynamic', 'color', 'accent', 'swatch', 'preview'],
   },
   {
     id: 'search-font-scale',
@@ -239,19 +226,6 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     keywords: ['backup', 'cratebak', 'export', 'restore', 'diagnostic', 'diagnostics', 'report', 'bug', 'update', 'version', 'tour', 'setup', 'onboarding', 'wizard'],
   },
 ];
-
-const DISPLAY_FONT_PREVIEW_CSS: Record<DisplayFontPreset, string> = {
-  cabinet: '"Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  clash: '"Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  bricolage:
-    '"Bricolage Grotesque Variable", "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-};
-
-const UI_FONT_PREVIEW_CSS: Record<UiFontPreset, string> = {
-  rethink: '"Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  aspekta: '"Aspekta", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  clash: '"Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-};
 
 function ModifiedDot({ modified }: { modified: boolean }) {
   if (!modified) return null;
@@ -384,10 +358,6 @@ export function SettingsModal({
     setDynamicColorMode,
     accentSwatch,
     setAccentSwatch,
-    displayFont,
-    setDisplayFont,
-    uiFont,
-    setUiFont,
     fontScale,
     setFontScale,
     contrastBoost,
@@ -822,8 +792,6 @@ export function SettingsModal({
     Number(theme !== DEFAULT_PREFS.theme) +
     Number(dynamicColorMode !== DEFAULT_PREFS.dynamicColorMode) +
     Number(accentSwatch !== DEFAULT_PREFS.accentSwatch) +
-    Number(displayFont !== DEFAULT_PREFS.displayFont) +
-    Number(uiFont !== DEFAULT_PREFS.uiFont) +
     Number(fontScale !== DEFAULT_PREFS.fontScale) +
     Number(contrastBoost !== DEFAULT_PREFS.contrastBoost) +
     Number(mobileLiveCoversPolicy !== DEFAULT_PREFS.mobileLiveCoversPolicy) +
@@ -1226,142 +1194,19 @@ export function SettingsModal({
                 </div>
               </Card>
 
-              {/* Curated Font Presets + Instant Live Appearance Preview Card */}
-              <Card radius="xl" padding="lg" className="space-y-5">
+              {/* Live Appearance Preview Card */}
+              <Card radius="xl" padding="lg" className="space-y-4">
                 <div>
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                    Typography &amp; Live Preview
-                  </h2>
+                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Live Preview</h2>
                   <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                    Curated locally bundled studio voices — updates across Crate instantaneously.
+                    Cabinet Grotesk display &amp; Rethink Sans UI — updates instantaneously with your theme, OLED boost, and font scale.
                   </p>
                 </div>
 
                 <AppearancePreviewCard
-                  displayFont={displayFont}
-                  uiFont={uiFont}
                   fontScale={fontScale}
                   contrastBoost={contrastBoost}
                 />
-
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">Display Font</p>
-                    <ModifiedDot modified={displayFont !== DEFAULT_PREFS.displayFont} />
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Display font preset"
-                    className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-                  >
-                    {DISPLAY_FONT_PRESETS.map((preset) => {
-                      const selected = displayFont === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => setDisplayFont(preset.id)}
-                          style={{
-                            borderRadius: 'var(--r-lg)',
-                            backgroundColor: selected
-                              ? 'var(--pd-accent-soft)'
-                              : 'var(--pd-surface-1)',
-                            boxShadow: selected
-                              ? 'inset 0 0 0 1.5px var(--pd-accent)'
-                              : 'inset 0 0 0 1px var(--pd-hairline)',
-                          }}
-                          className="pd-press flex cursor-pointer flex-col items-start gap-1 p-3.5 text-left transition-colors"
-                        >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <span
-                              style={{
-                                fontFamily: DISPLAY_FONT_PREVIEW_CSS[preset.id],
-                                fontWeight: 700,
-                                fontSize: '16px',
-                                letterSpacing: '-0.02em',
-                              }}
-                              className="text-[var(--pd-ink-1)]"
-                            >
-                              {preset.label}
-                            </span>
-                            {selected && (
-                              <Icon
-                                name="check_circle"
-                                size={16}
-                                filled
-                                className="shrink-0 text-[var(--pd-accent)]"
-                              />
-                            )}
-                          </div>
-                          <span className="pd-caption text-[var(--pd-ink-2)]">
-                            {preset.tagline}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">UI Font</p>
-                    <ModifiedDot modified={uiFont !== DEFAULT_PREFS.uiFont} />
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="UI font preset"
-                    className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-                  >
-                    {UI_FONT_PRESETS.map((preset) => {
-                      const selected = uiFont === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => setUiFont(preset.id)}
-                          style={{
-                            borderRadius: 'var(--r-lg)',
-                            backgroundColor: selected
-                              ? 'var(--pd-accent-soft)'
-                              : 'var(--pd-surface-1)',
-                            boxShadow: selected
-                              ? 'inset 0 0 0 1.5px var(--pd-accent)'
-                              : 'inset 0 0 0 1px var(--pd-hairline)',
-                          }}
-                          className="pd-press flex cursor-pointer flex-col items-start gap-1 p-3.5 text-left transition-colors"
-                        >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <span
-                              style={{
-                                fontFamily: UI_FONT_PREVIEW_CSS[preset.id],
-                                fontWeight: 600,
-                                fontSize: '14px',
-                              }}
-                              className="text-[var(--pd-ink-1)]"
-                            >
-                              {preset.label}
-                            </span>
-                            {selected && (
-                              <Icon
-                                name="check_circle"
-                                size={16}
-                                filled
-                                className="shrink-0 text-[var(--pd-accent)]"
-                              />
-                            )}
-                          </div>
-                          <span className="pd-caption text-[var(--pd-ink-2)]">
-                            {preset.tagline}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </Card>
 
               {/* Accessibility, Display, Bandwidth & Notifications */}

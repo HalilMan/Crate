@@ -11,7 +11,6 @@ import { BatchLibraryBar } from '../components/BatchLibraryBar';
 import { BatchTagEditModal } from '../components/BatchTagEditModal';
 import { DuplicatesModal } from '../components/DuplicatesModal';
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
-import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { LiveCardCover } from '../components/LiveCardCover';
 import { VirtualizedLibrarySongs } from '../components/VirtualizedLibrarySongs';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
@@ -98,7 +97,13 @@ function toUpgradeInput(t: LocalTrack, requireSelection = false) {
 }
 
 type AlbumSortMode = 'recent' | 'alpha' | 'year' | 'incomplete';
-type CollectionFilter = 'all' | 'incomplete' | 'following' | 'upgradeable' | 'ignored';
+type CollectionFilter =
+  | 'all'
+  | 'incomplete'
+  | 'following'
+  | 'upgradeable'
+  | 'ignored'
+  | 'missing_covers';
 
 function formatReleaseType(raw?: string | null): string {
   const clean = (raw ?? '').trim().toLowerCase();
@@ -228,7 +233,7 @@ export function ShelfPage({
   const [diagCopied, setDiagCopied] = useState(false);
   const [confirmApproveSuspectOpen, setConfirmApproveSuspectOpen] = useState(false);
   const [bestAvailableModalOpen, setBestAvailableModalOpen] = useState(false);
-  const [missingCoverOnly, setMissingCoverOnly] = useState(false);
+  const [libraryCompactList, setLibraryCompactList] = useState(false);
   const [songSort, setSongSort] = useState<LibraryTrackSort>('recent');
   const [songDir, setSongDir] = useState<SortDirection>('desc');
   const [songsTotalCount, setSongsTotalCount] = useState<number | null>(null);
@@ -474,12 +479,16 @@ export function ShelfPage({
     [shelvesData],
   );
   const missingCoverCount = shelvesData?.missing_covers.count ?? 0;
+  const missingCoverOnly = collectionScope === 'missing_covers';
 
   useEffect(() => {
-    if (missingCoverOnly && missingCoverCount === 0) {
-      setMissingCoverOnly(false);
+    if (
+      collectionScope === 'missing_covers' &&
+      (missingCoverCount === 0 || collectionView === 'artists')
+    ) {
+      setCollectionScope('all');
     }
-  }, [missingCoverOnly, missingCoverCount]);
+  }, [collectionScope, missingCoverCount, collectionView]);
 
   const filteredAlbums = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -491,11 +500,11 @@ export function ShelfPage({
       if (q && !al.title.toLowerCase().includes(q) && !al.artist_name.toLowerCase().includes(q)) {
         return false;
       }
-      if (missingCoverOnly) {
+      if (collectionScope === 'missing_covers') {
         const isMissing = missingCoverIdSet.size > 0
           ? missingCoverIdSet.has(al.id)
           : !al.cover_path?.trim();
-        if (!isMissing) return false;
+        return isMissing;
       }
       if (collectionScope === 'following') return al.artist_track_discography;
       if (collectionScope === 'ignored') return al.artist_is_local_only;
@@ -509,7 +518,7 @@ export function ShelfPage({
       }
       return true;
     });
-  }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverOnly, missingCoverIdSet, decadeFilter]);
+  }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverIdSet, decadeFilter]);
 
   const stackedAlbums = useMemo(
     () => buildStackedAlbums(filteredAlbums, stackEditions),
@@ -667,6 +676,41 @@ export function ShelfPage({
           <h1 className="pd-display-md text-[var(--pd-ink-1)]">{pageHeading.title}</h1>
           <p className="pd-body-sm mt-0.5 text-[var(--pd-ink-2)]">{pageHeading.subtitle}</p>
         </div>
+
+        {subTab === 'collection' && (
+          <div className="flex shrink-0 items-center gap-2">
+            {(collectionView === 'albums' || collectionView === 'songs') && (
+              <Button
+                size="md"
+                variant={selectMode ? 'primary' : 'secondary'}
+                icon="checklist"
+                data-testid="library-select-mode-btn"
+                onClick={() => {
+                  if (selectMode) {
+                    clearSelection();
+                    setSelectMode(false);
+                  } else {
+                    setSelectMode(true);
+                  }
+                }}
+              >
+                {selectMode ? 'Selecting' : 'Select'}
+              </Button>
+            )}
+            <Button
+              size="md"
+              variant="secondary"
+              icon="content_copy"
+              data-testid="find-duplicates-btn"
+              onClick={() => setDuplicatesModalOpen(true)}
+            >
+              Find Duplicates
+              {(duplicatesPreview?.groups.length ?? 0) > 0
+                ? ` (${duplicatesPreview?.groups.length})`
+                : ''}
+            </Button>
+          </div>
+        )}
 
         {subTab === 'wanted' && (
           <div className="flex shrink-0 items-center gap-2">
@@ -848,14 +892,8 @@ export function ShelfPage({
       {/* TAB 1: COLLECTION */}
       {subTab === 'collection' && (
         <div className="space-y-5">
-          {/* Dynamic Library Shelves (On This Day, Recently Forgotten) — rendered ONLY when populated */}
-          <LibraryDynamicShelves
-            shelves={shelvesData}
-            onOpenLocalAlbum={onOpenLocalAlbum}
-          />
-
-          {/* Uniform 38px (md) Toolbar — clean fit at 900px without orphan wrapping */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Uniform Single-Row 38px (md) Toolbar across Albums, Artists, and Songs */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <Segmented<ShelfViewMode>
               size="md"
               value={collectionView}
@@ -879,6 +917,14 @@ export function ShelfPage({
                   { value: 'following', label: 'Following' },
                   { value: 'upgradeable', label: 'Upgradeable' },
                   { value: 'ignored', label: 'Ignored' },
+                  ...(collectionView === 'albums' && missingCoverCount > 0
+                    ? [
+                        {
+                          value: 'missing_covers' as const,
+                          label: `Missing Covers (${missingCoverCount})`,
+                        },
+                      ]
+                    : []),
                 ]}
               />
             )}
@@ -926,7 +972,7 @@ export function ShelfPage({
               </>
             )}
 
-            <div className="min-w-[140px] flex-1">
+            <div className="min-w-[104px] flex-1">
               <SearchInput
                 size="md"
                 data-crate-search="true"
@@ -942,6 +988,19 @@ export function ShelfPage({
               />
             </div>
 
+            {collectionView === 'albums' && (
+              <IconButton
+                size="md"
+                variant={stackEditions ? 'secondary' : 'ghost'}
+                icon="style"
+                active={stackEditions}
+                filled={stackEditions}
+                aria-pressed={stackEditions}
+                label={`Stack Editions${stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}`}
+                onClick={() => setStackEditions(!stackEditions)}
+              />
+            )}
+
             {collectionView !== 'songs' && (
               <Segmented<CollectionLayout>
                 size="md"
@@ -952,6 +1011,20 @@ export function ShelfPage({
                   { value: 'grid', icon: 'grid_view', tooltip: 'Grid view', ariaLabel: 'Grid view' },
                   { value: 'list', icon: 'view_list', tooltip: 'List view', ariaLabel: 'List view' },
                 ]}
+              />
+            )}
+
+            {((collectionView === 'albums' && libraryLayout === 'list') ||
+              collectionView === 'songs') && (
+              <IconButton
+                size="md"
+                variant={libraryCompactList ? 'secondary' : 'ghost'}
+                icon={libraryCompactList ? 'view_headline' : 'view_agenda'}
+                active={libraryCompactList}
+                filled={libraryCompactList}
+                aria-pressed={libraryCompactList}
+                label={libraryCompactList ? 'Standard rows' : 'Compact rows'}
+                onClick={() => setLibraryCompactList((v) => !v)}
               />
             )}
 
@@ -966,9 +1039,8 @@ export function ShelfPage({
             />
           </div>
 
-          {/* Quiet Filter, Selection, Duplicates & Stacking Chips Row */}
-          <div className="flex flex-wrap items-center gap-2">
-            {collectionView === 'albums' && decadeFilter != null && (
+          {collectionView === 'albums' && decadeFilter != null && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onClearDecadeFilter?.()}
@@ -985,113 +1057,8 @@ export function ShelfPage({
                 <span className="pd-tabular">Era: {decadeFilter}s</span>
                 <Icon name="close" size={15} />
               </button>
-            )}
-            {collectionView === 'albums' && (
-              <button
-                type="button"
-                aria-pressed={stackEditions}
-                onClick={() => setStackEditions(!stackEditions)}
-                style={{
-                  height: 'var(--pd-h-sm)',
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: stackEditions ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                  border: stackEditions
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                  color: stackEditions ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                }}
-                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-              >
-                <Icon name="layers" size={16} filled={stackEditions} />
-                <span>
-                  Stack Editions{stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}
-                </span>
-              </button>
-            )}
-
-            {(collectionView === 'albums' || collectionView === 'songs') && (
-              <button
-                type="button"
-                aria-pressed={selectMode}
-                data-testid="library-select-mode-btn"
-                onClick={() => {
-                  if (selectMode) {
-                    clearSelection();
-                    setSelectMode(false);
-                  } else {
-                    setSelectMode(true);
-                  }
-                }}
-                style={{
-                  height: 'var(--pd-h-sm)',
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: selectMode ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                  border: selectMode
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                  color: selectMode ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                }}
-                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-              >
-                <Icon name="checklist" size={16} filled={selectMode} />
-                <span>{selectMode ? 'Selecting' : 'Select'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="find-duplicates-btn"
-              onClick={() => setDuplicatesModalOpen(true)}
-              style={{
-                height: 'var(--pd-h-sm)',
-                borderRadius: 'var(--r-pill)',
-                backgroundColor:
-                  (duplicatesPreview?.groups.length ?? 0) > 0
-                    ? 'color-mix(in srgb, var(--pd-warn) 12%, var(--pd-surface-2))'
-                    : 'var(--pd-surface-2)',
-                border:
-                  (duplicatesPreview?.groups.length ?? 0) > 0
-                    ? '1px solid color-mix(in srgb, var(--pd-warn) 38%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                color:
-                  (duplicatesPreview?.groups.length ?? 0) > 0
-                    ? 'var(--pd-warn)'
-                    : 'var(--pd-ink-2)',
-              }}
-              className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-            >
-              <Icon name="content_copy" size={16} />
-              <span>
-                Find Duplicates
-                {(duplicatesPreview?.groups.length ?? 0) > 0
-                  ? ` (${duplicatesPreview?.groups.length})`
-                  : ''}
-              </span>
-            </button>
-
-            {missingCoverCount > 0 && collectionView !== 'artists' && (
-              <button
-                type="button"
-                aria-pressed={missingCoverOnly}
-                onClick={() => setMissingCoverOnly((v) => !v)}
-                style={{
-                  height: 'var(--pd-h-sm)',
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: missingCoverOnly
-                    ? 'var(--pd-accent-soft)'
-                    : 'var(--pd-surface-2)',
-                  border: missingCoverOnly
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                    : '1px solid var(--pd-hairline)',
-                  color: missingCoverOnly ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                }}
-                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-              >
-                <Icon name="hide_image" size={16} filled={missingCoverOnly} />
-                <span>Missing Covers ({missingCoverCount})</span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div key={collectionView} className="pd-view-enter">
           {collectionView === 'songs' ? (
@@ -1101,9 +1068,11 @@ export function ShelfPage({
               dir={songDir}
               searchQuery={searchText}
               missingCoverOnly={missingCoverOnly}
+              compact={libraryCompactList}
               selectMode={selectMode}
               selectedTrackIds={selectedTrackIds}
               onToggleSelectTrack={(trackId, shiftKey, orderedIds) => {
+                if (!selectMode) setSelectMode(true);
                 setSelectedTrackIds((prev) => {
                   const next = { ...prev };
                   if (shiftKey && lastSelectedIdRef.current != null) {
@@ -1149,7 +1118,6 @@ export function ShelfPage({
                       onClick={() => {
                         setSearchText('');
                         setCollectionScope('all');
-                        setMissingCoverOnly(false);
                       }}
                     >
                       Reset Filters
@@ -1188,9 +1156,17 @@ export function ShelfPage({
                       lastSelectedIdRef.current = alb.id;
                     };
 
-                    const handleOpenEntry = (shiftKey = false) => {
+                    const handleOpenEntry = (e?: React.MouseEvent) => {
+                      const ctrlOrMeta = Boolean(e?.ctrlKey || e?.metaKey);
+                      const shift = Boolean(e?.shiftKey);
+                      if (ctrlOrMeta || (shift && (selectMode || lastSelectedIdRef.current != null))) {
+                        e?.preventDefault();
+                        if (!selectMode) setSelectMode(true);
+                        toggleAlbumSelection(shift);
+                        return;
+                      }
                       if (selectMode) {
-                        toggleAlbumSelection(shiftKey);
+                        toggleAlbumSelection(shift);
                         return;
                       }
                       if (isStacked) {
@@ -1211,7 +1187,7 @@ export function ShelfPage({
                     return (
                       <div
                         key={entry.key}
-                        onClick={(e) => handleOpenEntry(e.shiftKey)}
+                        onClick={(e) => handleOpenEntry(e)}
                         onContextMenu={(e) =>
                           pdOpenCrateContextMenu(
                             e,
@@ -1277,7 +1253,11 @@ export function ShelfPage({
                             entry.displayTitle,
                           )
                         }
-                        className={`group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors ${
+                        className={`group flex cursor-pointer items-center transition-colors ${
+                          libraryCompactList
+                            ? 'min-h-[40px] gap-3 px-3.5 py-1'
+                            : 'min-h-[58px] gap-3.5 px-4 py-2'
+                        } ${
                           isAlbumSelected
                             ? 'bg-[var(--pd-accent-soft)]'
                             : 'hover:bg-[var(--pd-surface-3)]/50'
@@ -1292,8 +1272,8 @@ export function ShelfPage({
                             />
                           </span>
                         )}
-                        <div className="relative h-10 w-10 shrink-0">
-                          {isStacked && (
+                        <div className={`relative shrink-0 ${libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'}`}>
+                          {isStacked && !libraryCompactList && (
                             <span
                               aria-hidden="true"
                               style={{
@@ -1306,7 +1286,9 @@ export function ShelfPage({
                           )}
                           <div
                             style={{ borderRadius: 'var(--r-sm)' }}
-                            className="relative h-10 w-10 overflow-hidden bg-[var(--pd-surface-3)]"
+                            className={`relative overflow-hidden bg-[var(--pd-surface-3)] ${
+                              libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'
+                            }`}
                           >
                             <PdCoverImage
                               src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
@@ -1318,14 +1300,25 @@ export function ShelfPage({
                           </div>
                         </div>
 
-                        <div className="min-w-0 flex-1">
-                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                            {entry.displayTitle}
-                          </p>
-                          <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                            {alb.artist_name}
-                          </p>
-                        </div>
+                        {libraryCompactList ? (
+                          <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                            <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                              {entry.displayTitle}
+                            </p>
+                            <span className="pd-caption truncate text-[var(--pd-ink-3)]">
+                              {alb.artist_name}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="min-w-0 flex-1">
+                            <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                              {entry.displayTitle}
+                            </p>
+                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                              {alb.artist_name}
+                            </p>
+                          </div>
+                        )}
 
                         {(isStacked ||
                           missingCount > 0 ||
@@ -1412,6 +1405,13 @@ export function ShelfPage({
                       type="button"
                       {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
                       onClick={(e) => {
+                        const ctrlOrMeta = e.ctrlKey || e.metaKey;
+                        if (ctrlOrMeta || (e.shiftKey && (selectMode || lastSelectedIdRef.current != null))) {
+                          e.preventDefault();
+                          if (!selectMode) setSelectMode(true);
+                          toggleGridAlbumSelection(e.shiftKey);
+                          return;
+                        }
                         if (selectMode) {
                           toggleGridAlbumSelection(e.shiftKey);
                           return;
@@ -1990,19 +1990,14 @@ export function ShelfPage({
                     duration: durationStr,
                     actionSlot: (
                       <InlineTrackAction
-                        compact
+                        compact={wantedCompactGrouped}
                         job={job}
                         optimisticQueued={!!optimisticKeys[tKey]}
                         idleLabel="Grab"
                         onDownload={() =>
                           enqueueMut.mutate({
-                            items: [
-                              toMissingInput(
-                                tr,
-                                settings?.manual_source_selection ?? false,
-                              ),
-                            ],
-                            openPickerIfManual: true,
+                            items: [toMissingInput(tr, false)],
+                            openPickerIfManual: false,
                           })
                         }
                         onChooseSource={() =>
@@ -2331,35 +2326,25 @@ export function ShelfPage({
                           title: tr.title,
                           subtitle: `${tr.artist_name} · ${tr.album_title}`,
                           statusSlot: !isReplacementCompleted ? (
-                            isCorrupted ? (
-                              <Badge tone="err" icon="broken_image">
-                                {statusLabel}
-                              </Badge>
-                            ) : (
-                              <span
-                                role="img"
-                                aria-label={`${statusLabel}${specSuffix}`}
-                                data-pd-tooltip={`${statusLabel}${specSuffix}`}
-                                style={{ backgroundColor: dotColor }}
-                                className="inline-block h-2 w-2 shrink-0 rounded-full"
-                              />
-                            )
+                            <span
+                              role="img"
+                              aria-label={`${statusLabel}${specSuffix}`}
+                              data-pd-tooltip={`${statusLabel}${specSuffix}`}
+                              style={{ backgroundColor: dotColor }}
+                              className="inline-block h-2 w-2 shrink-0 rounded-full"
+                            />
                           ) : null,
                           actionSlot: (
                             <MasteringRowAction
                               kind={item.kind}
                               job={job}
                               optimisticQueued={!!optimisticKeys[tKey]}
+                              compact={labCompactGrouped}
                               onInspectCert={() => openMasteringCertForItem(item)}
                               onAction={() =>
                                 enqueueMut.mutate({
-                                  items: [
-                                    toUpgradeInput(
-                                      tr,
-                                      settings?.manual_source_selection ?? false,
-                                    ),
-                                  ],
-                                  openPickerIfManual: true,
+                                  items: [toUpgradeInput(tr, false)],
+                                  openPickerIfManual: false,
                                 })
                               }
                             />

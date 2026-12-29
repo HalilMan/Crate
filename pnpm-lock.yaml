@@ -35,9 +35,6 @@ importers:
       '@capacitor/status-bar':
         specifier: ^7.0.6
         version: 7.0.6(@capacitor/core@7.6.11)
-      '@fontsource-variable/bricolage-grotesque':
-        specifier: ^6.0.1
-        version: 6.0.1
       '@fontsource-variable/material-symbols-rounded':
         specifier: ^5.3.13
         version: 5.3.13
@@ -412,9 +409,6 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
-
-  '@fontsource-variable/bricolage-grotesque@6.0.1':
-    resolution: {integrity: sha512-329Nr6FZzTYvsL07LhjmZIGAgT+ep3sDwHl1OAIyYPZ8HN7SAWDSIJili++NNrrNRYxFGKhnTHHq5lbvlOvYRA==}
 
   '@fontsource-variable/material-symbols-rounded@5.3.13':
     resolution: {integrity: sha512-28HRa168hCQWBaHXFv61R+zZG6J/61lN5FEPayJ/cqAuXxjIJqa73qgzFwvnxWXv9Ob9ykMew5aQKG7P8qW5yg==}
@@ -1916,8 +1910,6 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
-
-  '@fontsource-variable/bricolage-grotesque@6.0.1': {}
 
   '@fontsource-variable/material-symbols-rounded@5.3.13': {}
 

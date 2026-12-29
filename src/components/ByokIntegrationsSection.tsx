@@ -170,7 +170,7 @@ function ByokProviderRow({ meta, status, reduceMotion, onRefresh }: ByokRowProps
   const canTest = draftKey.trim().length > 0 || hasKey;
 
   return (
-    <div className="py-3 first:pt-0 last:pb-0">
+    <div className="py-4 first:pt-1 last:pb-1">
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"

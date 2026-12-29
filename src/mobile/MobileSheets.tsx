@@ -19,11 +19,9 @@ import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import {
   CURATED_ACCENT_SWATCHES,
-  DISPLAY_FONT_PRESETS,
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
   SURFACE_THEMES,
-  UI_FONT_PRESETS,
   useUiPrefsStore,
   type HomeRecentCols,
   type HomeSectionId,
@@ -640,10 +638,6 @@ export function MobileSettingsPage({
     setDynamicColorMode,
     accentSwatch,
     setAccentSwatch,
-    displayFont,
-    setDisplayFont,
-    uiFont,
-    setUiFont,
     fontScale,
     setFontScale,
     contrastBoost,
@@ -1296,96 +1290,22 @@ export function MobileSettingsPage({
           </div>
         </Card>
 
-        {/* Typography, Live Preview & Font Scale */}
+        {/* Live Preview & Font Scale */}
         <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
           <div>
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-              Typography &amp; Scale
+              Preview &amp; Font Scale
             </p>
             <p className="pd-caption text-[var(--pd-ink-2)]">
-              Curated bundled fonts updating live across Crate
+              Cabinet Grotesk &amp; Rethink Sans updating live across Crate
             </p>
           </div>
 
           <AppearancePreviewCard
-            displayFont={displayFont}
-            uiFont={uiFont}
             fontScale={fontScale}
             contrastBoost={contrastBoost}
             compact
           />
-
-          <div className="space-y-2">
-            <span className="pd-caption block font-semibold text-[var(--pd-ink-2)]">
-              Display Font
-            </span>
-            <div className="space-y-1.5">
-              {DISPLAY_FONT_PRESETS.map((preset) => {
-                const active = displayFont === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setDisplayFont(preset.id)}
-                    style={{
-                      borderRadius: 'var(--r-md)',
-                      border: active
-                        ? '1px solid var(--pd-accent)'
-                        : '1px solid var(--pd-hairline)',
-                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                    }}
-                    className="pd-press flex min-h-[46px] w-full items-center justify-between gap-2 px-3 py-2 text-left"
-                  >
-                    <div className="min-w-0">
-                      <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-                        {preset.label}
-                      </p>
-                      <p className="pd-caption text-[var(--pd-ink-2)]">{preset.tagline}</p>
-                    </div>
-                    {active && (
-                      <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <span className="pd-caption block font-semibold text-[var(--pd-ink-2)]">UI Font</span>
-            <div className="space-y-1.5">
-              {UI_FONT_PRESETS.map((preset) => {
-                const active = uiFont === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setUiFont(preset.id)}
-                    style={{
-                      borderRadius: 'var(--r-md)',
-                      border: active
-                        ? '1px solid var(--pd-accent)'
-                        : '1px solid var(--pd-hairline)',
-                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                    }}
-                    className="pd-press flex min-h-[46px] w-full items-center justify-between gap-2 px-3 py-2 text-left"
-                  >
-                    <div className="min-w-0">
-                      <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
-                        {preset.label}
-                      </p>
-                      <p className="pd-caption text-[var(--pd-ink-2)]">{preset.tagline}</p>
-                    </div>
-                    {active && (
-                      <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-3 pt-3">
             <div className="flex items-center justify-between gap-2">

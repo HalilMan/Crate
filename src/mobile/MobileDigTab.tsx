@@ -1789,6 +1789,12 @@ export function MobileDigTab({
                     });
                   };
 
+                  const rowActive = Boolean(
+                    (tr.local_track_id && currentTrack?.localTrackId === tr.local_track_id) ||
+                      currentTrack?.catalogTrackId === tr.id,
+                  );
+                  const rowPlaying = rowActive && isPlayerPlaying;
+
                   return (
                     <div key={`${tr.provider}-${tr.id}`}>
                       {idx > 0 && (
@@ -1810,11 +1816,15 @@ export function MobileDigTab({
                             fallbackIconSize={20}
                             className="h-full w-full"
                           />
-                          {canPlay && (
+                          {rowActive ? (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                              <MicroEqualizer active={rowPlaying} />
+                            </span>
+                          ) : canPlay ? (
                             <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
                               <Icon name="play_arrow" size={20} filled />
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
@@ -2303,6 +2313,12 @@ export function MobileDigTab({
                       });
                     };
 
+                    const rowActive = Boolean(
+                      (tr.local_track_id && currentTrack?.localTrackId === tr.local_track_id) ||
+                        currentTrack?.catalogTrackId === tr.id,
+                    );
+                    const rowPlaying = rowActive && isPlayerPlaying;
+
                     return (
                       <div key={`${tr.provider}-${tr.id}`}>
                         {idx > 0 && (
@@ -2324,11 +2340,15 @@ export function MobileDigTab({
                             fallbackIconSize={20}
                             className="h-full w-full"
                           />
-                          {canPlay && (
+                          {rowActive ? (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                              <MicroEqualizer active={rowPlaying} />
+                            </span>
+                          ) : canPlay ? (
                             <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
                               <Icon name="play_arrow" size={20} filled />
                             </span>
-                          )}
+                          ) : null}
                         </div>
 
                         <div className="min-w-0 flex-1">

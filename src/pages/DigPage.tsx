@@ -8,6 +8,7 @@ import {
 } from '../lib/artworkColor';
 import {
   classifyReleaseBucket,
+  isDirectSearchUrl,
   isValidArtistPortraitUrl,
   resolveArtistPortrait,
 } from '../lib/releaseNormalize';
@@ -265,11 +266,6 @@ export function DigPage({
     inputRef.current?.select();
   }, [focusNonce]);
 
-  const { data: settings } = useQuery({
-    queryKey: ['settings'],
-    queryFn: api.getSettings,
-  });
-
   // Discovery data for the empty state (reuses cached queries when available)
   const { data: radar } = useQuery({
     queryKey: ['radar', 'new-drops'],
@@ -333,7 +329,6 @@ export function DigPage({
   } = useStreamingCatalogSearch({
     query: input,
     enabled: sourceMode === 'catalog',
-    debounceMs: 80,
     submitNonce,
   });
 
@@ -370,8 +365,8 @@ export function DigPage({
     }
   }, [preset, peerSearchMut, onChangeQuery]);
 
-  const enqueueTrack = (t: CatalogTrackResult, choose?: boolean) => {
-    const manual = choose ?? settings?.manual_source_selection ?? false;
+  const enqueueTrack = (t: CatalogTrackResult, choose = false) => {
+    const manual = Boolean(choose);
     enqueueMut.mutate({
       items: [
         {
@@ -638,6 +633,32 @@ export function DigPage({
     [rankedCatalog],
   );
 
+  const [clipboardLinkHint, setClipboardLinkHint] = useState<string | null>(null);
+  const dismissedClipboardLinkRef = useRef<string | null>(null);
+
+  const checkClipboardOnFocus = async () => {
+    if (input.trim().length > 0) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) return;
+    try {
+      if (navigator.permissions?.query) {
+        const perm = await navigator.permissions.query({
+          name: 'clipboard-read' as PermissionName,
+        });
+        if (perm.state !== 'granted') return;
+      } else {
+        return;
+      }
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (clip && isDirectSearchUrl(clip) && clip !== dismissedClipboardLinkRef.current) {
+        setClipboardLinkHint(clip);
+      } else {
+        setClipboardLinkHint(null);
+      }
+    } catch {
+      // Never nag or block typing if clipboard inspection is unavailable
+    }
+  };
+
   const handlePasteLink = async () => {
     try {
       const text = await navigator.clipboard?.readText?.();
@@ -774,7 +795,28 @@ export function DigPage({
               wrapperClassName="w-full"
               data-crate-search="true"
               value={input}
-              onValueChange={setInput}
+              onValueChange={(next) => {
+                setInput(next);
+                if (next.trim().length > 0 && clipboardLinkHint) {
+                  setClipboardLinkHint(null);
+                }
+              }}
+              onFocus={() => void checkClipboardOnFocus()}
+              extraTrailing={
+                sourceMode === 'catalog' &&
+                typeof navigator !== 'undefined' &&
+                Boolean(navigator.clipboard?.readText) ? (
+                  <button
+                    type="button"
+                    aria-label="Paste music link from clipboard"
+                    data-pd-tooltip="Paste Apple Music, Deezer, or Spotify link"
+                    onClick={() => void handlePasteLink()}
+                    className="pd-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-3)] transition-colors hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-accent)]"
+                  >
+                    <Icon name="content_paste" size={18} />
+                  </button>
+                ) : undefined
+              }
               placeholder={
                 sourceMode === 'catalog'
                   ? 'Search artists, albums, tracks, or paste Apple Music / Deezer / Spotify URL…'
@@ -813,6 +855,40 @@ export function DigPage({
             {sourceMode === 'catalog' ? 'Search' : 'Hunt Peers'}
           </Button>
         </form>
+        {clipboardLinkHint && input.trim().length === 0 && sourceMode === 'catalog' && (
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                const url = clipboardLinkHint;
+                setClipboardLinkHint(null);
+                runQuery(url, 'catalog');
+              }}
+              style={{
+                height: 'var(--pd-h-sm)',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'var(--pd-accent-soft)',
+                color: 'var(--pd-accent)',
+                border: '1px solid color-mix(in srgb, var(--pd-accent) 34%, transparent)',
+              }}
+              className="pd-press pd-caption inline-flex max-w-full cursor-pointer items-center gap-1.5 px-3 font-medium"
+            >
+              <Icon name="link" size={15} className="shrink-0" />
+              <span className="truncate">Link in clipboard · Open now</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss clipboard link suggestion"
+              onClick={() => {
+                dismissedClipboardLinkRef.current = clipboardLinkHint;
+                setClipboardLinkHint(null);
+              }}
+              className="pd-press pd-micro-action"
+            >
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+        )}
         {input.trim().length < 2 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <p className="pd-caption text-[var(--pd-ink-3)]">
@@ -948,10 +1024,10 @@ export function DigPage({
           )}
 
           {!hasCatalogHits && !catalogFetching && input.trim().length < 2 && (
-            <div className="space-y-8">
+            <div className="space-y-5">
               {/* Recent Searches */}
               {recentSearches.length > 0 && (
-                <section className="space-y-3">
+                <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Searches</h2>
                     <Button size="sm" variant="ghost" onClick={clearRecentSearches}>
@@ -980,7 +1056,7 @@ export function DigPage({
               )}
 
               {/* Quick Dig Suggestions */}
-              <section className="space-y-3">
+              <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h2>
                   <span className="pd-caption text-[var(--pd-ink-3)]">
@@ -1006,22 +1082,6 @@ export function DigPage({
                       <span>{item.label}</span>
                     </button>
                   ))}
-                  {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePasteLink()}
-                      style={{
-                        height: 'var(--pd-h-sm)',
-                        borderRadius: 'var(--r-pill)',
-                        color: 'var(--pd-accent)',
-                        backgroundColor: 'var(--pd-accent-soft)',
-                      }}
-                      className="pd-press pd-body-sm inline-flex items-center gap-1.5 px-3.5 font-medium cursor-pointer transition-opacity hover:opacity-90"
-                    >
-                      <Icon name="content_paste" size={15} />
-                      <span>Paste link</span>
-                    </button>
-                  )}
                 </div>
               </section>
 
@@ -1538,7 +1598,12 @@ export function DigPage({
                               Boolean(tr.local_track_id) &&
                               (tr.local_quality_tier === 'lossy_upgradeable' ||
                                 tr.local_codec?.toLowerCase() === 'mp3');
-                            const rowActive = currentTrack?.catalogTrackId === tr.id;
+                            const rowActive = Boolean(
+                              (tr.local_track_id &&
+                                currentTrack?.localTrackId === tr.local_track_id) ||
+                                currentTrack?.catalogTrackId === tr.id,
+                            );
+                            const rowPlaying = rowActive && isPlayerPlaying;
 
                             return (
                               <div key={`${tr.provider}-${tr.id}`}>
@@ -1557,12 +1622,18 @@ export function DigPage({
                                       style={{ borderRadius: 'var(--r-sm)' }}
                                       className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
                                       aria-label={
-                                        tr.local_track_id
-                                          ? `Play ${tr.title}`
-                                          : `Play 30s preview of ${tr.title}`
+                                        rowPlaying
+                                          ? `Pause ${tr.title}`
+                                          : tr.local_track_id
+                                            ? `Play ${tr.title}`
+                                            : `Play 30s preview of ${tr.title}`
                                       }
                                       data-pd-tooltip={
-                                        tr.local_track_id ? 'Play local file' : 'Play 30s preview'
+                                        rowPlaying
+                                          ? 'Pause'
+                                          : tr.local_track_id
+                                            ? 'Play local file'
+                                            : 'Play 30s preview'
                                       }
                                     >
                                       <CoverImage
@@ -1571,8 +1642,18 @@ export function DigPage({
                                         radius="sm"
                                         fallbackIconSize={18}
                                       />
-                                      <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover/art:opacity-100">
-                                        <Icon name="play_arrow" size={18} filled className="text-white" />
+                                      <div
+                                        className={`absolute inset-0 flex items-center justify-center bg-black/55 transition-opacity ${
+                                          rowActive
+                                            ? 'opacity-100'
+                                            : 'opacity-0 group-hover/art:opacity-100'
+                                        }`}
+                                      >
+                                        {rowActive ? (
+                                          <MicroEqualizer active={rowPlaying} />
+                                        ) : (
+                                          <Icon name="play_arrow" size={18} filled className="text-white" />
+                                        )}
                                       </div>
                                     </button>
                                   }
@@ -1931,6 +2012,11 @@ export function DigPage({
                         Boolean(tr.local_track_id) &&
                         (tr.local_quality_tier === 'lossy_upgradeable' ||
                           tr.local_codec?.toLowerCase() === 'mp3');
+                      const rowActive = Boolean(
+                        (tr.local_track_id && currentTrack?.localTrackId === tr.local_track_id) ||
+                          currentTrack?.catalogTrackId === tr.id,
+                      );
+                      const rowPlaying = rowActive && isPlayerPlaying;
 
                       return (
                         <div key={`${tr.provider}-${tr.id}`}>
@@ -1941,6 +2027,7 @@ export function DigPage({
                             />
                           )}
                           <TrackRow
+                            active={rowActive}
                             onContextMenu={(e) =>
                               openCrateContextMenu(
                                 e,
@@ -2047,8 +2134,18 @@ export function DigPage({
                                   radius="sm"
                                   fallbackIconSize={18}
                                 />
-                                <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover/art:opacity-100">
-                                  <Icon name="play_arrow" size={18} filled className="text-white" />
+                                <div
+                                  className={`absolute inset-0 flex items-center justify-center bg-black/55 transition-opacity ${
+                                    rowActive
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover/art:opacity-100'
+                                  }`}
+                                >
+                                  {rowActive ? (
+                                    <MicroEqualizer active={rowPlaying} />
+                                  ) : (
+                                    <Icon name="play_arrow" size={18} filled className="text-white" />
+                                  )}
                                 </div>
                               </button>
                             }
@@ -2062,6 +2159,7 @@ export function DigPage({
                             duration={fmtMs(tr.duration_ms)}
                             actions={
                               <InlineTrackAction
+                                compact
                                 owned={!!tr.local_track_id}
                                 ownedSlot={
                                   tr.local_track_id ? (
@@ -2266,6 +2364,7 @@ export function DigPage({
                             </p>
                           </div>
                           <InlineTrackAction
+                            compact
                             job={job}
                             optimisticQueued={!!optimisticKeys[tKey]}
                             idleLabel="Grab"

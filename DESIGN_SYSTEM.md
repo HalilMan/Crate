@@ -45,10 +45,8 @@ Monospace fonts are **banned** from standard UI badges, track durations, album c
 - **Buttons & Tabs:** Always Sentence Case or Title Case. **Never `ALL CAPS`** on buttons.
 - **Text Selection:** Global `user-select: none` on `html, body` and all UI chrome (buttons, nav, headers, badges, tabs). Re-enable `user-select: text` ONLY on `input`, `textarea`, `code`, `pre`, and elements marked `.selectable` (detail-page titles, error details, peer names, file paths).
 
-### Saved Future Font Presets (Roadmap Only, Not Built in 2.0 Base)
-- **Future Display Option:** `Bricolage Grotesque`
-- **Future UI Tier 1 Options:** `Clash Grotesk`, `Aspekta`
-- **Future UI Tier 2 Candidates:** `Uncut Sans`, `BDO Grotesk`, `Overused Grotesk`, `Mona Sans`, `Gantari`, `Readex Pro`, `Archivo`
+### Signature Typography Lock
+- Crate intentionally locks ONE brand pairing across Desktop and Mobile: **`Cabinet Grotesk`** (Display) + **`Rethink Sans`** (UI, with `tabular-nums` and `liga 0, calt 0, dlig 0`). No font-switching presets are exposed in Settings.
 
 ---
 

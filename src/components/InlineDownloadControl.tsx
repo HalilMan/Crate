@@ -77,9 +77,44 @@ export function InlineTrackAction({
   });
 
   const hasActiveJob = job && job.status !== 'completed' && job.status !== 'failed';
+  const chipHeight = compact ? '24px' : 'var(--pd-h-sm)';
+
+  const renderMicroBtn = ({
+    icon,
+    label,
+    onClick,
+    disabled,
+    tone,
+    spin,
+  }: {
+    icon: string;
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    tone?: 'accent' | 'ok' | 'warn';
+    spin?: boolean;
+  }) => (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={label}
+      data-pd-tooltip={label}
+      data-tone={tone}
+      onClick={onClick}
+      className="pd-press pd-micro-action"
+    >
+      <Icon name={icon} size={16} className={spin ? 'animate-spin' : undefined} />
+    </button>
+  );
 
   const wrap = (content: ReactNode) => (
-    <div className="flex w-auto min-w-[72px] shrink-0 items-center justify-end gap-2">{content}</div>
+    <div
+      className={`flex w-auto shrink-0 items-center justify-end ${
+        compact ? 'min-w-[56px] gap-1.5' : 'min-w-[72px] gap-2'
+      }`}
+    >
+      {content}
+    </div>
   );
 
   if (owned && !hasActiveJob && !optimisticQueued) {
@@ -149,20 +184,44 @@ export function InlineTrackAction({
     return wrap(
       <span
         style={{
-          height: 'var(--pd-h-sm)',
-          borderRadius: 'var(--r-sm)',
+          height: chipHeight,
+          borderRadius: compact ? '6px' : 'var(--r-sm)',
           backgroundColor: 'var(--pd-surface-3)',
           color: 'var(--pd-ink-2)',
         }}
-        className="pd-caption pd-tabular inline-flex items-center gap-1.5 px-3"
+        className={`${compact ? 'pd-micro px-2' : 'pd-caption px-3'} pd-tabular inline-flex items-center gap-1.5`}
       >
-        <Icon name="progress_activity" size={16} className="animate-spin text-[var(--pd-accent)]" />
+        <Icon
+          name="progress_activity"
+          size={compact ? 14 : 16}
+          className="animate-spin text-[var(--pd-accent)]"
+        />
         Queued
       </span>,
     );
   }
 
   if (job?.status === 'queued') {
+    if (compact) {
+      return wrap(
+        <button
+          type="button"
+          onClick={() => openPicker(job)}
+          aria-label="Queued — click to pick a source manually"
+          data-pd-tooltip="Queued — click to pick a source manually"
+          style={{
+            height: '24px',
+            borderRadius: '6px',
+            backgroundColor: 'var(--pd-surface-3)',
+            color: 'var(--pd-ink-1)',
+          }}
+          className="pd-press pd-micro inline-flex cursor-pointer items-center gap-1.5 px-2 transition-colors hover:brightness-110"
+        >
+          <Icon name="progress_activity" size={14} className="animate-spin text-[var(--pd-accent)]" />
+          Queued
+        </button>,
+      );
+    }
     return wrap(
       <Button
         size="sm"
@@ -181,27 +240,35 @@ export function InlineTrackAction({
       <>
         <span
           style={{
-            height: 'var(--pd-h-sm)',
-            borderRadius: 'var(--r-sm)',
+            height: chipHeight,
+            borderRadius: compact ? '6px' : 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
             color: 'var(--pd-ink-1)',
           }}
-          className="pd-caption inline-flex items-center gap-1.5 px-3"
+          className={`${compact ? 'pd-micro px-2' : 'pd-caption px-3'} inline-flex items-center gap-1.5`}
         >
           <Icon
             name="progress_activity"
-            size={16}
+            size={compact ? 14 : 16}
             className="animate-spin text-[var(--pd-accent)]"
           />
           Searching
         </span>
-        <IconButton
-          size="sm"
-          variant="secondary"
-          icon="tune"
-          label="Pick source"
-          onClick={() => openPicker(job)}
-        />
+        {compact ? (
+          renderMicroBtn({
+            icon: 'tune',
+            label: 'Pick source',
+            onClick: () => openPicker(job),
+          })
+        ) : (
+          <IconButton
+            size="sm"
+            variant="secondary"
+            icon="tune"
+            label="Pick source"
+            onClick={() => openPicker(job)}
+          />
+        )}
       </>,
     );
   }
@@ -244,23 +311,39 @@ export function InlineTrackAction({
             />
           </div>
         </button>
-        {(job.chosen_peer || job.candidates_json) && (
+        {(job.chosen_peer || job.candidates_json) &&
+          (compact ? (
+            renderMicroBtn({
+              icon: 'skip_next',
+              label: 'Try next fastest source',
+              disabled: nextPeerMut.isPending,
+              onClick: () => nextPeerMut.mutate(job.id),
+            })
+          ) : (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon="skip_next"
+              label="Try next fastest source"
+              disabled={nextPeerMut.isPending}
+              onClick={() => nextPeerMut.mutate(job.id)}
+            />
+          ))}
+        {compact ? (
+          renderMicroBtn({
+            icon: 'tune',
+            label: 'Pick source',
+            onClick: () => openPicker(job),
+          })
+        ) : (
           <IconButton
             size="sm"
             variant="ghost"
-            icon="skip_next"
-            label="Try next fastest source"
-            disabled={nextPeerMut.isPending}
-            onClick={() => nextPeerMut.mutate(job.id)}
+            icon="tune"
+            label="Pick source"
+            onClick={() => openPicker(job)}
           />
         )}
-        <IconButton
-          size="sm"
-          variant="ghost"
-          icon="tune"
-          label="Pick source"
-          onClick={() => openPicker(job)}
-        />
       </>,
     );
   }
@@ -269,14 +352,14 @@ export function InlineTrackAction({
     return wrap(
       <span
         style={{
-          height: 'var(--pd-h-sm)',
-          borderRadius: 'var(--r-sm)',
+          height: chipHeight,
+          borderRadius: compact ? '6px' : 'var(--r-sm)',
           backgroundColor: 'color-mix(in srgb, var(--pd-hires) 12%, transparent)',
           color: 'var(--pd-hires)',
         }}
-        className="pd-caption inline-flex items-center gap-1.5 px-3"
+        className={`${compact ? 'pd-micro px-2' : 'pd-caption px-3'} inline-flex items-center gap-1.5`}
       >
-        <Icon name="progress_activity" size={16} className="animate-spin" />
+        <Icon name="progress_activity" size={compact ? 14 : 16} className="animate-spin" />
         Checking quality
       </span>,
     );
@@ -286,14 +369,14 @@ export function InlineTrackAction({
     return wrap(
       <span
         style={{
-          height: 'var(--pd-h-sm)',
-          borderRadius: 'var(--r-sm)',
+          height: chipHeight,
+          borderRadius: compact ? '6px' : 'var(--r-sm)',
           backgroundColor: 'color-mix(in srgb, var(--pd-ok) 12%, transparent)',
           color: 'var(--pd-ok)',
         }}
-        className="pd-caption inline-flex items-center gap-1.5 px-3"
+        className={`${compact ? 'pd-micro px-2' : 'pd-caption px-3'} inline-flex items-center gap-1.5`}
       >
-        <Icon name="progress_activity" size={16} className="animate-spin" />
+        <Icon name="progress_activity" size={compact ? 14 : 16} className="animate-spin" />
         Adding to library
       </span>,
     );
@@ -322,6 +405,54 @@ export function InlineTrackAction({
       : job.error_msg
         ? `Pick Source — ${job.error_msg}`
         : 'Pick Soulseek source';
+    const handlePrimary = () => {
+      if (isWarn && report) {
+        openFromReport({
+          title: job.target_track,
+          artist: job.target_artist,
+          album: job.target_album,
+          peerSource: job.chosen_peer,
+          approveJobId: job.id,
+          report,
+        });
+      } else {
+        openPicker(job);
+      }
+    };
+    if (compact) {
+      return wrap(
+        <>
+          {renderMicroBtn({
+            icon: isWarn ? 'warning' : 'tune',
+            label: primaryLabel,
+            tone: isWarn ? 'warn' : undefined,
+            onClick: handlePrimary,
+          })}
+          {isWarn &&
+            renderMicroBtn({
+              icon: 'check',
+              label: approveMut.isPending ? 'Adding to library…' : 'Approve and add to library',
+              disabled: approveMut.isPending,
+              tone: 'ok',
+              onClick: () => approveMut.mutate(job.id),
+            })}
+          {job.status === 'awaiting_selection' &&
+            renderMicroBtn({
+              icon: idleIcon,
+              label: idleTooltip,
+              tone: 'accent',
+              onClick: onDownload,
+            })}
+          {job.status === 'failed' &&
+            renderMicroBtn({
+              icon: 'refresh',
+              label: 'Retry automatic search',
+              disabled: retryMut.isPending,
+              onClick: () => retryMut.mutate(job.id),
+            })}
+        </>,
+      );
+    }
     return wrap(
       <>
         <IconButton
@@ -329,20 +460,7 @@ export function InlineTrackAction({
           variant="secondary"
           icon={isWarn ? 'warning' : 'tune'}
           label={primaryLabel}
-          onClick={() => {
-            if (isWarn && report) {
-              openFromReport({
-                title: job.target_track,
-                artist: job.target_artist,
-                album: job.target_album,
-                peerSource: job.chosen_peer,
-                approveJobId: job.id,
-                report,
-              });
-            } else {
-              openPicker(job);
-            }
-          }}
+          onClick={handlePrimary}
           style={
             isWarn
               ? {
@@ -393,9 +511,24 @@ export function InlineTrackAction({
     );
   }
 
-  const compactBtnStyle = compact
-    ? { height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }
-    : undefined;
+  if (compact) {
+    return wrap(
+      <>
+        {onChooseSource &&
+          renderMicroBtn({
+            icon: 'tune',
+            label: 'Choose Soulseek source',
+            onClick: onChooseSource,
+          })}
+        {renderMicroBtn({
+          icon: idleIcon,
+          label: idleTooltip,
+          tone: 'accent',
+          onClick: onDownload,
+        })}
+      </>,
+    );
+  }
 
   return wrap(
     <>
@@ -405,7 +538,6 @@ export function InlineTrackAction({
           variant="secondary"
           icon="tune"
           label="Choose Soulseek source"
-          style={compactBtnStyle}
           onClick={onChooseSource}
         />
       )}
@@ -416,7 +548,6 @@ export function InlineTrackAction({
         label={idleTooltip}
         onClick={onDownload}
         style={{
-          ...compactBtnStyle,
           backgroundColor: 'var(--pd-accent-soft)',
           color: 'var(--pd-accent)',
         }}

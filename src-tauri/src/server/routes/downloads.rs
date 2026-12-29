@@ -1129,14 +1129,12 @@ pub fn build_share_health(
             Some("Add a music library folder in Settings so peers can download from you too.".to_string()),
         )
     } else if upnp_enabled && !upnp_mapped {
-        let detail = upnp_error
-            .map(|e| format!(" ({})", e))
-            .unwrap_or_default();
+        let _ = upnp_error;
         (
             "Port Closed".to_string(),
             Some(format!(
-                "Forward TCP port {} on your router or check UPnP so peers can connect{}",
-                listen_port, detail
+                "Forward TCP port {} on your router or enable UPnP so more peers can connect.",
+                listen_port
             )),
         )
     } else {
@@ -1367,7 +1365,9 @@ mod tests {
         assert_eq!(port_closed.status_label, "Port Closed");
         assert_eq!(port_closed.port_status, "closed");
         assert!(!port_closed.upnp_ok);
-        assert!(port_closed.hint.unwrap().contains("50300"));
+        let hint = port_closed.hint.unwrap();
+        assert!(hint.contains("50300"));
+        assert!(!hint.contains("no gateway"));
 
         let not_sharing = build_share_health(true, true, 50300, true, true, None, 3, 50, 0, 0, 0, 0, 0);
         assert_eq!(not_sharing.status_label, "Not Sharing");

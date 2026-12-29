@@ -177,6 +177,7 @@ export interface VirtualizedLibrarySongsProps {
   dir?: SortDirection;
   searchQuery: string;
   missingCoverOnly?: boolean;
+  compact?: boolean;
   selectMode?: boolean;
   selectedTrackIds?: Record<number, boolean>;
   onToggleSelectTrack?: (trackId: number, shiftKey: boolean, orderedIds: number[]) => void;
@@ -189,6 +190,7 @@ export interface VirtualizedLibrarySongsProps {
 }
 
 const DESKTOP_ROW_HEIGHT = 60;
+const DESKTOP_COMPACT_ROW_HEIGHT = 42;
 const MOBILE_ROW_HEIGHT = 64;
 
 export function VirtualizedLibrarySongs({
@@ -198,6 +200,7 @@ export function VirtualizedLibrarySongs({
   dir,
   searchQuery,
   missingCoverOnly = false,
+  compact = false,
   selectMode = false,
   selectedTrackIds,
   onToggleSelectTrack,
@@ -312,7 +315,11 @@ export function VirtualizedLibrarySongs({
     };
   }, [useParentScroll, scrollRef, tracks.length]);
 
-  const rowHeight = mobile ? MOBILE_ROW_HEIGHT : DESKTOP_ROW_HEIGHT;
+  const rowHeight = mobile
+    ? MOBILE_ROW_HEIGHT
+    : compact
+      ? DESKTOP_COMPACT_ROW_HEIGHT
+      : DESKTOP_ROW_HEIGHT;
 
   const virtualizer = useVirtualizer({
     count: tracks.length,
@@ -500,6 +507,7 @@ export function VirtualizedLibrarySongs({
               />
             )}
             <TrackRow
+              className={compact ? '!min-h-[38px] !py-1' : undefined}
               leading={
                 <div className="flex items-center gap-2.5">
                   {selectMode && onToggleSelectTrack && (
@@ -513,7 +521,7 @@ export function VirtualizedLibrarySongs({
                   )}
                   <div
                     style={{ borderRadius: 'var(--r-sm)' }}
-                    className="h-9 w-9 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                    className={`${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 overflow-hidden bg-[var(--pd-surface-3)]`}
                   >
                     <CoverImage
                       src={mediaUrl(`/api/v1/artwork/album/${track.album_id}?size=128`)}
@@ -526,13 +534,16 @@ export function VirtualizedLibrarySongs({
               }
               trackNumber={vRow.index + 1}
               title={track.title}
-              subtitle={`${track.artist_name} · ${track.album_title}`}
+              subtitle={compact ? undefined : `${track.artist_name} · ${track.album_title}`}
               duration={fmtDuration(track.duration_ms)}
               active={isActive || isSelected}
               onPlay={() => handlePlayFromIndex(vRow.index)}
               onClick={(e) => {
-                if (selectMode && onToggleSelectTrack) {
-                  onToggleSelectTrack(track.id, Boolean(e?.shiftKey), orderedTrackIds);
+                const ctrlOrMeta = Boolean(e?.ctrlKey || e?.metaKey);
+                const shift = Boolean(e?.shiftKey);
+                if (onToggleSelectTrack && (selectMode || ctrlOrMeta || shift)) {
+                  e?.preventDefault();
+                  onToggleSelectTrack(track.id, shift, orderedTrackIds);
                 } else {
                   handlePlayFromIndex(vRow.index);
                 }

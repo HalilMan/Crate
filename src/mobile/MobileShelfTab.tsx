@@ -29,7 +29,6 @@ import {
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { DuplicatesModal } from '../components/DuplicatesModal';
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
-import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
 import { IntegritySweepProgressBar, useIntegritySweep } from '../components/IntegritySweepBar';
 import {
@@ -850,14 +849,6 @@ export function MobileShelfTab({
       ) : (
         sub === 'albums' && (
           <div className="space-y-4">
-            {isOnline && (
-              <LibraryDynamicShelves
-                mobile
-                shelves={shelvesData}
-                onOpenLocalAlbum={onOpenLocalAlbum}
-              />
-            )}
-
             {(missingCoverCount > 0 || stackedGroupCount > 0) && (
               <div className="flex flex-wrap items-center gap-2">
                 <FilterChip
@@ -1783,9 +1774,7 @@ export function MobileShelfTab({
                     coverTooltip: `Open ${t.album_title}`,
                     title: t.title,
                     subtitle: `${t.artist_name} · ${t.album_title}`,
-                    statusSlot: isCorrupted ? (
-                      <Badge tone="err">{labelText}</Badge>
-                    ) : (
+                    statusSlot: (
                       <span
                         role="img"
                         aria-label={`${labelText}${specSuffix}`}

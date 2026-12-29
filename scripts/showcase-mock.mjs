@@ -4631,6 +4631,22 @@ const server = http.createServer(async (req, res) => {
       server_port: PORT,
     });
   }
+  if (path === '/api/v1/soulseek/health') {
+    return sendJson(req, res, 200, {
+      uploading_slots: 1,
+      upload_slots_limit: 3,
+      upload_speed_bps: 384000,
+      upload_speed_limit_kib: 0,
+      shared_dirs_count: 16,
+      shared_files_count: 6287,
+      files_uploaded_session: 4,
+      listen_port: 2234,
+      upnp_ok: false,
+      port_status: 'closed',
+      status_label: 'Port Closed',
+      hint: 'Forward TCP port 2234 on your router or enable UPnP so more peers can connect.',
+    });
+  }
   if (path === '/api/v1/slskd/status') {
     return sendJson(req, res, 200, {
       installed: true,

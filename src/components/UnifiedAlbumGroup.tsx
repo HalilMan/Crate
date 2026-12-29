@@ -324,16 +324,20 @@ export function UnifiedAlbumGroup({
                       : undefined
                   }
                   style={{ borderRadius: 'var(--r-sm)' }}
-                  className={`relative flex items-center gap-3 overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${
+                  className={`group/row relative flex items-center gap-3 overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${
                     row.onClick ? 'cursor-pointer' : ''
                   } ${
                     mobile
                       ? isCompact
-                        ? 'min-h-[44px] px-2 py-1'
-                        : 'min-h-[54px] px-2 py-2'
+                        ? hasProgress
+                          ? 'min-h-[46px] px-2.5 pt-1.5 pb-2.5'
+                          : 'min-h-[44px] px-2.5 py-1'
+                        : 'min-h-[54px] px-2.5 py-2'
                       : isCompact
-                        ? 'min-h-[34px] px-2 py-0.5'
-                        : 'min-h-[52px] px-2 py-2'
+                        ? hasProgress
+                          ? 'min-h-[40px] px-2.5 pt-2 pb-2.5'
+                          : 'min-h-[36px] px-2.5 py-1'
+                        : 'min-h-[52px] px-2.5 py-2'
                   }`}
                 >
                   {/* Optional Leading Slot (e.g. Wanted Track Checkbox) */}
@@ -449,7 +453,9 @@ export function UnifiedAlbumGroup({
 
                   {/* Dedicated Right-Aligned Status, Duration & Actions */}
                   <div
-                    className="flex shrink-0 items-center justify-end gap-2"
+                    className={`flex shrink-0 items-center justify-end ${
+                      mobile ? 'gap-2' : 'gap-3'
+                    }`}
                     onClick={(e) => e.stopPropagation()}
                   >
                     {row.statusSlot}

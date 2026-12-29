@@ -61,7 +61,13 @@ const queryClient = new QueryClient({
 
 export type ShelfSubTab = 'collection' | 'wanted' | 'lab';
 export type ShelfAlbumSort = 'recent' | 'alpha' | 'year' | 'incomplete';
-export type ShelfCollectionFilter = 'all' | 'incomplete' | 'following' | 'upgradeable' | 'ignored';
+export type ShelfCollectionFilter =
+  | 'all'
+  | 'incomplete'
+  | 'following'
+  | 'upgradeable'
+  | 'ignored'
+  | 'missing_covers';
 export type ArtistDiscographyTab =
   | 'overview'
   | 'albums'

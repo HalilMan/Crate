@@ -1501,7 +1501,7 @@ export function ArtistDetailPage({
                         latestRelease.title,
                       )
                     }
-                    className="pd-press flex min-w-0 flex-1 cursor-pointer items-center gap-4 text-left"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 text-left transition-opacity active:opacity-90"
                   >
                     <div
                       style={{ borderRadius: 'var(--r-sm)' }}

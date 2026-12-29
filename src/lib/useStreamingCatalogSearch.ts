@@ -43,13 +43,15 @@ export function useStreamingCatalogSearch({
   query,
   enabled,
   isOffline = false,
-  debounceMs = 80,
+  debounceMs = 120,
+  localDebounceMs = 40,
   submitNonce = 0,
 }: {
   query: string;
   enabled: boolean;
   isOffline?: boolean;
   debounceMs?: number;
+  localDebounceMs?: number;
   submitNonce?: number;
 }): StreamingCatalogSearchState {
   const [data, setData] = useState<CatalogSearchResponse | null>(null);
@@ -93,39 +95,43 @@ export function useStreamingCatalogSearch({
     let cancelled = false;
     let remoteArrived = false;
 
-    // Split debounce: 0ms instant local SQLite FTS5 Trigram + Levenshtein search on every keystroke
+    // Split debounce: 40ms local SQLite FTS5 preview + 120ms remote catalog stream
+    let localTimer: number | null = null;
     if (!isOffline && effectiveDelay > 0 && !cached) {
-      localAbortRef.current?.abort();
-      const localCtrl = new AbortController();
-      localAbortRef.current = localCtrl;
-      void api
-        .streamCatalogSearch(
-          trimmed,
-          (chunk) => {
-            if (cancelled || localCtrl.signal.aborted || remoteArrived) return;
-            const snap: CatalogSearchResponse = {
-              query: chunk.query ?? trimmed,
-              corrected_query: chunk.corrected_query ?? null,
-              artists: Array.isArray(chunk.artists) ? chunk.artists : [],
-              albums: Array.isArray(chunk.albums) ? chunk.albums : [],
-              tracks: Array.isArray(chunk.tracks) ? chunk.tracks : [],
-              url_intent: chunk.url_intent ?? null,
-            };
-            if (
-              snap.artists.length > 0 ||
-              snap.albums.length > 0 ||
-              snap.tracks.length > 0
-            ) {
-              setData(snap);
-              setStage('local');
-              setElapsedMs(typeof chunk.elapsed_ms === 'number' ? chunk.elapsed_ms : null);
-            }
-          },
-          { signal: localCtrl.signal, localOnly: true },
-        )
-        .catch(() => {
-          // Silent local-preview errors; remote stream handles surfacing errors
-        });
+      localTimer = window.setTimeout(() => {
+        if (cancelled || remoteArrived) return;
+        localAbortRef.current?.abort();
+        const localCtrl = new AbortController();
+        localAbortRef.current = localCtrl;
+        void api
+          .streamCatalogSearch(
+            trimmed,
+            (chunk) => {
+              if (cancelled || localCtrl.signal.aborted || remoteArrived) return;
+              const snap: CatalogSearchResponse = {
+                query: chunk.query ?? trimmed,
+                corrected_query: chunk.corrected_query ?? null,
+                artists: Array.isArray(chunk.artists) ? chunk.artists : [],
+                albums: Array.isArray(chunk.albums) ? chunk.albums : [],
+                tracks: Array.isArray(chunk.tracks) ? chunk.tracks : [],
+                url_intent: chunk.url_intent ?? null,
+              };
+              if (
+                snap.artists.length > 0 ||
+                snap.albums.length > 0 ||
+                snap.tracks.length > 0
+              ) {
+                setData(snap);
+                setStage('local');
+                setElapsedMs(typeof chunk.elapsed_ms === 'number' ? chunk.elapsed_ms : null);
+              }
+            },
+            { signal: localCtrl.signal, localOnly: true },
+          )
+          .catch(() => {
+            // Silent local-preview errors; remote stream handles surfacing errors
+          });
+      }, Math.min(localDebounceMs, effectiveDelay));
     }
 
     const timer = window.setTimeout(() => {
@@ -202,11 +208,12 @@ export function useStreamingCatalogSearch({
 
     return () => {
       cancelled = true;
+      if (localTimer !== null) window.clearTimeout(localTimer);
       window.clearTimeout(timer);
       localAbortRef.current?.abort();
       abortRef.current?.abort();
     };
-  }, [query, enabled, isOffline, debounceMs, submitNonce]);
+  }, [query, enabled, isOffline, debounceMs, localDebounceMs, submitNonce]);
 
   return { data, stage, isStreaming, elapsedMs, error };
 }

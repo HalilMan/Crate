@@ -1,27 +1,6 @@
-import {
-  DISPLAY_FONT_PRESETS,
-  UI_FONT_PRESETS,
-  type DisplayFontPreset,
-  type UiFontPreset,
-} from '../state/uiPrefs';
 import { Icon } from '../ui';
 
-const DISPLAY_FAMILY_CSS: Record<DisplayFontPreset, string> = {
-  cabinet: '"Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  clash: '"Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  bricolage:
-    '"Bricolage Grotesque Variable", "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-};
-
-const UI_FAMILY_CSS: Record<UiFontPreset, string> = {
-  rethink: '"Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  aspekta: '"Aspekta", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  clash: '"Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-};
-
 export interface AppearancePreviewCardProps {
-  displayFont: DisplayFontPreset;
-  uiFont: UiFontPreset;
   fontScale?: number;
   contrastBoost?: boolean;
   appIcon?: string;
@@ -31,7 +10,7 @@ export interface AppearancePreviewCardProps {
 
 /**
  * Live compact Appearance Preview Card (concentric 16px outer / 8px inner cover + 8px padding).
- * Updates instantaneously when Display Font, UI Font, Theme, Accent, OLED Contrast, or Font Scale changes.
+ * Updates instantaneously when Theme, Accent, OLED Contrast, App Icon, or Font Scale changes.
  */
 const VALID_APP_ICONS = new Set(['icon1', 'icon2', 'icon3', 'icon4']);
 
@@ -42,20 +21,12 @@ function resolveAppIconSrc(appIcon?: string): string | null {
 }
 
 export function AppearancePreviewCard({
-  displayFont,
-  uiFont,
   fontScale = 1,
   contrastBoost = false,
   appIcon,
   compact = false,
   className = '',
 }: AppearancePreviewCardProps) {
-  const displayMeta =
-    DISPLAY_FONT_PRESETS.find((p) => p.id === displayFont) ?? DISPLAY_FONT_PRESETS[0];
-  const uiMeta = UI_FONT_PRESETS.find((p) => p.id === uiFont) ?? UI_FONT_PRESETS[0];
-  const displayCss = DISPLAY_FAMILY_CSS[displayFont];
-  const uiCss = UI_FAMILY_CSS[uiFont];
-
   return (
     <div
       style={{
@@ -110,7 +81,7 @@ export function AppearancePreviewCard({
           <div className="min-w-0 flex-1">
             <p
               style={{
-                fontFamily: displayCss,
+                fontFamily: 'var(--pd-font-display)',
                 fontSize: `calc(${compact ? 16 : 18}px * ${fontScale})`,
                 lineHeight: 1.18,
                 fontWeight: 700,
@@ -123,7 +94,7 @@ export function AppearancePreviewCard({
             </p>
             <p
               style={{
-                fontFamily: uiCss,
+                fontFamily: 'var(--pd-font-ui)',
                 fontSize: `calc(12.5px * ${fontScale})`,
                 lineHeight: 1.35,
               }}
@@ -132,10 +103,10 @@ export function AppearancePreviewCard({
               Radiohead · 2007 · 10 tracks · 42:39
             </p>
             <p
-              style={{ fontFamily: uiCss }}
+              style={{ fontFamily: 'var(--pd-font-ui)' }}
               className="pd-micro pd-tabular mt-1 truncate text-[var(--pd-ink-3)]"
             >
-              {displayMeta.label} + {uiMeta.label} · {Math.round(fontScale * 100)}%
+              Cabinet Grotesk + Rethink Sans · {Math.round(fontScale * 100)}%
               {contrastBoost ? ' · OLED Boost' : ''}
             </p>
           </div>
@@ -149,7 +120,7 @@ export function AppearancePreviewCard({
             borderRadius: 'var(--r-pill)',
             backgroundColor: 'var(--pd-accent)',
             color: 'var(--pd-accent-ink)',
-            fontFamily: uiCss,
+            fontFamily: 'var(--pd-font-ui)',
           }}
           className="inline-flex shrink-0 items-center gap-1.5 px-3.5 text-[13px] font-semibold shadow-sm"
         >

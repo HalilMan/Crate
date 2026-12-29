@@ -4,7 +4,6 @@ import { api } from '../api/client';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import {
   CURATED_ACCENT_SWATCHES,
-  DISPLAY_FONT_PRESETS,
   useUiPrefsStore,
   type SurfaceTheme,
 } from '../state/uiPrefs';
@@ -21,13 +20,6 @@ const WIZARD_APP_ICONS = [
   { id: 'icon4', label: 'Aubergine', src: '/app-icons/icon4.png' },
 ] as const;
 
-const WIZARD_DISPLAY_FONT_CSS: Record<string, string> = {
-  cabinet: '"Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  clash: '"Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  bricolage:
-    '"Bricolage Grotesque Variable", "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-};
-
 export function FirstRunWizardModal() {
   const qc = useQueryClient();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -37,9 +29,6 @@ export function FirstRunWizardModal() {
     accentSwatch,
     setAccentSwatch,
     setDynamicColorMode,
-    displayFont,
-    setDisplayFont,
-    uiFont,
     fontScale,
     contrastBoost,
     wizardReplayOpen,
@@ -507,8 +496,6 @@ export function FirstRunWizardModal() {
               </div>
 
               <AppearancePreviewCard
-                displayFont={displayFont}
-                uiFont={uiFont}
                 fontScale={fontScale}
                 contrastBoost={contrastBoost}
                 appIcon={appIcon}
@@ -564,45 +551,6 @@ export function FirstRunWizardModal() {
                       );
                     })}
                   </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Display Font</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {DISPLAY_FONT_PRESETS.map((preset) => {
-                    const selected = displayFont === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setDisplayFont(preset.id)}
-                        style={{
-                          borderRadius: 'var(--r-lg)',
-                          backgroundColor: selected
-                            ? 'var(--pd-accent-soft)'
-                            : 'var(--pd-surface-1)',
-                          boxShadow: selected
-                            ? 'inset 0 0 0 1.5px var(--pd-accent)'
-                            : 'inset 0 0 0 1px var(--pd-hairline)',
-                        }}
-                        className="pd-press cursor-pointer px-3 py-2.5 text-left transition-colors"
-                      >
-                        <p
-                          style={{
-                            fontFamily: WIZARD_DISPLAY_FONT_CSS[preset.id],
-                            fontWeight: 700,
-                          }}
-                          className="pd-body-sm truncate text-[var(--pd-ink-1)]"
-                        >
-                          {preset.label.split(' ')[0]}
-                        </p>
-                        <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                          {preset.label.split(' ').slice(1).join(' ')}
-                        </p>
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
 
