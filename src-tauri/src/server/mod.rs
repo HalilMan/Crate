@@ -537,11 +537,22 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::catalog::save_catalog_override)
                 .delete(routes::catalog::delete_catalog_override),
         )
-        // Telemetry
+        // Telemetry & Collector Stats
         .route(
             "/api/v1/telemetry/play",
             post(routes::telemetry::record_play_event),
         )
+        .route("/api/v1/stats/overview", get(routes::stats::get_stats_overview))
+        .route("/api/v1/stats/quick-dig", get(routes::stats::get_quick_dig))
+        .route(
+            "/api/v1/stats/genre-aliases",
+            get(routes::stats::list_genre_aliases).post(routes::stats::upsert_genre_alias),
+        )
+        .route(
+            "/api/v1/stats/genre-aliases/{raw}",
+            delete(routes::stats::delete_genre_alias),
+        )
+        .route("/api/v1/stats/export", get(routes::stats::export_stats))
         // Local Noctis Bridge API (strictly direct loopback only)
         .route("/api/v1/bridge/ping", get(routes::bridge::ping))
         .route("/api/v1/bridge/scrobble", post(routes::bridge::scrobble))

@@ -3332,14 +3332,20 @@ pub async fn batch_edit_tags(
 
     if !succeeded_updates.is_empty() {
         let aa_db = album_artist_clean.clone();
+        let genre_db = genre_clean.clone();
         st.db
             .run(move |conn| {
                 let now = Utc::now().timestamp();
                 let mut touched_albums: HashSet<i64> = HashSet::new();
                 for (tid, alb_id, new_mtime, new_size) in succeeded_updates {
                     conn.execute(
-                        "UPDATE local_tracks SET mtime = ?1, file_size = ?2, updated_at = ?3 WHERE id = ?4",
-                        params![new_mtime, new_size, now, tid],
+                        "UPDATE local_tracks
+                         SET mtime = ?1,
+                             file_size = ?2,
+                             genre = COALESCE(?3, genre),
+                             updated_at = ?4
+                         WHERE id = ?5",
+                        params![new_mtime, new_size, genre_db, now, tid],
                     )?;
                     let _ = sync_local_track_fts(conn, tid);
                     touched_albums.insert(alb_id);

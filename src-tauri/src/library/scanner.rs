@@ -49,6 +49,7 @@ struct ExtractedTrack {
     track_number: Option<i64>,
     disc_number: Option<i64>,
     isrc: Option<String>,
+    genre: Option<String>,
     release_year: Option<i64>,
     release_date: Option<String>,
     quality_tier: String,
@@ -195,6 +196,7 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
     let mut track_number = parse_leading_track_num(&filename);
     let mut disc_number = None;
     let mut isrc = None;
+    let mut genre: Option<String> = None;
     let mut release_year = None;
     let mut release_date: Option<String> = None;
 
@@ -271,6 +273,12 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
                 if let Some(code) = tag.get_string(&lofty::tag::ItemKey::Isrc) {
                     isrc = Some(code.trim().to_string());
                 }
+                if let Some(g) = tag.genre() {
+                    let trimmed = g.trim();
+                    if !trimmed.is_empty() {
+                        genre = Some(trimmed.to_string());
+                    }
+                }
             }
         }
     }
@@ -329,6 +337,7 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
         track_number,
         disc_number,
         isrc,
+        genre,
         release_year,
         release_date,
         quality_tier,
@@ -660,8 +669,8 @@ pub async fn scan_library(
                 "INSERT INTO local_tracks (
                     album_id, artist_id, file_path, filename, mtime, file_size,
                     codec, bit_depth, sample_rate, bitrate_kbps, duration_ms,
-                    title, track_number, disc_number, isrc, quality_tier, audit_json, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                    title, track_number, disc_number, isrc, genre, quality_tier, audit_json, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
                  ON CONFLICT(file_path) DO UPDATE SET
                     album_id = excluded.album_id,
                     artist_id = excluded.artist_id,
@@ -677,6 +686,7 @@ pub async fn scan_library(
                     track_number = excluded.track_number,
                     disc_number = excluded.disc_number,
                     isrc = excluded.isrc,
+                    genre = COALESCE(excluded.genre, local_tracks.genre),
                     quality_tier = excluded.quality_tier,
                     audit_json = excluded.audit_json,
                     first_64kb_hash = CASE WHEN local_tracks.mtime = excluded.mtime AND local_tracks.file_size = excluded.file_size THEN local_tracks.first_64kb_hash ELSE NULL END,
@@ -705,6 +715,7 @@ pub async fn scan_library(
                     tr.track_number,
                     tr.disc_number,
                     tr.isrc,
+                    tr.genre,
                     quality_tier,
                     audit_json,
                     now
@@ -923,8 +934,8 @@ pub async fn upsert_single_local_file(
                 "INSERT INTO local_tracks (
                     album_id, artist_id, file_path, filename, mtime, file_size,
                     codec, bit_depth, sample_rate, bitrate_kbps, duration_ms,
-                    title, track_number, disc_number, isrc, quality_tier, audit_json, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                    title, track_number, disc_number, isrc, genre, quality_tier, audit_json, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
                  ON CONFLICT(file_path) DO UPDATE SET
                     album_id = excluded.album_id,
                     artist_id = excluded.artist_id,
@@ -940,6 +951,7 @@ pub async fn upsert_single_local_file(
                     track_number = excluded.track_number,
                     disc_number = excluded.disc_number,
                     isrc = excluded.isrc,
+                    genre = COALESCE(excluded.genre, local_tracks.genre),
                     quality_tier = excluded.quality_tier,
                     audit_json = COALESCE(excluded.audit_json, local_tracks.audit_json),
                     updated_at = excluded.updated_at",
@@ -959,6 +971,7 @@ pub async fn upsert_single_local_file(
                     tr.track_number,
                     tr.disc_number,
                     tr.isrc,
+                    tr.genre,
                     quality_tier,
                     audit_json,
                     now

@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS local_tracks (
     audit_fingerprint_verified_at INTEGER,
     master_ceiling TEXT,
     master_ceiling_source TEXT,
+    genre TEXT,
+    external_play_count INTEGER NOT NULL DEFAULT 0,
+    bpm REAL,
+    musical_key TEXT,
     updated_at INTEGER NOT NULL
 );
 
@@ -190,13 +194,54 @@ CREATE TABLE IF NOT EXISTS play_events (
     catalog_album_id TEXT,
     catalog_artist_id TEXT,
     duration_listened_ms INTEGER NOT NULL DEFAULT 0,
+    listen_duration_ms INTEGER NOT NULL DEFAULT 0,
     track_duration_ms INTEGER,
-    source TEXT NOT NULL DEFAULT 'local',
-    played_at INTEGER NOT NULL
+    skip_ratio REAL,
+    source TEXT NOT NULL DEFAULT 'crate_desktop',
+    discovery_origin TEXT NOT NULL DEFAULT 'library',
+    session_id TEXT,
+    is_passive_loop INTEGER NOT NULL DEFAULT 0,
+    played_at INTEGER NOT NULL,
+    played_at_iso TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_play_events_played_at ON play_events(played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_play_events_artist_key ON play_events(artist_key, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_play_events_album_key ON play_events(album_key, played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_play_events_session ON play_events(session_id, played_at);
+CREATE INDEX IF NOT EXISTS idx_play_events_hour ON play_events(strftime('%H', played_at_iso));
+CREATE INDEX IF NOT EXISTS idx_play_events_dow ON play_events(strftime('%w', played_at_iso));
+
+CREATE TABLE IF NOT EXISTS daily_artist_stats (
+    date TEXT NOT NULL,
+    artist_key TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    total_duration_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date, artist_key)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_artist_stats_artist ON daily_artist_stats(artist_key, date DESC);
+
+CREATE TABLE IF NOT EXISTS daily_album_stats (
+    date TEXT NOT NULL,
+    album_key TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    album_title TEXT NOT NULL,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    total_duration_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date, album_key)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_album_stats_album ON daily_album_stats(album_key, date DESC);
+
+CREATE TABLE IF NOT EXISTS genre_aliases (
+    raw_genre TEXT PRIMARY KEY,
+    canonical_genre TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS noctis_sync_state (
+    track_key TEXT PRIMARY KEY,
+    legacy_play_count INTEGER NOT NULL DEFAULT 0,
+    last_sync_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS artist_affinity (
     artist_key TEXT PRIMARY KEY,

@@ -1,5 +1,5 @@
 use crate::db::telemetry::{
-    record_play_event_with_status as db_record_play_event_with_status, PlayEventAck, PlayEventInput,
+    record_play_event_detailed as db_record_play_event_detailed, PlayEventAck, PlayEventInput,
 };
 use crate::server::state::{ApiError, AppState};
 use axum::extract::State;
@@ -22,15 +22,17 @@ pub async fn record_play_event(
     Json(body): Json<PlayEventInput>,
 ) -> Result<Json<PlayEventAck>, ApiError> {
     let now = Utc::now().timestamp();
-    let (id, is_new_play) = st
+    let outcome = st
         .db
-        .run(move |conn| db_record_play_event_with_status(conn, &body, now))
+        .run(move |conn| db_record_play_event_detailed(conn, &body, now))
         .await?;
-    if is_new_play {
+    if outcome.is_new_play {
         note_new_play_and_maybe_refresh(&st);
     }
     Ok(Json(PlayEventAck {
-        ok: id.is_some(),
-        id,
+        ok: outcome.id.is_some(),
+        id: outcome.id,
+        recorded: outcome.is_new_play,
+        is_passive_loop: outcome.is_passive_loop,
     }))
 }

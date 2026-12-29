@@ -39,6 +39,16 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE local_tracks ADD COLUMN audit_fingerprint_verified_at INTEGER",
         "ALTER TABLE local_tracks ADD COLUMN master_ceiling TEXT",
         "ALTER TABLE local_tracks ADD COLUMN master_ceiling_source TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN genre TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN external_play_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE local_tracks ADD COLUMN bpm REAL",
+        "ALTER TABLE local_tracks ADD COLUMN musical_key TEXT",
+        "ALTER TABLE play_events ADD COLUMN listen_duration_ms INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE play_events ADD COLUMN skip_ratio REAL",
+        "ALTER TABLE play_events ADD COLUMN discovery_origin TEXT NOT NULL DEFAULT 'library'",
+        "ALTER TABLE play_events ADD COLUMN session_id TEXT",
+        "ALTER TABLE play_events ADD COLUMN is_passive_loop INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE play_events ADD COLUMN played_at_iso TEXT NOT NULL DEFAULT ''",
     ];
     for sql in alters {
         if let Err(e) = conn.execute(sql, []) {
@@ -137,8 +147,253 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             name,
             secondary_text,
             tokenize='trigram'
-        );",
+        );
+        CREATE INDEX IF NOT EXISTS idx_play_events_session ON play_events(session_id, played_at);
+        CREATE INDEX IF NOT EXISTS idx_play_events_hour ON play_events(strftime('%H', played_at_iso));
+        CREATE INDEX IF NOT EXISTS idx_play_events_dow ON play_events(strftime('%w', played_at_iso));
+        CREATE TABLE IF NOT EXISTS daily_artist_stats (
+            date TEXT NOT NULL,
+            artist_key TEXT NOT NULL,
+            artist_name TEXT NOT NULL,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            total_duration_ms INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (date, artist_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_artist_stats_artist ON daily_artist_stats(artist_key, date DESC);
+        CREATE TABLE IF NOT EXISTS daily_album_stats (
+            date TEXT NOT NULL,
+            album_key TEXT NOT NULL,
+            artist_name TEXT NOT NULL,
+            album_title TEXT NOT NULL,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            total_duration_ms INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (date, album_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_album_stats_album ON daily_album_stats(album_key, date DESC);
+        CREATE TABLE IF NOT EXISTS genre_aliases (
+            raw_genre TEXT PRIMARY KEY,
+            canonical_genre TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS noctis_sync_state (
+            track_key TEXT PRIMARY KEY,
+            legacy_play_count INTEGER NOT NULL DEFAULT 0,
+            last_sync_at INTEGER NOT NULL
+        );
+        DROP TRIGGER IF EXISTS trg_play_events_daily_artist_rollup;
+        CREATE TRIGGER trg_play_events_daily_artist_rollup
+        AFTER INSERT ON play_events
+        WHEN NEW.is_passive_loop = 0
+          AND TRIM(COALESCE(NEW.artist_key, '')) != ''
+          AND (
+              (NEW.source IN ('preview', 'crate_preview')
+               AND MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 10000)
+              OR (NEW.source NOT IN ('preview', 'crate_preview')
+                  AND (
+                      (NEW.track_duration_ms IS NOT NULL
+                       AND NEW.track_duration_ms > 30000
+                       AND (MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 240000
+                            OR MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) * 2 >= NEW.track_duration_ms))
+                      OR (NEW.track_duration_ms IS NULL
+                          AND MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 30000)
+                  ))
+          )
+        BEGIN
+            INSERT INTO daily_artist_stats (date, artist_key, artist_name, play_count, total_duration_ms)
+            VALUES (
+                CASE WHEN LENGTH(COALESCE(NEW.played_at_iso, '')) >= 10
+                     THEN SUBSTR(NEW.played_at_iso, 1, 10)
+                     ELSE DATE(NEW.played_at, 'unixepoch')
+                END,
+                NEW.artist_key,
+                NEW.artist_name,
+                1,
+                MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0))
+            )
+            ON CONFLICT(date, artist_key) DO UPDATE SET
+                artist_name = excluded.artist_name,
+                play_count = daily_artist_stats.play_count + 1,
+                total_duration_ms = daily_artist_stats.total_duration_ms + excluded.total_duration_ms;
+        END;
+        DROP TRIGGER IF EXISTS trg_play_events_daily_album_rollup;
+        CREATE TRIGGER trg_play_events_daily_album_rollup
+        AFTER INSERT ON play_events
+        WHEN NEW.is_passive_loop = 0
+          AND TRIM(COALESCE(NEW.album_key, '')) != ''
+          AND (
+              (NEW.source IN ('preview', 'crate_preview')
+               AND MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 10000)
+              OR (NEW.source NOT IN ('preview', 'crate_preview')
+                  AND (
+                      (NEW.track_duration_ms IS NOT NULL
+                       AND NEW.track_duration_ms > 30000
+                       AND (MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 240000
+                            OR MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) * 2 >= NEW.track_duration_ms))
+                      OR (NEW.track_duration_ms IS NULL
+                          AND MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0)) >= 30000)
+                  ))
+          )
+        BEGIN
+            INSERT INTO daily_album_stats (date, album_key, artist_name, album_title, play_count, total_duration_ms)
+            VALUES (
+                CASE WHEN LENGTH(COALESCE(NEW.played_at_iso, '')) >= 10
+                     THEN SUBSTR(NEW.played_at_iso, 1, 10)
+                     ELSE DATE(NEW.played_at, 'unixepoch')
+                END,
+                NEW.album_key,
+                NEW.artist_name,
+                NEW.album_title,
+                1,
+                MAX(COALESCE(NEW.listen_duration_ms, 0), COALESCE(NEW.duration_listened_ms, 0))
+            )
+            ON CONFLICT(date, album_key) DO UPDATE SET
+                artist_name = excluded.artist_name,
+                album_title = excluded.album_title,
+                play_count = daily_album_stats.play_count + 1,
+                total_duration_ms = daily_album_stats.total_duration_ms + excluded.total_duration_ms;
+        END;",
     )?;
+
+    // Backfill played_at_iso & listen_duration_ms on legacy play_events rows
+    conn.execute(
+        "UPDATE play_events
+         SET played_at_iso = strftime('%Y-%m-%dT%H:%M:%SZ', played_at, 'unixepoch')
+         WHERE COALESCE(played_at_iso, '') = '' AND played_at > 0",
+        [],
+    )?;
+    conn.execute(
+        "UPDATE play_events
+         SET listen_duration_ms = duration_listened_ms
+         WHERE listen_duration_ms = 0 AND duration_listened_ms > 0",
+        [],
+    )?;
+
+    // One-time backfill of daily_artist_stats & daily_album_stats from any existing valid play_events
+    let daily_artist_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM daily_artist_stats", [], |r| r.get(0))
+        .unwrap_or(0);
+    if daily_artist_count == 0 {
+        conn.execute(
+            "INSERT INTO daily_artist_stats (date, artist_key, artist_name, play_count, total_duration_ms)
+             SELECT
+                 CASE WHEN LENGTH(COALESCE(played_at_iso, '')) >= 10
+                      THEN SUBSTR(played_at_iso, 1, 10)
+                      ELSE DATE(played_at, 'unixepoch')
+                 END AS d,
+                 artist_key,
+                 MAX(artist_name),
+                 COUNT(*),
+                 SUM(MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)))
+             FROM play_events
+             WHERE is_passive_loop = 0
+               AND TRIM(COALESCE(artist_key, '')) != ''
+               AND (
+                   (source IN ('preview', 'crate_preview')
+                    AND MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 10000)
+                   OR (source NOT IN ('preview', 'crate_preview')
+                       AND (
+                           (track_duration_ms IS NOT NULL
+                            AND track_duration_ms > 30000
+                            AND (MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 240000
+                                 OR MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) * 2 >= track_duration_ms))
+                           OR (track_duration_ms IS NULL
+                               AND MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 30000)
+                       ))
+               )
+             GROUP BY d, artist_key",
+            [],
+        )?;
+    }
+
+    let daily_album_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM daily_album_stats", [], |r| r.get(0))
+        .unwrap_or(0);
+    if daily_album_count == 0 {
+        conn.execute(
+            "INSERT INTO daily_album_stats (date, album_key, artist_name, album_title, play_count, total_duration_ms)
+             SELECT
+                 CASE WHEN LENGTH(COALESCE(played_at_iso, '')) >= 10
+                      THEN SUBSTR(played_at_iso, 1, 10)
+                      ELSE DATE(played_at, 'unixepoch')
+                 END AS d,
+                 album_key,
+                 MAX(artist_name),
+                 MAX(album_title),
+                 COUNT(*),
+                 SUM(MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)))
+             FROM play_events
+             WHERE is_passive_loop = 0
+               AND TRIM(COALESCE(album_key, '')) != ''
+               AND (
+                   (source IN ('preview', 'crate_preview')
+                    AND MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 10000)
+                   OR (source NOT IN ('preview', 'crate_preview')
+                       AND (
+                           (track_duration_ms IS NOT NULL
+                            AND track_duration_ms > 30000
+                            AND (MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 240000
+                                 OR MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) * 2 >= track_duration_ms))
+                           OR (track_duration_ms IS NULL
+                               AND MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0)) >= 30000)
+                       ))
+               )
+             GROUP BY d, album_key",
+            [],
+        )?;
+    }
+
+    // Seed sensible default canonical genre aliases (INSERT OR IGNORE so user edits are never overwritten)
+    const DEFAULT_GENRE_ALIASES: &[(&str, &str)] = &[
+        ("Hip Hop", "Hip-Hop"),
+        ("Hip-Hop", "Hip-Hop"),
+        ("Hip-Hop/Rap", "Hip-Hop"),
+        ("Hip Hop/Rap", "Hip-Hop"),
+        ("Rap", "Hip-Hop"),
+        ("Trap", "Hip-Hop"),
+        ("Boom Bap", "Hip-Hop"),
+        ("Cloud Rap", "Hip-Hop"),
+        ("Alternative Hip-Hop", "Hip-Hop"),
+        ("Alternative Hip Hop", "Hip-Hop"),
+        ("Southern Hip-Hop", "Hip-Hop"),
+        ("R&B", "R&B"),
+        ("RnB", "R&B"),
+        ("R&B/Soul", "R&B"),
+        ("Contemporary R&B", "R&B"),
+        ("Rhythm & Blues", "R&B"),
+        ("Electronic", "Electronic"),
+        ("Electronica", "Electronic"),
+        ("EDM", "Electronic"),
+        ("Electro", "Electronic"),
+        ("Alt Rock", "Alternative Rock"),
+        ("Alt-Rock", "Alternative Rock"),
+        ("Alternative Rock", "Alternative Rock"),
+        ("Indie", "Indie Rock"),
+        ("Indie Rock", "Indie Rock"),
+        ("Post Punk", "Post-Punk"),
+        ("Post-Punk", "Post-Punk"),
+        ("Lo-Fi", "Lo-Fi"),
+        ("Lo Fi", "Lo-Fi"),
+        ("Lofi", "Lo-Fi"),
+        ("Synth-Pop", "Synth-Pop"),
+        ("Synthpop", "Synth-Pop"),
+        ("Synth Pop", "Synth-Pop"),
+        ("K-Pop", "K-Pop"),
+        ("Kpop", "K-Pop"),
+        ("K Pop", "K-Pop"),
+        ("J-Pop", "J-Pop"),
+        ("Jpop", "J-Pop"),
+        ("J Pop", "J-Pop"),
+        ("Drum & Bass", "Drum & Bass"),
+        ("Drum and Bass", "Drum & Bass"),
+        ("DnB", "Drum & Bass"),
+        ("Singer/Songwriter", "Singer-Songwriter"),
+        ("Singer-Songwriter", "Singer-Songwriter"),
+    ];
+    for (raw, canonical) in DEFAULT_GENRE_ALIASES {
+        conn.execute(
+            "INSERT OR IGNORE INTO genre_aliases (raw_genre, canonical_genre) VALUES (?1, ?2)",
+            rusqlite::params![raw, canonical],
+        )?;
+    }
     let fts_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM library_search_fts", [], |r| r.get(0))
         .unwrap_or(0);
@@ -259,6 +514,18 @@ impl Database {
         tokio::task::spawn_blocking(move || db.with_read_conn(f))
             .await
             .context("blocking read DB task panicked")?
+    }
+
+    /// Politely truncates the SQLite WAL file during idle maintenance windows so
+    /// `.db-wal` never grows unbounded. Returns `(busy, log_frames, checkpointed_frames)`.
+    pub async fn checkpoint_wal_truncate(&self) -> Result<(i64, i64, i64)> {
+        self.run(|conn| {
+            let res = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            })?;
+            Ok(res)
+        })
+        .await
     }
 }
 

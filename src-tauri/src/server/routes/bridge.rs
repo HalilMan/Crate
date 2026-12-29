@@ -397,6 +397,12 @@ pub struct BridgeScrobbleRequest {
     pub is_favorite: Option<bool>,
     #[serde(default)]
     pub played_at: Option<i64>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub discovery_origin: Option<String>,
+    #[serde(default)]
+    pub incognito: Option<bool>,
 }
 
 pub async fn scrobble(
@@ -453,9 +459,15 @@ pub async fn scrobble(
                 catalog_album_id: None,
                 catalog_artist_id: None,
                 duration_listened_ms,
+                listen_duration_ms: Some(duration_listened_ms),
                 track_duration_ms: track_duration_ms
                     .or_else(|| matched.as_ref().and_then(|t| t.duration_ms)),
                 source: Some("noctis".to_string()),
+                discovery_origin: body
+                    .discovery_origin
+                    .or_else(|| Some("noctis_import".to_string())),
+                session_id: body.session_id,
+                incognito: body.incognito,
                 played_at: body.played_at,
             };
             db_record_play_event_with_status(conn, &input, now)
@@ -500,6 +512,26 @@ pub struct NoctisPlaylistInput {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct NoctisTrackSyncInput {
+    #[serde(default, alias = "filePath", alias = "path", alias = "FilePath")]
+    pub file_path: Option<String>,
+    #[serde(default, alias = "Artist")]
+    pub artist: Option<String>,
+    #[serde(default, alias = "Album")]
+    pub album: Option<String>,
+    #[serde(default, alias = "Title")]
+    pub title: Option<String>,
+    #[serde(default, alias = "playCount", alias = "PlayCount")]
+    pub play_count: Option<i64>,
+    #[serde(default, alias = "Bpm", alias = "BPM")]
+    pub bpm: Option<f64>,
+    #[serde(default, alias = "musicalKey", alias = "MusicalKey", alias = "key", alias = "Key")]
+    pub musical_key: Option<String>,
+    #[serde(default, alias = "Genre")]
+    pub genre: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct NoctisSyncRequest {
     #[serde(default)]
     pub favorite_artists: Vec<String>,
@@ -507,6 +539,14 @@ pub struct NoctisSyncRequest {
     pub artwork_hints: Vec<NoctisArtworkHint>,
     #[serde(default)]
     pub playlists: Vec<NoctisPlaylistInput>,
+    #[serde(
+        default,
+        alias = "track_stats",
+        alias = "trackStats",
+        alias = "TrackStats",
+        alias = "Tracks"
+    )]
+    pub tracks: Vec<NoctisTrackSyncInput>,
     #[serde(default)]
     pub app_version: Option<String>,
     #[serde(default)]
@@ -525,7 +565,7 @@ pub async fn noctis_sync(
     }
 
     let now = Utc::now().timestamp();
-    let (artwork_count, playlists_count, favorites_followed) = st
+    let (artwork_count, playlists_count, favorites_followed, tracks_synced, external_plays_added) = st
         .db
         .run(move |conn| {
             let tx = conn.transaction()?;
@@ -642,8 +682,97 @@ pub async fn noctis_sync(
                 }
             }
 
+            // High-Water Mark Delta reconciliation for Noctis historical PlayCount, BPM, and MusicalKey
+            let mut tracks_synced: usize = 0;
+            let mut external_plays_added: i64 = 0;
+            for item in &body.tracks {
+                let matched = resolve_local_track(
+                    &tx,
+                    item.file_path.as_deref(),
+                    item.artist.as_deref(),
+                    item.title.as_deref(),
+                    item.album.as_deref(),
+                )?;
+
+                let track_key = if let Some(ref tr) = matched {
+                    format!("local::{}", tr.id)
+                } else if let Some(tp) = item
+                    .file_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    format!("path::{}", normalize_fs_path(tp))
+                } else {
+                    let a = normalize_title(item.artist.as_deref().unwrap_or(""));
+                    let al = normalize_title(item.album.as_deref().unwrap_or(""));
+                    let t = normalize_title(item.title.as_deref().unwrap_or(""));
+                    if a.is_empty() || t.is_empty() {
+                        continue;
+                    }
+                    format!("meta::{}::{}::{}", a, al, t)
+                };
+
+                let mut delta: i64 = 0;
+                if let Some(raw_count) = item.play_count {
+                    let noctis_count = raw_count.max(0);
+                    let legacy_play_count: i64 = tx
+                        .query_row(
+                            "SELECT legacy_play_count FROM noctis_sync_state WHERE track_key = ?1",
+                            params![&track_key],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(0);
+                    delta = (noctis_count - legacy_play_count).max(0);
+                    let high_water = legacy_play_count.max(noctis_count);
+                    tx.execute(
+                        "INSERT INTO noctis_sync_state (track_key, legacy_play_count, last_sync_at)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(track_key) DO UPDATE SET
+                            legacy_play_count = MAX(noctis_sync_state.legacy_play_count, excluded.legacy_play_count),
+                            last_sync_at = excluded.last_sync_at",
+                        params![&track_key, high_water, now],
+                    )?;
+                }
+
+                if let Some(ref tr) = matched {
+                    let bpm_clean = item.bpm.filter(|b| b.is_finite() && *b > 0.0 && *b < 400.0);
+                    let key_clean = item
+                        .musical_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let genre_clean = item
+                        .genre
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+
+                    tx.execute(
+                        "UPDATE local_tracks
+                         SET external_play_count = external_play_count + ?1,
+                             bpm = COALESCE(?2, bpm),
+                             musical_key = COALESCE(?3, musical_key),
+                             genre = COALESCE(NULLIF(TRIM(genre), ''), ?4),
+                             updated_at = ?5
+                         WHERE id = ?6",
+                        params![delta, bpm_clean, key_clean, genre_clean, now, tr.id],
+                    )?;
+                    external_plays_added += delta;
+                    tracks_synced += 1;
+                }
+            }
+
             tx.commit()?;
-            Ok((artwork_count, playlists_count, favorites_followed))
+            Ok((
+                artwork_count,
+                playlists_count,
+                favorites_followed,
+                tracks_synced,
+                external_plays_added,
+            ))
         })
         .await?;
 
@@ -652,6 +781,8 @@ pub async fn noctis_sync(
         "artwork_hints_synced": artwork_count,
         "playlists_synced": playlists_count,
         "favorites_followed": favorites_followed,
+        "tracks_synced": tracks_synced,
+        "external_plays_added": external_plays_added,
         "synced_at": now,
     }))
     .into_response())
@@ -1413,5 +1544,153 @@ mod tests {
         assert_eq!(ev["data"]["verdict"], "lossless");
         assert_eq!(ev["data"]["quality_label"], "16-bit / 44.1 kHz FLAC");
         assert_eq!(ev["data"]["replaced_local_track_id"], 42);
+    }
+
+    #[tokio::test]
+    async fn noctis_sync_high_water_mark_delta_reconciles_playcount_bpm_and_key_without_double_counting() {
+        let state = test_bridge_state(false);
+        let now = Utc::now().timestamp();
+        let track_path = r"D:\TestLibrary\Aphex Twin\SAW\01 Xtal.flac";
+
+        let track_id: i64 = state
+            .db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (folder_name, display_name, updated_at) VALUES ('Aphex Twin', 'Aphex Twin', ?1)",
+                    params![now],
+                )?;
+                let artist_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_albums (artist_id, folder_path, title, updated_at) VALUES (?1, 'D:\\TestLibrary\\Aphex Twin\\SAW', 'Selected Ambient Works', ?2)",
+                    params![artist_id, now],
+                )?;
+                let album_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_tracks (
+                        album_id, artist_id, file_path, filename, mtime, file_size,
+                        codec, duration_ms, title, updated_at
+                     ) VALUES (?1, ?2, ?3, '01 Xtal.flac', ?4, 99999, 'flac', 294000, 'Xtal', ?4)",
+                    params![album_id, artist_id, track_path, now],
+                )?;
+                Ok(conn.last_insert_rowid())
+            })
+            .await
+            .unwrap();
+
+        let app = build_router(state.clone());
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 52010);
+
+        // Sync 1: Noctis reports PlayCount = 15, BPM = 115.5, MusicalKey = "F#m"
+        let r1 = app
+            .clone()
+            .oneshot(make_req(
+                Method::POST,
+                "/api/v1/bridge/noctis-sync",
+                lo,
+                vec![],
+                Some(serde_json::json!({
+                    "tracks": [{
+                        "file_path": track_path,
+                        "PlayCount": 15,
+                        "Bpm": 115.5,
+                        "MusicalKey": "F#m"
+                    }]
+                })),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let j1 = read_json(r1).await;
+        assert_eq!(j1["tracks_synced"], 1);
+        assert_eq!(j1["external_plays_added"], 15);
+
+        // Sync 2: Repeated identical sync (PlayCount still 15) -> delta = 0 (ZERO double-counting)
+        let r2 = app
+            .clone()
+            .oneshot(make_req(
+                Method::POST,
+                "/api/v1/bridge/noctis-sync",
+                lo,
+                vec![],
+                Some(serde_json::json!({
+                    "tracks": [{
+                        "file_path": track_path,
+                        "PlayCount": 15,
+                        "Bpm": 115.5,
+                        "MusicalKey": "F#m"
+                    }]
+                })),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        let j2 = read_json(r2).await;
+        assert_eq!(j2["external_plays_added"], 0);
+
+        // Sync 3: Lower count (e.g. partial DB reset in Noctis = 10) -> delta = 0, high-water preserved
+        let r3 = app
+            .clone()
+            .oneshot(make_req(
+                Method::POST,
+                "/api/v1/bridge/noctis-sync",
+                lo,
+                vec![],
+                Some(serde_json::json!({
+                    "tracks": [{
+                        "file_path": track_path,
+                        "PlayCount": 10
+                    }]
+                })),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        let j3 = read_json(r3).await;
+        assert_eq!(j3["external_plays_added"], 0);
+
+        // Sync 4: Noctis count increases to 22 -> delta = 7 (22 - 15)
+        let r4 = app
+            .oneshot(make_req(
+                Method::POST,
+                "/api/v1/bridge/noctis-sync",
+                lo,
+                vec![],
+                Some(serde_json::json!({
+                    "tracks": [{
+                        "file_path": track_path,
+                        "PlayCount": 22,
+                        "Bpm": 116.0,
+                        "MusicalKey": "F# minor"
+                    }]
+                })),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r4.status(), StatusCode::OK);
+        let j4 = read_json(r4).await;
+        assert_eq!(j4["external_plays_added"], 7);
+
+        let (ext_plays, bpm, mkey, legacy_hwm): (i64, Option<f64>, Option<String>, i64) = state
+            .db
+            .run(move |conn| {
+                let (e, b, k): (i64, Option<f64>, Option<String>) = conn.query_row(
+                    "SELECT external_play_count, bpm, musical_key FROM local_tracks WHERE id = ?1",
+                    params![track_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                let hwm: i64 = conn.query_row(
+                    "SELECT legacy_play_count FROM noctis_sync_state WHERE track_key = ?1",
+                    params![format!("local::{}", track_id)],
+                    |r| r.get(0),
+                )?;
+                Ok((e, b, k, hwm))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(ext_plays, 22);
+        assert_eq!(legacy_hwm, 22);
+        assert_eq!(bpm, Some(116.0));
+        assert_eq!(mkey.as_deref(), Some("F# minor"));
     }
 }

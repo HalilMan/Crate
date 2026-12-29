@@ -82,6 +82,37 @@ fn start_backend_services(
         events_tx.clone(),
         state.library_watcher_tx.subscribe(),
     );
+    let wal_db = db.clone();
+    let wal_integrity = state.integrity_sweep.clone();
+    let wal_duplicates = state.duplicate_scan.clone();
+    rt.spawn(async move {
+        // Polite idle WAL checkpointing so crate.db-wal never grows unbounded.
+        tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+        loop {
+            interval.tick().await;
+            let sweep_running = wal_integrity.status.read().map(|s| s.running).unwrap_or(false);
+            let dup_running = wal_duplicates.status.read().map(|s| s.running).unwrap_or(false);
+            if sweep_running || dup_running {
+                continue;
+            }
+            match wal_db.checkpoint_wal_truncate().await {
+                Ok((busy, log_frames, checkpointed)) => {
+                    if log_frames > 0 {
+                        tracing::debug!(
+                            "Idle WAL checkpoint(TRUNCATE): busy={}, log={}, checkpointed={}",
+                            busy,
+                            log_frames,
+                            checkpointed
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!("Idle WAL checkpoint skipped: {}", e);
+                }
+            }
+        }
+    });
     spawn_download_orchestrator(db, cfg_arc, slskd, slskd_limiter, events_tx.clone());
 
     let radar_catalog = state.catalog.clone();
