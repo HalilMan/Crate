@@ -30,7 +30,7 @@ export type PersistedMobileAlbumSort = 'recent' | 'title' | 'artist' | 'year';
 export type PersistedArtistSort = 'name' | 'albums' | 'tracks';
 export type PersistedWantedSort = 'fewest' | 'most' | 'title';
 export type PersistedMasteringSort = 'artist' | 'title' | 'bitrate';
-export type PersistedMasteringFilter = 'suspect' | 'lossy' | 'all' | null;
+export type PersistedMasteringFilter = 'corrupted' | 'suspect' | 'lossy' | 'all' | null;
 export type PersistedMasteringViewMode = 'album' | 'tracks';
 export type PersistedDownloadsFilter = 'all' | 'active' | 'needs_action' | 'done';
 

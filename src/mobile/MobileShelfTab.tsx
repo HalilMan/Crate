@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -16,6 +16,7 @@ import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore, useEnqueueDownloads } from '../state/downloadsUi';
 import {
   buildMasteringIssues,
+  formatCorruptedLabel,
   useMasteringUiStore,
   type MasteringFilter,
   type MasteringIssueItem,
@@ -26,6 +27,7 @@ import {
   type OfflineShelfSnapshot,
 } from '../state/offlineShelfCache';
 import { useUiPrefsStore } from '../state/uiPrefs';
+import { DuplicatesModal } from '../components/DuplicatesModal';
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
 import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
@@ -47,6 +49,13 @@ import {
   Segmented,
   Skeleton,
 } from '../ui';
+import {
+  FastScrollRail,
+  buildLetterBuckets,
+  buildYearBuckets,
+  yearBucketForItem,
+  type FastScrollBucket,
+} from './FastScrollRail';
 import { hapticMedium } from './mobileNative';
 import { MobileSheet } from './MobileSheet';
 import { MobileActionSheet, type MobileActionSheetItem, type MobileCertPayload } from './MobileSheets';
@@ -193,8 +202,13 @@ export function MobileShelfTab({
   const [songSort, setSongSort] = useState<LibraryTrackSort>('recent');
   const [songDir, setSongDir] = useState<SortDirection>('desc');
   const [editionPickerStack, setEditionPickerStack] = useState<StackedAlbumEntry | null>(null);
+  const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
   const [labActionTarget, setLabActionTarget] = useState<MasteringIssueItem | null>(null);
   const [bestAvailableSheetOpen, setBestAvailableSheetOpen] = useState(false);
+  const [songsSnapshot, setSongsSnapshot] = useState<LocalTrack[]>([]);
+  const songsJumpRef = useRef<((index: number) => void) | null>(null);
+  const albumListRef = useRef<HTMLDivElement | null>(null);
+  const artistListRef = useRef<HTMLDivElement | null>(null);
   const integritySweep = useIntegritySweep(isOnline && sub === 'lab');
   const unlockBestMut = useMutation({
     mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
@@ -252,6 +266,12 @@ export function MobileShelfTab({
     queryKey: ['library', 'shelves'],
     queryFn: api.getLibraryShelves,
     enabled: isOnline && (sub === 'albums' || sub === 'songs'),
+  });
+
+  const { data: duplicatesPreview } = useQuery({
+    queryKey: ['library', 'duplicates'],
+    queryFn: api.getDuplicates,
+    enabled: isOnline && (sub === 'albums' || sub === 'artists' || sub === 'songs'),
   });
 
   const albums = albumsData ?? EMPTY_ALBUMS;
@@ -423,18 +443,29 @@ export function MobileShelfTab({
     return sorted;
   }, [missing, q, wantedSort]);
 
+  const rawCorruptedTracks = audit?.corrupted_tracks ?? [];
   const rawSuspectTracks = audit?.suspect_tracks ?? [];
   const rawLossyTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
+  const activeCorruptedPreCount = useMemo(
+    () => rawCorruptedTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
+    [rawCorruptedTracks, dismissedMasteringIds],
+  );
   const activeSuspectPreCount = useMemo(
     () => rawSuspectTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
     [rawSuspectTracks, dismissedMasteringIds],
   );
   const unverifiedFlacCount = audit?.unverified_flac_count ?? 0;
   const effectiveLabFilter: MasteringFilter =
-    labFilter ?? (activeSuspectPreCount > 0 ? 'suspect' : 'lossy');
+    labFilter ??
+    (activeCorruptedPreCount > 0
+      ? 'corrupted'
+      : activeSuspectPreCount > 0
+        ? 'suspect'
+        : 'lossy');
 
   const masteringData = useMemo(() => {
     const built = buildMasteringIssues({
+      corruptedTracks: rawCorruptedTracks,
       suspectTracks: rawSuspectTracks,
       lossyTracks: rawLossyTracks,
       dismissedIds: dismissedMasteringIds,
@@ -459,7 +490,127 @@ export function MobileShelfTab({
       });
     });
     return { ...built, flatItems: sortedFlat };
-  }, [rawSuspectTracks, rawLossyTracks, dismissedMasteringIds, effectiveLabFilter, filter, labSort]);
+  }, [
+    rawCorruptedTracks,
+    rawSuspectTracks,
+    rawLossyTracks,
+    dismissedMasteringIds,
+    effectiveLabFilter,
+    filter,
+    labSort,
+  ]);
+
+  const fastScrollConfig = useMemo<{
+    mode: 'alpha' | 'year';
+    buckets: FastScrollBucket[];
+  } | null>(() => {
+    if (sub === 'albums' && stackedAlbums.length >= 6) {
+      if (albumSort === 'title') {
+        return {
+          mode: 'alpha',
+          buckets: buildLetterBuckets(stackedAlbums, (e) => e.displayTitle),
+        };
+      }
+      if (albumSort === 'artist') {
+        return {
+          mode: 'alpha',
+          buckets: buildLetterBuckets(stackedAlbums, (e) => e.primary.artist_name),
+        };
+      }
+      if (albumSort === 'year') {
+        return {
+          mode: 'year',
+          buckets: buildYearBuckets(stackedAlbums, (e) =>
+            yearBucketForItem(e.primary.release_year, null),
+          ),
+        };
+      }
+      return {
+        mode: 'year',
+        buckets: buildYearBuckets(stackedAlbums, (e) =>
+          yearBucketForItem(e.primary.release_year, e.primary.latest_mtime),
+        ),
+      };
+    }
+    if (sub === 'artists' && filteredArtists.length >= 6) {
+      return {
+        mode: 'alpha',
+        buckets: buildLetterBuckets(filteredArtists, (a) => a.display_name),
+      };
+    }
+    if (sub === 'songs' && songsSnapshot.length >= 8) {
+      if (songSort === 'title') {
+        return {
+          mode: 'alpha',
+          buckets: buildLetterBuckets(songsSnapshot, (t) => t.title),
+        };
+      }
+      if (songSort === 'artist') {
+        return {
+          mode: 'alpha',
+          buckets: buildLetterBuckets(songsSnapshot, (t) => t.artist_name),
+        };
+      }
+      if (songSort === 'album') {
+        return {
+          mode: 'alpha',
+          buckets: buildLetterBuckets(songsSnapshot, (t) => t.album_title),
+        };
+      }
+    }
+    return null;
+  }, [sub, stackedAlbums, albumSort, filteredArtists, songsSnapshot, songSort]);
+
+  const scrollElementIntoMain = useCallback(
+    (container: HTMLDivElement | null, targetIndex: number) => {
+      if (!container) return;
+      const el = container.querySelector<HTMLElement>(`[data-fast-scroll-idx="${targetIndex}"]`);
+      if (!el) return;
+      const scroller = scrollRef?.current;
+      if (scroller) {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const nextTop = Math.max(0, scroller.scrollTop + (elRect.top - scrollerRect.top) - 12);
+        scroller.scrollTo({ top: nextTop, behavior: 'auto' });
+      } else {
+        el.scrollIntoView({ block: 'start', behavior: 'auto' });
+      }
+    },
+    [scrollRef],
+  );
+
+  const handleFastScrollJump = useCallback(
+    (bucket: FastScrollBucket) => {
+      if (sub === 'songs') {
+        songsJumpRef.current?.(bucket.index);
+        return;
+      }
+      if (sub === 'albums') {
+        if (bucket.index >= albumLimit) {
+          setAlbumLimit(bucket.index + 40);
+          window.requestAnimationFrame(() =>
+            scrollElementIntoMain(albumListRef.current, bucket.index),
+          );
+        } else {
+          scrollElementIntoMain(albumListRef.current, bucket.index);
+        }
+        return;
+      }
+      if (sub === 'artists') {
+        if (bucket.index >= artistLimit) {
+          setArtistLimit(bucket.index + 40);
+          window.requestAnimationFrame(() =>
+            scrollElementIntoMain(artistListRef.current, bucket.index),
+          );
+        } else {
+          scrollElementIntoMain(artistListRef.current, bucket.index);
+        }
+      }
+    },
+    [sub, albumLimit, artistLimit, scrollElementIntoMain],
+  );
+
+  const hasFastScrollRail = Boolean(fastScrollConfig && fastScrollConfig.buckets.length >= 2);
 
   useEffect(() => {
     setAlbumLimit(60);
@@ -721,9 +872,9 @@ export function MobileShelfTab({
                 }
               />
             ) : libraryLayout === 'list' ? (
-              <div className="space-y-3">
+              <div ref={albumListRef} className={`space-y-3 ${hasFastScrollRail ? 'pr-6' : ''}`}>
                 <div className="divide-y divide-[var(--pd-hairline)]">
-                  {stackedAlbums.slice(0, albumLimit).map((entry) => {
+                  {stackedAlbums.slice(0, albumLimit).map((entry, idx) => {
                     const alb = entry.primary;
                     const isStacked = entry.editions.length > 1;
                     const total = alb.expected_tracks ?? 0;
@@ -734,6 +885,7 @@ export function MobileShelfTab({
                     return (
                       <button
                         key={entry.key}
+                        data-fast-scroll-idx={idx}
                         type="button"
                         disabled={!isOnline}
                         {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
@@ -821,9 +973,9 @@ export function MobileShelfTab({
                 />
               </div>
             ) : (
-              <div className="space-y-3">
+              <div ref={albumListRef} className={`space-y-3 ${hasFastScrollRail ? 'pr-6' : ''}`}>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-                  {stackedAlbums.slice(0, albumLimit).map((entry) => {
+                  {stackedAlbums.slice(0, albumLimit).map((entry, idx) => {
                     const alb = entry.primary;
                     const isStacked = entry.editions.length > 1;
                     const total = alb.expected_tracks ?? 0;
@@ -838,6 +990,7 @@ export function MobileShelfTab({
                     return (
                       <button
                         key={entry.key}
+                        data-fast-scroll-idx={idx}
                         type="button"
                         disabled={!isOnline}
                         {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
@@ -963,7 +1116,7 @@ export function MobileShelfTab({
       )}
 
       {isOnline && sub === 'songs' && (
-        <div className="space-y-3">
+        <div className={`space-y-3 ${hasFastScrollRail ? 'pr-6' : ''}`}>
           {missingCoverCount > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <FilterChip
@@ -980,6 +1133,8 @@ export function MobileShelfTab({
             dir={songDir}
             searchQuery={filter}
             missingCoverOnly={missingCoverOnly}
+            onTracksSnapshotChange={setSongsSnapshot}
+            jumpToIndexRef={songsJumpRef}
             onOpenLocalAlbum={(id) => onOpenLocalAlbum(id)}
             onOpenLocalArtist={(id) => onOpenLocalArtist(id)}
             onInspectTrackMobile={(tr) => void openMasteringCert(tr)}
@@ -1010,11 +1165,12 @@ export function MobileShelfTab({
               }
             />
           ) : libraryLayout === 'list' ? (
-            <div className="space-y-3">
+            <div ref={artistListRef} className={`space-y-3 ${hasFastScrollRail ? 'pr-6' : ''}`}>
             <div className="divide-y divide-[var(--pd-hairline)]">
-              {filteredArtists.slice(0, artistLimit).map((ar) => (
+              {filteredArtists.slice(0, artistLimit).map((ar, idx) => (
                 <button
                   key={ar.id}
+                  data-fast-scroll-idx={idx}
                   type="button"
                   disabled={!isOnline}
                   {...getArtistPrefetchHandlers({
@@ -1085,11 +1241,12 @@ export function MobileShelfTab({
             />
             </div>
           ) : (
-            <div className="space-y-3">
+            <div ref={artistListRef} className={`space-y-3 ${hasFastScrollRail ? 'pr-6' : ''}`}>
             <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              {filteredArtists.slice(0, artistLimit).map((ar) => (
+              {filteredArtists.slice(0, artistLimit).map((ar, idx) => (
                 <button
                   key={ar.id}
+                  data-fast-scroll-idx={idx}
                   type="button"
                   disabled={!isOnline}
                   {...getArtistPrefetchHandlers({
@@ -1322,6 +1479,7 @@ export function MobileShelfTab({
             cdCount={audit?.verified_cd_count ?? 0}
             lossyCount={masteringData.activeLossyCount}
             suspectCount={masteringData.activeSuspectCount}
+            corruptedCount={masteringData.activeCorruptedCount}
             activeFilter={effectiveLabFilter}
             onSelectFilter={setLabFilter}
           />
@@ -1347,21 +1505,28 @@ export function MobileShelfTab({
             </div>
           )}
 
-          {/* 2. Standard Filter Segmented */}
+          {/* 2. Standard Filter Segmented — all 4 tabs fit cleanly at 360px with zero truncation */}
           <Segmented<MasteringFilter>
             size="lg"
             fullWidth
             value={effectiveLabFilter}
             onChange={setLabFilter}
-            className="[&>button]:px-2 [&>button]:text-[13px]"
+            className="[&>button]:px-1.5 [&>button]:text-[12px]"
             options={[
+              {
+                value: 'corrupted',
+                label:
+                  masteringData.activeCorruptedCount > 0
+                    ? `Corrupted (${masteringData.activeCorruptedCount})`
+                    : 'Corrupted',
+              },
               { value: 'suspect', label: 'Suspect' },
               { value: 'lossy', label: 'Lossy' },
               { value: 'all', label: 'All' },
             ]}
           />
 
-          {/* 3. Compact Grouped + Collapse/Expand All + Audit / Upgrade Actions (>= 44px, zero truncation at 360px) */}
+          {/* 3. Compact Grouped + Collapse/Expand All + Integrity / Corrupted / Audit / Upgrade Actions */}
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
             <div className="flex shrink-0 items-center gap-2">
               <IconButton
@@ -1417,6 +1582,40 @@ export function MobileShelfTab({
               >
                 Verify Integrity
               </Button>
+              {masteringData.activeCorruptedCount > 0 && (
+                <Button
+                  size="lg"
+                  variant="danger"
+                  icon="swap_horiz"
+                  aria-label={`Fix all ${masteringData.activeCorruptedCount} corrupted tracks`}
+                  loading={enqueueMut.isPending}
+                  onClick={() => {
+                    hapticMedium();
+                    const allCorrupt = rawCorruptedTracks.filter(
+                      (tr) => !dismissedMasteringIds[tr.id],
+                    );
+                    if (allCorrupt.length === 0) return;
+                    enqueueMut.mutate({
+                      items: allCorrupt.map((tr) => ({
+                        target_artist: tr.artist_name,
+                        target_album: tr.album_title,
+                        target_track: tr.title,
+                        target_track_number: tr.track_number,
+                        target_disc_number: tr.disc_number,
+                        target_duration_ms: tr.duration_ms,
+                        target_isrc: tr.isrc,
+                        replace_local_track_id: tr.id,
+                      })),
+                      toastTitle: `Queued ${allCorrupt.length} corrupted replacements`,
+                      toastSubtitle: 'Hunting verified bit-exact FLAC replacements via Soulseek',
+                    });
+                  }}
+                  style={{ paddingLeft: '12px', paddingRight: '12px' }}
+                  className="flex-1 whitespace-nowrap"
+                >
+                  Fix Corrupted ({masteringData.activeCorruptedCount})
+                </Button>
+              )}
               {(unverifiedFlacCount > 0 || masteringData.activeLossyCount > 0) && (
                 <>
                 {unverifiedFlacCount > 0 && (
@@ -1440,7 +1639,11 @@ export function MobileShelfTab({
                 {masteringData.activeLossyCount > 0 && (
                   <Button
                     size="lg"
-                    variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
+                    variant={
+                      unverifiedFlacCount > 0 || masteringData.activeCorruptedCount > 0
+                        ? 'secondary'
+                        : 'primary'
+                    }
                     icon="upgrade"
                     aria-label={`Upgrade ${masteringData.activeLossyCount} lossy tracks`}
                     loading={enqueueMut.isPending}
@@ -1483,18 +1686,22 @@ export function MobileShelfTab({
             <EmptyState
               icon="verified"
               title={
-                effectiveLabFilter === 'suspect'
-                  ? 'No suspect files flagged'
-                  : effectiveLabFilter === 'lossy'
-                    ? 'All tracks lossless'
-                    : 'Your library looks clean'
+                effectiveLabFilter === 'corrupted'
+                  ? 'No corrupted files detected'
+                  : effectiveLabFilter === 'suspect'
+                    ? 'No suspect files flagged'
+                    : effectiveLabFilter === 'lossy'
+                      ? 'All tracks lossless'
+                      : 'Your library looks clean'
               }
               description={
-                effectiveLabFilter === 'suspect'
-                  ? 'Every audited lossless track passed spectral verification.'
-                  : effectiveLabFilter === 'lossy'
-                    ? 'No lossy tracks left to upgrade.'
-                    : 'No suspect rips or lossy tracks waiting for attention.'
+                effectiveLabFilter === 'corrupted'
+                  ? 'Every verified file passed FLAC MD5 & frame-CRC decode checks.'
+                  : effectiveLabFilter === 'suspect'
+                    ? 'Every audited lossless track passed spectral verification.'
+                    : effectiveLabFilter === 'lossy'
+                      ? 'No lossy tracks left to upgrade.'
+                      : 'No corrupted, suspect, or lossy tracks waiting for attention.'
               }
             />
           ) : (
@@ -1502,51 +1709,69 @@ export function MobileShelfTab({
               {masteringData.albumGroups.map((group) => {
                 const isExpanded = expandedLabSet.has(group.key);
                 const toggleExpand = () => toggleMasteringGroupExpanded(group.key);
+                const hasCorrupted = group.corruptedCount > 0;
                 const hasSuspect = group.suspectCount > 0;
+                const needsReplace = hasCorrupted || hasSuspect;
                 const badgeText =
-                  group.suspectCount > 0 && group.lossyCount > 0
-                    ? `${group.items.length} Issues`
-                    : group.suspectCount > 0
-                      ? `${group.suspectCount} Suspect`
-                      : `${group.lossyCount} Lossy`;
+                  hasCorrupted && group.corruptedCount === group.items.length
+                    ? `${group.corruptedCount} Corrupted`
+                    : hasCorrupted
+                      ? `${group.corruptedCount} Corrupt · ${group.items.length}`
+                      : group.suspectCount > 0 && group.lossyCount > 0
+                        ? `${group.items.length} Issues`
+                        : group.suspectCount > 0
+                          ? `${group.suspectCount} Suspect`
+                          : `${group.lossyCount} Lossy`;
                 const albumCoverUrl = mediaUrl(`/api/v1/artwork/album/${group.albumId}?size=160`);
 
                 const rows: UnifiedAlbumGroupRowItem[] = group.items.map((item) => {
                   const t = item.track;
+                  const isCorrupted = item.kind === 'corrupted';
                   const isSuspect = item.kind === 'suspect';
+                  const isReplace = isCorrupted || isSuspect;
+                  const dotColor = isCorrupted
+                    ? 'var(--pd-err)'
+                    : isSuspect
+                      ? 'color-mix(in srgb, var(--pd-err) 55%, var(--pd-warn))'
+                      : 'var(--pd-warn)';
+                  const labelText = isCorrupted
+                    ? formatCorruptedLabel(t)
+                    : isSuspect
+                      ? 'Suspect'
+                      : 'Lossy';
                   const specSuffix =
-                    studioTelemetry && isSuspect && t.bit_depth && t.sample_rate
+                    studioTelemetry && isReplace && t.bit_depth && t.sample_rate
                       ? ` · ${t.bit_depth}/${(t.sample_rate / 1000).toFixed(1)}`
-                      : studioTelemetry && !isSuspect && t.codec
+                      : studioTelemetry && !isReplace && t.codec
                         ? ` · ${t.codec.toUpperCase()}${t.bitrate_kbps ? ` ${t.bitrate_kbps}k` : ''}`
                         : '';
 
                   return {
                     id: String(t.id),
                     trackNumber: t.track_number,
-                    statusDotColor: isSuspect ? 'var(--pd-err)' : 'var(--pd-warn)',
+                    statusDotColor: dotColor,
                     coverUrl: mediaUrl(`/api/v1/artwork/album/${t.album_id}?size=160`),
                     onCoverClick: () => onOpenLocalAlbum(t.album_id),
                     coverTooltip: `Open ${t.album_title}`,
                     title: t.title,
                     subtitle: `${t.artist_name} · ${t.album_title}`,
-                    statusSlot: (
+                    statusSlot: isCorrupted ? (
+                      <Badge tone="err">{labelText}</Badge>
+                    ) : (
                       <span
                         role="img"
-                        aria-label={`${isSuspect ? 'Suspect' : 'Lossy'}${specSuffix}`}
-                        style={{
-                          backgroundColor: isSuspect ? 'var(--pd-err)' : 'var(--pd-warn)',
-                        }}
+                        aria-label={`${labelText}${specSuffix}`}
+                        style={{ backgroundColor: dotColor }}
                         className="inline-block h-2 w-2 shrink-0 rounded-full"
                       />
                     ),
                     actionSlot: (
                       <IconButton
-                        icon={isSuspect ? 'swap_horiz' : 'upgrade'}
+                        icon={isReplace ? 'swap_horiz' : 'upgrade'}
                         size="lg"
                         variant="secondary"
                         pill
-                        label={isSuspect ? `Replace ${t.title}` : `Upgrade ${t.title} to lossless`}
+                        label={isReplace ? `Replace ${t.title}` : `Upgrade ${t.title} to lossless`}
                         onClick={() => {
                           hapticMedium();
                           enqueueMut.mutate({
@@ -1589,14 +1814,14 @@ export function MobileShelfTab({
                     rows={rows}
                     headerRight={
                       <>
-                        <Badge tone={hasSuspect ? 'err' : 'warn'}>{badgeText}</Badge>
+                        <Badge tone={hasCorrupted ? 'err' : 'warn'}>{badgeText}</Badge>
                         <IconButton
-                          icon={hasSuspect ? 'swap_horiz' : 'upgrade'}
+                          icon={needsReplace ? 'swap_horiz' : 'upgrade'}
                           size="lg"
                           variant="secondary"
                           pill
                           label={
-                            hasSuspect
+                            needsReplace
                               ? `Fix ${group.albumTitle}`
                               : `Upgrade ${group.albumTitle}`
                           }
@@ -1699,12 +1924,34 @@ export function MobileShelfTab({
               </div>
 
               <div className="space-y-2">
-                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Display</p>
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Display &amp; Tools</p>
                 <div className="flex flex-wrap gap-2">
+                  <FilterChip
+                    active={libraryLayout === 'grid'}
+                    label="Grid View"
+                    onClick={() => setLibraryLayout('grid')}
+                  />
+                  <FilterChip
+                    active={libraryLayout === 'list'}
+                    label="List View"
+                    onClick={() => setLibraryLayout('list')}
+                  />
                   <FilterChip
                     active={stackEditions}
                     label="Stack Editions"
                     onClick={() => setStackEditions(!stackEditions)}
+                  />
+                  <FilterChip
+                    active={false}
+                    label={
+                      (duplicatesPreview?.groups.length ?? 0) > 0
+                        ? `Duplicates (${duplicatesPreview?.groups.length})`
+                        : 'Duplicates'
+                    }
+                    onClick={() => {
+                      setFilterSheetOpen(false);
+                      setDuplicatesModalOpen(true);
+                    }}
                   />
                 </div>
               </div>
@@ -1756,12 +2003,43 @@ export function MobileShelfTab({
 
               {missingCoverCount > 0 && (
                 <div className="space-y-2">
-                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Filter</p>
+                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Filter &amp; Tools</p>
                   <div className="flex flex-wrap gap-2">
                     <FilterChip
                       active={missingCoverOnly}
                       label={`Missing Covers (${missingCoverCount})`}
                       onClick={() => setMissingCoverOnly((v) => !v)}
+                    />
+                    <FilterChip
+                      active={false}
+                      label={
+                        (duplicatesPreview?.groups.length ?? 0) > 0
+                          ? `Duplicates (${duplicatesPreview?.groups.length})`
+                          : 'Duplicates'
+                      }
+                      onClick={() => {
+                        setFilterSheetOpen(false);
+                        setDuplicatesModalOpen(true);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              {missingCoverCount === 0 && (
+                <div className="space-y-2">
+                  <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Tools</p>
+                  <div className="flex flex-wrap gap-2">
+                    <FilterChip
+                      active={false}
+                      label={
+                        (duplicatesPreview?.groups.length ?? 0) > 0
+                          ? `Duplicates (${duplicatesPreview?.groups.length})`
+                          : 'Duplicates'
+                      }
+                      onClick={() => {
+                        setFilterSheetOpen(false);
+                        setDuplicatesModalOpen(true);
+                      }}
                     />
                   </div>
                 </div>
@@ -1810,6 +2088,21 @@ export function MobileShelfTab({
                   ))}
                 </div>
               </div>
+              <div className="space-y-2">
+                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Display</p>
+                <div className="flex flex-wrap gap-2">
+                  <FilterChip
+                    active={libraryLayout === 'grid'}
+                    label="Grid View"
+                    onClick={() => setLibraryLayout('grid')}
+                  />
+                  <FilterChip
+                    active={libraryLayout === 'list'}
+                    label="List View"
+                    onClick={() => setLibraryLayout('list')}
+                  />
+                </div>
+              </div>
             </>
           )}
 
@@ -1842,6 +2135,7 @@ export function MobileShelfTab({
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
+                      { value: 'corrupted' as MasteringFilter, label: 'Corrupted' },
                       { value: 'suspect' as MasteringFilter, label: 'Suspect' },
                       { value: 'lossy' as MasteringFilter, label: 'Lossy Upgrades' },
                       { value: 'all' as MasteringFilter, label: 'All Issues' },
@@ -1988,6 +2282,19 @@ export function MobileShelfTab({
         onSelectEdition={(alb, seed) => onOpenLocalAlbum(alb.id, seed)}
       />
 
+      <DuplicatesModal
+        open={duplicatesModalOpen}
+        onClose={() => setDuplicatesModalOpen(false)}
+      />
+
+      {hasFastScrollRail && fastScrollConfig && (
+        <FastScrollRail
+          buckets={fastScrollConfig.buckets}
+          mode={fastScrollConfig.mode}
+          onJump={handleFastScrollJump}
+        />
+      )}
+
       <MobileActionSheet
         open={labActionTarget !== null}
         onClose={() => setLabActionTarget(null)}
@@ -2036,10 +2343,10 @@ export function MobileShelfTab({
                 },
                 {
                   label:
-                    labActionTarget.kind === 'suspect'
-                      ? 'Replace Track'
-                      : 'Upgrade to Lossless',
-                  icon: labActionTarget.kind === 'suspect' ? 'swap_horiz' : 'upgrade',
+                    labActionTarget.kind === 'lossy'
+                      ? 'Upgrade to Lossless'
+                      : 'Replace Track',
+                  icon: labActionTarget.kind === 'lossy' ? 'upgrade' : 'swap_horiz',
                   onSelect: () => {
                     hapticMedium();
                     const t = labActionTarget.track;

@@ -144,6 +144,109 @@ export interface LibraryShelvesResponse {
   missing_covers: MissingCoversSummary;
 }
 
+export interface DuplicateTrackItem {
+  track_id: number;
+  album_id: number;
+  artist_id: number;
+  artist_name: string;
+  album_title: string;
+  title: string;
+  file_path: string;
+  filename: string;
+  file_size: number;
+  codec: string;
+  bit_depth: number | null;
+  sample_rate: number | null;
+  bitrate_kbps: number | null;
+  duration_ms: number | null;
+  quality_tier: QualityTier | string;
+  integrity_status?: IntegrityStatus | null;
+  dr_score?: number | null;
+  fake_24bit: boolean;
+  upsampled: boolean;
+  is_recommended_keeper: boolean;
+}
+
+export interface DuplicateGroup {
+  group_id: string;
+  match_kind: 'acoustic' | 'metadata' | string;
+  similarity: number;
+  recommended_keeper_id: number;
+  keeper_reason: string;
+  reclaimable_bytes: number;
+  tracks: DuplicateTrackItem[];
+}
+
+export interface DuplicateScanStatus {
+  running: boolean;
+  total: number;
+  processed: number;
+  cached_hits: number;
+  fingerprinted: number;
+  group_count: number;
+  reclaimable_bytes: number;
+  current_file: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  last_error: string | null;
+}
+
+export interface DuplicatesResponse {
+  status: DuplicateScanStatus;
+  groups: DuplicateGroup[];
+}
+
+export interface DuplicateResolutionItem {
+  keeper_track_id: number;
+  remove_track_ids: number[];
+}
+
+export interface DuplicateResolveResult {
+  dry_run: boolean;
+  undo_id: string | null;
+  moved_count: number;
+  preserved_lyrics_count: number;
+  freed_bytes: number;
+  preview_files: string[];
+  errors: string[];
+}
+
+export interface UndoResult {
+  ok: boolean;
+  undo_id: string;
+  action_type: string;
+  summary: string;
+  restored_count: number;
+  errors: string[];
+}
+
+export interface BatchTrashResponse {
+  dry_run: boolean;
+  undo_id: string | null;
+  track_count: number;
+  moved_count: number;
+  freed_bytes: number;
+  sample_titles: string[];
+  errors: string[];
+}
+
+export interface BatchTagFileResult {
+  track_id: number;
+  title: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface BatchTagsResponse {
+  dry_run: boolean;
+  track_count: number;
+  updated_count: number;
+  failed_count: number;
+  fields: string[];
+  sample_titles: string[];
+  results: BatchTagFileResult[];
+}
+
 export interface PairedAlbumInfo {
   album_id: number;
   title: string;
@@ -178,6 +281,7 @@ export interface LocalTrack {
   audit_json: string | null;
   master_ceiling?: 'confirmed_best' | 'lossy_best' | 'cd_16' | string | null;
   master_ceiling_source?: string | null;
+  integrity_status?: IntegrityStatus | null;
 }
 
 export type IntegrityStatus =
@@ -675,6 +779,8 @@ export interface AuditSummary {
   mp3_tracks: LocalTrack[];
   lossy_tracks: LocalTrack[];
   wav_tracks: LocalTrack[];
+  corrupted_count?: number;
+  corrupted_tracks?: LocalTrack[];
   suspect_tracks: LocalTrack[];
   verified_hires_count: number;
   verified_cd_count: number;

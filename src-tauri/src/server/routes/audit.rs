@@ -28,6 +28,8 @@ pub struct AuditSummary {
     pub mp3_tracks: Vec<LocalTrack>,
     pub lossy_tracks: Vec<LocalTrack>,
     pub wav_tracks: Vec<LocalTrack>,
+    pub corrupted_count: i64,
+    pub corrupted_tracks: Vec<LocalTrack>,
     pub suspect_tracks: Vec<LocalTrack>,
     pub verified_hires_count: i64,
     pub verified_cd_count: i64,
@@ -42,7 +44,7 @@ fn query_tracks(conn: &mut rusqlite::Connection, where_clause: &str) -> anyhow::
                 t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                 t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
                 t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
-                t.master_ceiling, t.master_ceiling_source
+                t.master_ceiling, t.master_ceiling_source, t.integrity_status
          FROM local_tracks t
          JOIN local_artists ar ON ar.id = t.artist_id
          JOIN local_albums al ON al.id = t.album_id
@@ -74,6 +76,7 @@ fn query_tracks(conn: &mut rusqlite::Connection, where_clause: &str) -> anyhow::
             audit_json: r.get(18)?,
             master_ceiling: r.get(19)?,
             master_ceiling_source: r.get(20)?,
+            integrity_status: r.get(21)?,
         })
     })?;
     Ok(rows.flatten().collect())
@@ -97,19 +100,30 @@ pub fn load_audit_summary_db(conn: &mut rusqlite::Connection) -> anyhow::Result<
         [],
         |r| r.get(0),
     )?;
+    let corrupted_tracks = query_tracks(
+        conn,
+        "COALESCE(t.integrity_status, '') IN ('corrupt', 'md5_mismatch', 'truncated')",
+    )?;
+    let corrupted_count = corrupted_tracks.len() as i64;
     let mp3_tracks = query_tracks(
         conn,
         "LOWER(t.codec) = 'mp3'
-         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')",
+         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')
+         AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')",
     )?;
     let lossy_tracks = query_tracks(
         conn,
         "(LOWER(t.codec) IN ('mp3', 'aac', 'ogg', 'opus', 'wma')
           OR (LOWER(t.codec) = 'm4a' AND t.bit_depth IS NULL AND COALESCE(t.bitrate_kbps, 0) < 500))
-         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')",
+         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')
+         AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')",
     )?;
     let wav_tracks = query_tracks(conn, "LOWER(t.codec) = 'wav'")?;
-    let suspect_tracks = query_tracks(conn, "t.quality_tier = 'suspect'")?;
+    let suspect_tracks = query_tracks(
+        conn,
+        "t.quality_tier = 'suspect'
+         AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')",
+    )?;
     let best_available_tracks = query_tracks(
         conn,
         "COALESCE(t.master_ceiling, '') IN ('confirmed_best', 'lossy_best')",
@@ -120,6 +134,8 @@ pub fn load_audit_summary_db(conn: &mut rusqlite::Connection) -> anyhow::Result<
         mp3_tracks,
         lossy_tracks,
         wav_tracks,
+        corrupted_count,
+        corrupted_tracks,
         suspect_tracks,
         verified_hires_count,
         verified_cd_count,
@@ -1464,5 +1480,62 @@ mod tests {
         let s3 = db.with_conn(load_audit_summary_db).unwrap();
         assert_eq!(s3.lossy_tracks.len(), 1);
         assert_eq!(s3.best_available_count, 0);
+    }
+
+    #[test]
+    fn audit_summary_separates_corrupted_from_suspect_and_lossy() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO local_artists (folder_name, display_name, updated_at) VALUES ('Artist', 'Artist', ?1)",
+                params![now],
+            )?;
+            let ar_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO local_albums (artist_id, folder_path, title, updated_at) VALUES (?1, 'C:\\lib\\Artist\\Alb', 'Alb', ?2)",
+                params![ar_id, now],
+            )?;
+            let al_id = conn.last_insert_rowid();
+
+            // 1. Corrupted FLAC (md5_mismatch, marked suspect by sweep) -> MUST appear ONLY in corrupted_tracks
+            conn.execute(
+                "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, integrity_status, updated_at)
+                 VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\01.flac', '01.flac', ?3, 1000, 'flac', 'Bad MD5', 'suspect', 'md5_mismatch', ?3)",
+                params![al_id, ar_id, now],
+            )?;
+            // 2. Truncated FLAC -> corrupted_tracks
+            conn.execute(
+                "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, integrity_status, updated_at)
+                 VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\02.flac', '02.flac', ?3, 1000, 'flac', 'Truncated', 'suspect', 'truncated', ?3)",
+                params![al_id, ar_id, now],
+            )?;
+            // 3. Fake lossless FLAC (integrity ok, spectral suspect) -> MUST appear ONLY in suspect_tracks
+            conn.execute(
+                "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, integrity_status, updated_at)
+                 VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\03.flac', '03.flac', ?3, 1000, 'flac', 'Fake Transcode', 'suspect', 'ok', ?3)",
+                params![al_id, ar_id, now],
+            )?;
+            // 4. Clean MP3 -> lossy_tracks
+            conn.execute(
+                "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, integrity_status, updated_at)
+                 VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\04.mp3', '04.mp3', ?3, 1000, 'mp3', 'Lossy Song', 'lossy_upgradeable', 'ok', ?3)",
+                params![al_id, ar_id, now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let summary = db.with_conn(load_audit_summary_db).unwrap();
+        assert_eq!(summary.corrupted_count, 2);
+        assert_eq!(summary.corrupted_tracks.len(), 2);
+        assert_eq!(summary.suspect_tracks.len(), 1);
+        assert_eq!(summary.suspect_tracks[0].title, "Fake Transcode");
+        assert_eq!(summary.lossy_tracks.len(), 1);
+        assert_eq!(summary.lossy_tracks[0].title, "Lossy Song");
+        assert!(summary
+            .corrupted_tracks
+            .iter()
+            .all(|t| matches!(t.integrity_status.as_deref(), Some("md5_mismatch") | Some("truncated"))));
     }
 }

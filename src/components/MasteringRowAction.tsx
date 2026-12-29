@@ -21,7 +21,7 @@ export function MasteringRowAction({
   onAction,
   onInspectCert,
 }: {
-  kind: 'suspect' | 'lossy';
+  kind: 'corrupted' | 'suspect' | 'lossy';
   job?: DownloadJob;
   optimisticQueued?: boolean;
   onAction: () => void;
@@ -223,8 +223,8 @@ export function MasteringRowAction({
       className={COMPACT_ROW_BTN_CLASS}
       onClick={onAction}
     >
-      <Icon name={kind === 'suspect' ? 'swap_horiz' : 'upgrade'} size={16} />
-      <span>{kind === 'suspect' ? 'Replace' : 'Upgrade'}</span>
+      <Icon name={kind === 'lossy' ? 'upgrade' : 'swap_horiz'} size={16} />
+      <span>{kind === 'lossy' ? 'Upgrade' : 'Replace'}</span>
     </button>
   );
 }

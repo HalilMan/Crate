@@ -112,6 +112,25 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_rejected_file_hashes_peer_path ON rejected_file_hashes(username, remote_path);
+        CREATE TABLE IF NOT EXISTS track_fingerprints (
+            track_id INTEGER PRIMARY KEY REFERENCES local_tracks(id) ON DELETE CASCADE,
+            file_size INTEGER NOT NULL,
+            mtime INTEGER NOT NULL,
+            duration_ms INTEGER,
+            simhash INTEGER NOT NULL,
+            fingerprint_blob BLOB NOT NULL,
+            algorithm TEXT NOT NULL DEFAULT 'chromaprint_v2',
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_undo_log (
+            id TEXT PRIMARY KEY,
+            action_type TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            entries_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            undone_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_library_undo_log_created ON library_undo_log(created_at DESC);
         CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
             entity_type UNINDEXED,
             entity_id UNINDEXED,
@@ -380,6 +399,8 @@ pub struct LocalTrack {
     pub master_ceiling: Option<String>,
     #[serde(default)]
     pub master_ceiling_source: Option<String>,
+    #[serde(default)]
+    pub integrity_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -269,3 +269,24 @@ CREATE TABLE IF NOT EXISTS noctis_playlists (
     track_paths_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS track_fingerprints (
+    track_id INTEGER PRIMARY KEY REFERENCES local_tracks(id) ON DELETE CASCADE,
+    file_size INTEGER NOT NULL,
+    mtime INTEGER NOT NULL,
+    duration_ms INTEGER,
+    simhash INTEGER NOT NULL,
+    fingerprint_blob BLOB NOT NULL,
+    algorithm TEXT NOT NULL DEFAULT 'chromaprint_v2',
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS library_undo_log (
+    id TEXT PRIMARY KEY,
+    action_type TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    entries_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    undone_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_library_undo_log_created ON library_undo_log(created_at DESC);

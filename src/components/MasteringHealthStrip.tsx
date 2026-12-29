@@ -3,7 +3,7 @@ import type { MasteringFilter } from '../state/masteringUi';
 import { Card, Icon } from '../ui';
 
 interface SegmentDef {
-  key: 'hires' | 'cd' | 'lossy' | 'suspect';
+  key: 'hires' | 'cd' | 'lossy' | 'suspect' | 'corrupted';
   label: string;
   shortLabel: string;
   count: number;
@@ -17,6 +17,7 @@ export function MasteringHealthStrip({
   cdCount,
   lossyCount,
   suspectCount,
+  corruptedCount = 0,
   activeFilter,
   onSelectFilter,
   compact = false,
@@ -26,15 +27,16 @@ export function MasteringHealthStrip({
   cdCount: number;
   lossyCount: number;
   suspectCount: number;
+  corruptedCount?: number;
   activeFilter: MasteringFilter;
   onSelectFilter: (next: MasteringFilter) => void;
   compact?: boolean;
   collapsible?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const total = hiresCount + cdCount + lossyCount + suspectCount;
+  const total = hiresCount + cdCount + lossyCount + suspectCount + corruptedCount;
   const verifiedTotal = hiresCount + cdCount;
-  const issueTotal = lossyCount + suspectCount;
+  const issueTotal = lossyCount + suspectCount + corruptedCount;
   const healthyPct = total > 0 ? Math.round((verifiedTotal / total) * 100) : 100;
 
   const segments: SegmentDef[] = [
@@ -70,10 +72,23 @@ export function MasteringHealthStrip({
       label: 'Suspect',
       shortLabel: 'Suspect',
       count: suspectCount,
-      color: 'var(--pd-err)',
+      color: 'color-mix(in srgb, var(--pd-err) 55%, var(--pd-warn))',
       target: 'suspect',
       tooltip: 'Filter to Suspect tracks',
     },
+    ...(corruptedCount > 0
+      ? [
+          {
+            key: 'corrupted' as const,
+            label: 'Corrupted',
+            shortLabel: 'Corrupted',
+            count: corruptedCount,
+            color: 'var(--pd-err)',
+            target: 'corrupted' as MasteringFilter,
+            tooltip: 'Filter to Corrupted files',
+          },
+        ]
+      : []),
   ];
 
   const activeSegments = segments.filter((s) => s.count > 0);
@@ -177,6 +192,7 @@ export function MasteringHealthStrip({
               activeSegments.map((seg, idx) => {
                 const pct = (seg.count / total) * 100;
                 const isHighlighted =
+                  (seg.key === 'corrupted' && activeFilter === 'corrupted') ||
                   (seg.key === 'suspect' && activeFilter === 'suspect') ||
                   (seg.key === 'lossy' && activeFilter === 'lossy');
                 return (
@@ -215,6 +231,7 @@ export function MasteringHealthStrip({
         >
           {segments.map((seg) => {
             const isHighlighted =
+              (seg.key === 'corrupted' && activeFilter === 'corrupted') ||
               (seg.key === 'suspect' && activeFilter === 'suspect') ||
               (seg.key === 'lossy' && activeFilter === 'lossy');
             return (

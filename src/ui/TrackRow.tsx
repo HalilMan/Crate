@@ -25,7 +25,7 @@ export interface TrackRowProps {
   /** Tooltip / aria-label for the hover play trigger */
   playLabel?: string;
   /** Optional row click handler */
-  onClick?: () => void;
+  onClick?: (e: ReactMouseEvent<HTMLDivElement>) => void;
   /** Optional right-click context menu handler */
   onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
   /** Highlight row as currently playing or active */

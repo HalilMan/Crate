@@ -9,6 +9,8 @@ import type {
   AppSettings,
   ArtistStreamChunk,
   AuditSummary,
+  BatchTagsResponse,
+  BatchTrashResponse,
   CatalogAlbumDetail,
   CatalogArtistDetail,
   CatalogArtistResult,
@@ -18,6 +20,10 @@ import type {
   ClearMediaCacheResult,
   DeleteCatalogOverrideResponse,
   DownloadJob,
+  DuplicateResolutionItem,
+  DuplicateResolveResult,
+  DuplicateScanStatus,
+  DuplicatesResponse,
   ExploreResponse,
   ForensicsReport,
   HomeRecommendationsResponse,
@@ -49,6 +55,7 @@ import type {
   SortDirection,
   SoulseekSearchResponse,
   TrackPageResponse,
+  UndoResult,
   UpdaterCheckResponse,
 } from './types';
 
@@ -295,6 +302,43 @@ export const api = {
     return apiFetch<TrackPageResponse>(`/api/v1/library/tracks/page${qs ? `?${qs}` : ''}`);
   },
   getLibraryShelves: () => apiFetch<LibraryShelvesResponse>('/api/v1/library/shelves'),
+  startDuplicatesScan: () =>
+    apiFetch<{ started: boolean; already_running: boolean; status: DuplicateScanStatus }>(
+      '/api/v1/library/duplicates/scan',
+      { method: 'POST' },
+    ),
+  getDuplicates: () => apiFetch<DuplicatesResponse>('/api/v1/library/duplicates'),
+  resolveDuplicates: (body: { resolutions: DuplicateResolutionItem[]; dry_run?: boolean }) =>
+    apiFetch<DuplicateResolveResult>('/api/v1/library/duplicates/resolve', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  undoLibraryAction: (undoId?: string | null) =>
+    apiFetch<UndoResult>('/api/v1/library/undo', {
+      method: 'POST',
+      body: JSON.stringify({ undo_id: undoId ?? null }),
+    }),
+  batchTrashLibrary: (body: {
+    track_ids?: number[];
+    album_ids?: number[];
+    dry_run?: boolean;
+  }) =>
+    apiFetch<BatchTrashResponse>('/api/v1/library/batch/trash', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  batchEditTags: (body: {
+    track_ids?: number[];
+    album_ids?: number[];
+    genre?: string | null;
+    year?: number | null;
+    album_artist?: string | null;
+    dry_run?: boolean;
+  }) =>
+    apiFetch<BatchTagsResponse>('/api/v1/library/batch/tags', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   revealInExplorer: (body: { album_id?: number; track_id?: number }) =>
     apiFetch<{ ok: boolean; path?: string }>('/api/v1/library/reveal', {
       method: 'POST',

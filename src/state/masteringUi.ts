@@ -60,8 +60,8 @@ export const useMasteringUiStore = create<MasteringUiState>((set) => ({
     }),
 }));
 
-export type MasteringIssueKind = 'suspect' | 'lossy';
-export type MasteringFilter = 'suspect' | 'lossy' | 'all';
+export type MasteringIssueKind = 'corrupted' | 'suspect' | 'lossy';
+export type MasteringFilter = 'corrupted' | 'suspect' | 'lossy' | 'all';
 export type MasteringViewMode = 'album' | 'tracks';
 
 export interface MasteringIssueItem {
@@ -75,23 +75,39 @@ export interface MasteringAlbumGroup {
   albumTitle: string;
   artistName: string;
   items: MasteringIssueItem[];
+  corruptedCount: number;
   suspectCount: number;
   lossyCount: number;
 }
 
+export function isTrackCorrupted(t: LocalTrack): boolean {
+  const st = (t.integrity_status ?? '').toLowerCase();
+  return st === 'corrupt' || st === 'md5_mismatch' || st === 'truncated';
+}
+
+export function formatCorruptedLabel(t: LocalTrack): string {
+  const st = (t.integrity_status ?? '').toLowerCase();
+  if (st === 'md5_mismatch') return 'MD5 Mismatch';
+  if (st === 'truncated') return 'Truncated';
+  return 'Corrupted';
+}
+
 export function buildMasteringIssues({
+  corruptedTracks = [],
   suspectTracks,
   lossyTracks,
   dismissedIds,
   filter,
   query,
 }: {
+  corruptedTracks?: LocalTrack[];
   suspectTracks: LocalTrack[];
   lossyTracks: LocalTrack[];
   dismissedIds: Record<number, true>;
   filter: MasteringFilter;
   query: string;
 }): {
+  activeCorruptedCount: number;
   activeSuspectCount: number;
   activeLossyCount: number;
   dismissedCount: number;
@@ -101,12 +117,36 @@ export function buildMasteringIssues({
   const q = query.trim().toLowerCase();
 
   let dismissedCount = 0;
-  const activeSuspect: LocalTrack[] = [];
   const seenIds = new Set<number>();
 
-  for (const t of suspectTracks) {
+  const activeCorrupted: LocalTrack[] = [];
+  for (const t of corruptedTracks) {
+    if (seenIds.has(t.id)) continue;
     if (dismissedIds[t.id]) {
       dismissedCount += 1;
+      seenIds.add(t.id);
+      continue;
+    }
+    seenIds.add(t.id);
+    activeCorrupted.push(t);
+  }
+
+  const activeSuspect: LocalTrack[] = [];
+  for (const t of suspectTracks) {
+    if (seenIds.has(t.id)) continue;
+    if (isTrackCorrupted(t)) {
+      if (dismissedIds[t.id]) {
+        dismissedCount += 1;
+        seenIds.add(t.id);
+        continue;
+      }
+      seenIds.add(t.id);
+      activeCorrupted.push(t);
+      continue;
+    }
+    if (dismissedIds[t.id]) {
+      dismissedCount += 1;
+      seenIds.add(t.id);
       continue;
     }
     seenIds.add(t.id);
@@ -116,6 +156,16 @@ export function buildMasteringIssues({
   const activeLossy: LocalTrack[] = [];
   for (const t of lossyTracks) {
     if (seenIds.has(t.id)) continue;
+    if (isTrackCorrupted(t)) {
+      if (dismissedIds[t.id]) {
+        dismissedCount += 1;
+        seenIds.add(t.id);
+        continue;
+      }
+      seenIds.add(t.id);
+      activeCorrupted.push(t);
+      continue;
+    }
     if (dismissedIds[t.id]) {
       dismissedCount += 1;
       continue;
@@ -133,6 +183,11 @@ export function buildMasteringIssues({
   };
 
   const flatItems: MasteringIssueItem[] = [];
+  if (filter === 'corrupted' || filter === 'all') {
+    for (const track of activeCorrupted) {
+      if (matchesQuery(track)) flatItems.push({ track, kind: 'corrupted' });
+    }
+  }
   if (filter === 'suspect' || filter === 'all') {
     for (const track of activeSuspect) {
       if (matchesQuery(track)) flatItems.push({ track, kind: 'suspect' });
@@ -158,13 +213,15 @@ export function buildMasteringIssues({
         albumTitle: item.track.album_title,
         artistName: item.track.artist_name,
         items: [],
+        corruptedCount: 0,
         suspectCount: 0,
         lossyCount: 0,
       };
       groupMap.set(key, group);
     }
     group.items.push(item);
-    if (item.kind === 'suspect') group.suspectCount += 1;
+    if (item.kind === 'corrupted') group.corruptedCount += 1;
+    else if (item.kind === 'suspect') group.suspectCount += 1;
     else group.lossyCount += 1;
   }
 
@@ -183,6 +240,9 @@ export function buildMasteringIssues({
     });
   }
   albumGroups.sort((a, b) => {
+    if ((b.corruptedCount > 0) !== (a.corruptedCount > 0)) {
+      return b.corruptedCount > 0 ? 1 : -1;
+    }
     if (b.items.length !== a.items.length) return b.items.length - a.items.length;
     const artCmp = (a.artistName ?? '').localeCompare(b.artistName ?? '', undefined, {
       sensitivity: 'base',
@@ -194,6 +254,7 @@ export function buildMasteringIssues({
   });
 
   return {
+    activeCorruptedCount: activeCorrupted.length,
     activeSuspectCount: activeSuspect.length,
     activeLossyCount: activeLossy.length,
     dismissedCount,

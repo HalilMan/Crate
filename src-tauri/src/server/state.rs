@@ -1,6 +1,7 @@
 use crate::catalog::CatalogService;
 use crate::config::AppConfig;
 use crate::db::Database;
+use crate::library::duplicates::{DuplicateGroup, DuplicateScanStatus};
 use crate::server::routes::player::RemotePlayerState;
 use crate::soulseek::client::SharedSearchLimiter;
 use crate::soulseek::daemon::SlskdManager;
@@ -36,6 +37,13 @@ pub struct IntegritySweepState {
     pub status: RwLock<IntegritySweepStatus>,
 }
 
+#[derive(Default)]
+pub struct DuplicateScanState {
+    pub running: AtomicBool,
+    pub status: RwLock<DuplicateScanStatus>,
+    pub groups: RwLock<Vec<DuplicateGroup>>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
@@ -49,6 +57,7 @@ pub struct AppState {
     pub mobile_ws_count: Arc<AtomicUsize>,
     pub library_watcher_tx: watch::Sender<PathBuf>,
     pub integrity_sweep: Arc<IntegritySweepState>,
+    pub duplicate_scan: Arc<DuplicateScanState>,
 }
 
 pub struct ApiError(pub anyhow::Error);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -7,6 +7,9 @@ import { resolveArtistPortrait } from '../lib/releaseNormalize';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LibraryTrackSort, LocalTrack, MissingTrackItem, SortDirection } from '../api/types';
+import { BatchLibraryBar } from '../components/BatchLibraryBar';
+import { BatchTagEditModal } from '../components/BatchTagEditModal';
+import { DuplicatesModal } from '../components/DuplicatesModal';
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
 import { LibraryDynamicShelves } from '../components/LibraryDynamicShelves';
 import { LiveCardCover } from '../components/LiveCardCover';
@@ -23,6 +26,7 @@ import { MasteringRowAction } from '../components/MasteringRowAction';
 import { useRealtimeStore } from '../api/ws';
 import {
   buildMasteringIssues,
+  formatCorruptedLabel,
   useMasteringUiStore,
   type MasteringFilter,
   type MasteringIssueItem,
@@ -225,7 +229,72 @@ export function ShelfPage({
   const [songDir, setSongDir] = useState<SortDirection>('desc');
   const [songsTotalCount, setSongsTotalCount] = useState<number | null>(null);
   const [editionPickerStack, setEditionPickerStack] = useState<StackedAlbumEntry | null>(null);
+  const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Record<number, boolean>>({});
+  const [selectedTrackIds, setSelectedTrackIds] = useState<Record<number, boolean>>({});
+  const [batchTagModalOpen, setBatchTagModalOpen] = useState(false);
+  const lastSelectedIdRef = useRef<number | null>(null);
   const integritySweep = useIntegritySweep(subTab === 'lab');
+
+  const clearSelection = () => {
+    setSelectedAlbumIds({});
+    setSelectedTrackIds({});
+    lastSelectedIdRef.current = null;
+  };
+
+  useEffect(() => {
+    clearSelection();
+    setSelectMode(false);
+  }, [subTab, collectionView]);
+
+  const undoLibraryMut = useMutation({
+    mutationFn: (undoId?: string | null) => api.undoLibraryAction(undoId),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['library'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      pushToast({
+        title: `Restored ${res.restored_count} ${res.restored_count === 1 ? 'file' : 'files'}`,
+        subtitle: 'Moved back from .trash and re-indexed cleanly',
+        tone: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Undo failed',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
+
+  const batchTrashMut = useMutation({
+    mutationFn: (body: { track_ids?: number[]; album_ids?: number[] }) =>
+      api.batchTrashLibrary({ ...body, dry_run: false }),
+    onSuccess: (res) => {
+      clearSelection();
+      setSelectMode(false);
+      qc.invalidateQueries({ queryKey: ['library'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      if (res.moved_count > 0) {
+        const undoId = res.undo_id;
+        pushToast({
+          title: `Moved ${res.moved_count} ${res.moved_count === 1 ? 'track' : 'tracks'} to Trash`,
+          subtitle: 'Lyrics sidecars preserved untouched',
+          tone: 'success',
+          actionLabel: undoId ? 'Undo' : undefined,
+          onAction: undoId ? () => undoLibraryMut.mutate(undoId) : undefined,
+        });
+      }
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not move selection to Trash',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
   const unlockBestMut = useMutation({
     mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
     onSuccess: () => {
@@ -271,6 +340,11 @@ export function ShelfPage({
   const { data: shelvesData } = useQuery({
     queryKey: ['library', 'shelves'],
     queryFn: api.getLibraryShelves,
+    enabled: subTab === 'collection',
+  });
+  const { data: duplicatesPreview } = useQuery({
+    queryKey: ['library', 'duplicates'],
+    queryFn: api.getDuplicates,
     enabled: subTab === 'collection',
   });
   const { data: missingData, isLoading: missingLoading } = useQuery({
@@ -478,24 +552,42 @@ export function ShelfPage({
     }
   };
 
+  const rawCorruptedTracks = auditData?.corrupted_tracks ?? [];
   const rawSuspectTracks = auditData?.suspect_tracks ?? [];
+  const activeCorruptedPreCount = useMemo(
+    () => rawCorruptedTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
+    [rawCorruptedTracks, dismissedMasteringIds],
+  );
   const activeSuspectPreCount = useMemo(
     () => rawSuspectTracks.filter((t) => !dismissedMasteringIds[t.id]).length,
     [rawSuspectTracks, dismissedMasteringIds],
   );
   const effectiveLabFilter: MasteringFilter =
-    labFilter ?? (activeSuspectPreCount > 0 ? 'suspect' : 'lossy');
+    labFilter ??
+    (activeCorruptedPreCount > 0
+      ? 'corrupted'
+      : activeSuspectPreCount > 0
+        ? 'suspect'
+        : 'lossy');
 
   const masteringData = useMemo(
     () =>
       buildMasteringIssues({
+        corruptedTracks: rawCorruptedTracks,
         suspectTracks: rawSuspectTracks,
         lossyTracks,
         dismissedIds: dismissedMasteringIds,
         filter: effectiveLabFilter,
         query: labSearch,
       }),
-    [rawSuspectTracks, lossyTracks, dismissedMasteringIds, effectiveLabFilter, labSearch],
+    [
+      rawCorruptedTracks,
+      rawSuspectTracks,
+      lossyTracks,
+      dismissedMasteringIds,
+      effectiveLabFilter,
+      labSearch,
+    ],
   );
 
   const anyMasteringExpanded = masteringData.albumGroups.some((g) => expandedLabSet.has(g.key));
@@ -688,10 +780,33 @@ export function ShelfPage({
             >
               Verify Integrity
             </Button>
+            {masteringData.activeCorruptedCount > 0 && (
+              <Button
+                size="md"
+                variant="danger"
+                icon="swap_horiz"
+                loading={enqueueMut.isPending}
+                onClick={() => {
+                  const targets = rawCorruptedTracks.filter((tr) => !dismissedMasteringIds[tr.id]);
+                  if (targets.length === 0) return;
+                  enqueueMut.mutate({
+                    items: targets.map((tr) => toUpgradeInput(tr)),
+                    toastTitle: `Queued ${targets.length} corrupted replacements`,
+                    toastSubtitle: 'Hunting verified bit-exact FLAC replacements via Soulseek',
+                  });
+                }}
+              >
+                Fix All Corrupted ({masteringData.activeCorruptedCount})
+              </Button>
+            )}
             {masteringData.activeLossyCount > 0 && (
               <Button
                 size="md"
-                variant={unverifiedFlacCount > 0 ? 'secondary' : 'primary'}
+                variant={
+                  unverifiedFlacCount > 0 || masteringData.activeCorruptedCount > 0
+                    ? 'secondary'
+                    : 'primary'
+                }
                 icon="upgrade"
                 loading={enqueueMut.isPending}
                 onClick={() => {
@@ -843,56 +958,114 @@ export function ShelfPage({
             />
           </div>
 
-          {/* Quiet Filter & Stacking Chips Row (Albums & Songs) */}
-          {(collectionView === 'albums' || (collectionView === 'songs' && missingCoverCount > 0)) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {collectionView === 'albums' && (
-                <button
-                  type="button"
-                  aria-pressed={stackEditions}
-                  onClick={() => setStackEditions(!stackEditions)}
-                  style={{
-                    height: 'var(--pd-h-sm)',
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: stackEditions ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
-                    border: stackEditions
-                      ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                      : '1px solid var(--pd-hairline)',
-                    color: stackEditions ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon name="layers" size={16} filled={stackEditions} />
-                  <span>
-                    Stack Editions{stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}
-                  </span>
-                </button>
-              )}
+          {/* Quiet Filter, Selection, Duplicates & Stacking Chips Row */}
+          <div className="flex flex-wrap items-center gap-2">
+            {collectionView === 'albums' && (
+              <button
+                type="button"
+                aria-pressed={stackEditions}
+                onClick={() => setStackEditions(!stackEditions)}
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: stackEditions ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                  border: stackEditions
+                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                    : '1px solid var(--pd-hairline)',
+                  color: stackEditions ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name="layers" size={16} filled={stackEditions} />
+                <span>
+                  Stack Editions{stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}
+                </span>
+              </button>
+            )}
 
-              {missingCoverCount > 0 && (
-                <button
-                  type="button"
-                  aria-pressed={missingCoverOnly}
-                  onClick={() => setMissingCoverOnly((v) => !v)}
-                  style={{
-                    height: 'var(--pd-h-sm)',
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: missingCoverOnly
-                      ? 'var(--pd-accent-soft)'
-                      : 'var(--pd-surface-2)',
-                    border: missingCoverOnly
-                      ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-                      : '1px solid var(--pd-hairline)',
-                    color: missingCoverOnly ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon name="hide_image" size={16} filled={missingCoverOnly} />
-                  <span>Missing Covers ({missingCoverCount})</span>
-                </button>
-              )}
-            </div>
-          )}
+            {(collectionView === 'albums' || collectionView === 'songs') && (
+              <button
+                type="button"
+                aria-pressed={selectMode}
+                data-testid="library-select-mode-btn"
+                onClick={() => {
+                  if (selectMode) {
+                    clearSelection();
+                    setSelectMode(false);
+                  } else {
+                    setSelectMode(true);
+                  }
+                }}
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: selectMode ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                  border: selectMode
+                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                    : '1px solid var(--pd-hairline)',
+                  color: selectMode ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name="checklist" size={16} filled={selectMode} />
+                <span>{selectMode ? 'Selecting' : 'Select'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="find-duplicates-btn"
+              onClick={() => setDuplicatesModalOpen(true)}
+              style={{
+                height: 'var(--pd-h-sm)',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor:
+                  (duplicatesPreview?.groups.length ?? 0) > 0
+                    ? 'color-mix(in srgb, var(--pd-warn) 12%, var(--pd-surface-2))'
+                    : 'var(--pd-surface-2)',
+                border:
+                  (duplicatesPreview?.groups.length ?? 0) > 0
+                    ? '1px solid color-mix(in srgb, var(--pd-warn) 38%, transparent)'
+                    : '1px solid var(--pd-hairline)',
+                color:
+                  (duplicatesPreview?.groups.length ?? 0) > 0
+                    ? 'var(--pd-warn)'
+                    : 'var(--pd-ink-2)',
+              }}
+              className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+            >
+              <Icon name="content_copy" size={16} />
+              <span>
+                Find Duplicates
+                {(duplicatesPreview?.groups.length ?? 0) > 0
+                  ? ` (${duplicatesPreview?.groups.length})`
+                  : ''}
+              </span>
+            </button>
+
+            {missingCoverCount > 0 && collectionView !== 'artists' && (
+              <button
+                type="button"
+                aria-pressed={missingCoverOnly}
+                onClick={() => setMissingCoverOnly((v) => !v)}
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: missingCoverOnly
+                    ? 'var(--pd-accent-soft)'
+                    : 'var(--pd-surface-2)',
+                  border: missingCoverOnly
+                    ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
+                    : '1px solid var(--pd-hairline)',
+                  color: missingCoverOnly ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
+                }}
+                className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name="hide_image" size={16} filled={missingCoverOnly} />
+                <span>Missing Covers ({missingCoverCount})</span>
+              </button>
+            )}
+          </div>
 
           <div key={collectionView} className="pd-view-enter">
           {collectionView === 'songs' ? (
@@ -902,6 +1075,26 @@ export function ShelfPage({
               dir={songDir}
               searchQuery={searchText}
               missingCoverOnly={missingCoverOnly}
+              selectMode={selectMode}
+              selectedTrackIds={selectedTrackIds}
+              onToggleSelectTrack={(trackId, shiftKey, orderedIds) => {
+                setSelectedTrackIds((prev) => {
+                  const next = { ...prev };
+                  if (shiftKey && lastSelectedIdRef.current != null) {
+                    const a = orderedIds.indexOf(lastSelectedIdRef.current);
+                    const b = orderedIds.indexOf(trackId);
+                    if (a >= 0 && b >= 0) {
+                      const [lo, hi] = a <= b ? [a, b] : [b, a];
+                      for (let i = lo; i <= hi; i++) next[orderedIds[i]!] = true;
+                      return next;
+                    }
+                  }
+                  if (next[trackId]) delete next[trackId];
+                  else next[trackId] = true;
+                  return next;
+                });
+                lastSelectedIdRef.current = trackId;
+              }}
               onOpenLocalAlbum={(id) => onOpenLocalAlbum(id)}
               onOpenLocalArtist={(id) => onOpenLocalArtist(id)}
               onTotalCountChange={setSongsTotalCount}
@@ -948,7 +1141,32 @@ export function ShelfPage({
                     const missingCount = entry.primaryMissingCount;
                     const isLossy = entry.anyUpgradeable;
 
-                    const handleOpenEntry = () => {
+                    const isAlbumSelected = Boolean(selectedAlbumIds[alb.id]);
+                    const toggleAlbumSelection = (shiftKey = false) => {
+                      const orderedIds = stackedAlbums.map((e) => e.primary.id);
+                      setSelectedAlbumIds((prev) => {
+                        const next = { ...prev };
+                        if (shiftKey && lastSelectedIdRef.current != null) {
+                          const a = orderedIds.indexOf(lastSelectedIdRef.current);
+                          const b = orderedIds.indexOf(alb.id);
+                          if (a >= 0 && b >= 0) {
+                            const [lo, hi] = a <= b ? [a, b] : [b, a];
+                            for (let i = lo; i <= hi; i++) next[orderedIds[i]!] = true;
+                            return next;
+                          }
+                        }
+                        if (next[alb.id]) delete next[alb.id];
+                        else next[alb.id] = true;
+                        return next;
+                      });
+                      lastSelectedIdRef.current = alb.id;
+                    };
+
+                    const handleOpenEntry = (shiftKey = false) => {
+                      if (selectMode) {
+                        toggleAlbumSelection(shiftKey);
+                        return;
+                      }
                       if (isStacked) {
                         setEditionPickerStack(entry);
                         return;
@@ -967,7 +1185,7 @@ export function ShelfPage({
                     return (
                       <div
                         key={entry.key}
-                        onClick={handleOpenEntry}
+                        onClick={(e) => handleOpenEntry(e.shiftKey)}
                         onContextMenu={(e) =>
                           pdOpenCrateContextMenu(
                             e,
@@ -1033,8 +1251,21 @@ export function ShelfPage({
                             entry.displayTitle,
                           )
                         }
-                        className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
+                        className={`group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors ${
+                          isAlbumSelected
+                            ? 'bg-[var(--pd-accent-soft)]'
+                            : 'hover:bg-[var(--pd-surface-3)]/50'
+                        }`}
                       >
+                        {selectMode && (
+                          <span onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              checked={isAlbumSelected}
+                              aria-label={`Select ${entry.displayTitle}`}
+                              onChange={() => toggleAlbumSelection(false)}
+                            />
+                          </span>
+                        )}
                         <div className="relative h-10 w-10 shrink-0">
                           {isStacked && (
                             <span
@@ -1128,13 +1359,37 @@ export function ShelfPage({
                   const isStacked = entry.editions.length > 1;
                   const missingCount = entry.primaryMissingCount;
                   const isLossy = entry.anyUpgradeable;
+                  const isAlbumSelected = Boolean(selectedAlbumIds[alb.id]);
+                  const toggleGridAlbumSelection = (shiftKey = false) => {
+                    const orderedIds = stackedAlbums.map((e) => e.primary.id);
+                    setSelectedAlbumIds((prev) => {
+                      const next = { ...prev };
+                      if (shiftKey && lastSelectedIdRef.current != null) {
+                        const a = orderedIds.indexOf(lastSelectedIdRef.current);
+                        const b = orderedIds.indexOf(alb.id);
+                        if (a >= 0 && b >= 0) {
+                          const [lo, hi] = a <= b ? [a, b] : [b, a];
+                          for (let i = lo; i <= hi; i++) next[orderedIds[i]!] = true;
+                          return next;
+                        }
+                      }
+                      if (next[alb.id]) delete next[alb.id];
+                      else next[alb.id] = true;
+                      return next;
+                    });
+                    lastSelectedIdRef.current = alb.id;
+                  };
 
                   return (
                     <button
                       key={entry.key}
                       type="button"
                       {...getAlbumPrefetchHandlers({ localAlbumId: alb.id })}
-                      onClick={() => {
+                      onClick={(e) => {
+                        if (selectMode) {
+                          toggleGridAlbumSelection(e.shiftKey);
+                          return;
+                        }
                         if (isStacked) {
                           setEditionPickerStack(entry);
                           return;
@@ -1214,10 +1469,34 @@ export function ShelfPage({
                           entry.displayTitle,
                         )
                       }
-                      style={{ borderRadius: 'var(--r-xl)' }}
+                      style={{
+                        borderRadius: 'var(--r-xl)',
+                        backgroundColor: isAlbumSelected ? 'var(--pd-accent-soft)' : undefined,
+                        boxShadow: isAlbumSelected
+                          ? 'inset 0 0 0 1.5px color-mix(in srgb, var(--pd-accent) 60%, transparent)'
+                          : undefined,
+                      }}
                       className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                     >
                       <div className={`relative w-full ${isStacked ? 'pt-2' : ''}`}>
+                        {selectMode && (
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              borderRadius: 'var(--r-pill)',
+                              backgroundColor: isAlbumSelected
+                                ? 'var(--pd-accent)'
+                                : 'rgba(12, 12, 15, 0.72)',
+                              border: isAlbumSelected
+                                ? '1px solid var(--pd-accent)'
+                                : '1.5px solid rgba(255, 255, 255, 0.5)',
+                              color: '#fff',
+                            }}
+                            className="pointer-events-none absolute left-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center backdrop-blur-sm"
+                          >
+                            {isAlbumSelected && <Icon name="check" size={16} />}
+                          </span>
+                        )}
                         {isStacked && (
                           <>
                             <div
@@ -1820,6 +2099,7 @@ export function ShelfPage({
                 cdCount={auditData.verified_cd_count}
                 lossyCount={masteringData.activeLossyCount}
                 suspectCount={masteringData.activeSuspectCount}
+                corruptedCount={masteringData.activeCorruptedCount}
                 activeFilter={effectiveLabFilter}
                 onSelectFilter={setLabFilter}
               />
@@ -1852,6 +2132,11 @@ export function ShelfPage({
                   onChange={setLabFilter}
                   aria-label="Filter mastering list"
                   options={[
+                    {
+                      value: 'corrupted',
+                      label: 'Corrupted',
+                      badge: masteringData.activeCorruptedCount,
+                    },
                     { value: 'suspect', label: 'Suspect', badge: masteringData.activeSuspectCount },
                     {
                       value: 'lossy',
@@ -1861,7 +2146,10 @@ export function ShelfPage({
                     {
                       value: 'all',
                       label: 'All Issues',
-                      badge: masteringData.activeSuspectCount + masteringData.activeLossyCount,
+                      badge:
+                        masteringData.activeCorruptedCount +
+                        masteringData.activeSuspectCount +
+                        masteringData.activeLossyCount,
                     },
                   ]}
                 />
@@ -1871,7 +2159,7 @@ export function ShelfPage({
                   value={labSearch}
                   onValueChange={setLabSearch}
                   placeholder="Filter tracks or albums…"
-                  wrapperClassName="min-w-[180px] flex-1"
+                  wrapperClassName="min-w-[160px] flex-1"
                 />
 
                 <IconButton
@@ -1909,20 +2197,24 @@ export function ShelfPage({
                       title={
                         labSearch.trim()
                           ? 'No matching tracks'
-                          : effectiveLabFilter === 'suspect'
-                            ? 'No suspect files flagged'
-                            : effectiveLabFilter === 'lossy'
-                              ? 'All checked tracks are lossless'
-                              : 'Your library looks clean'
+                          : effectiveLabFilter === 'corrupted'
+                            ? 'No corrupted files detected'
+                            : effectiveLabFilter === 'suspect'
+                              ? 'No suspect files flagged'
+                              : effectiveLabFilter === 'lossy'
+                                ? 'All checked tracks are lossless'
+                                : 'Your library looks clean'
                       }
                       description={
                         labSearch.trim()
                           ? 'Try clearing your search filter.'
-                          : effectiveLabFilter === 'suspect'
-                            ? 'Every audited lossless track passed spectral verification.'
-                            : effectiveLabFilter === 'lossy'
-                              ? 'No MP3, AAC, or OGG files waiting for a lossless upgrade.'
-                              : 'No suspect rips or lossy tracks waiting for attention.'
+                          : effectiveLabFilter === 'corrupted'
+                            ? 'Every verified file passed FLAC MD5 & frame-CRC decode checks.'
+                            : effectiveLabFilter === 'suspect'
+                              ? 'Every audited lossless track passed spectral verification.'
+                              : effectiveLabFilter === 'lossy'
+                                ? 'No MP3, AAC, or OGG files waiting for a lossless upgrade.'
+                                : 'No corrupted, suspect, or lossy tracks waiting for attention.'
                       }
                     />
                   </Card>
@@ -1954,9 +2246,13 @@ export function ShelfPage({
                         );
 
                       const albumActionLabel =
-                        group.suspectCount > 0 ? 'Fix Album' : 'Upgrade All';
+                        group.corruptedCount > 0 || group.suspectCount > 0
+                          ? 'Fix Album'
+                          : 'Upgrade All';
                       const albumActionIcon =
-                        group.suspectCount > 0 ? 'swap_horiz' : 'upgrade';
+                        group.corruptedCount > 0 || group.suspectCount > 0
+                          ? 'swap_horiz'
+                          : 'upgrade';
                       const albumCoverUrl = mediaUrl(
                         `/api/v1/artwork/album/${group.albumId}?size=160`,
                       );
@@ -1980,8 +2276,20 @@ export function ShelfPage({
                           artist: tr.artist_name,
                           track: tr.title,
                         });
+                        const isCorrupted = item.kind === 'corrupted';
+                        const isSuspect = item.kind === 'suspect';
+                        const statusLabel = isCorrupted
+                          ? formatCorruptedLabel(tr)
+                          : isSuspect
+                            ? 'Suspect'
+                            : 'Lossy';
+                        const dotColor = isCorrupted
+                          ? 'var(--pd-err)'
+                          : isSuspect
+                            ? 'color-mix(in srgb, var(--pd-err) 55%, var(--pd-warn))'
+                            : 'var(--pd-warn)';
                         const specSuffix =
-                          studioTelemetry && item.kind === 'suspect' && tr.bit_depth && tr.sample_rate
+                          studioTelemetry && (isCorrupted || isSuspect) && tr.bit_depth && tr.sample_rate
                             ? ` · ${tr.bit_depth}/${(tr.sample_rate / 1000).toFixed(1)}`
                             : studioTelemetry && item.kind === 'lossy' && tr.codec
                               ? ` · ${tr.codec.toUpperCase()}${tr.bitrate_kbps ? ` ${tr.bitrate_kbps}k` : ''}`
@@ -1990,24 +2298,26 @@ export function ShelfPage({
                         return {
                           id: String(tr.id),
                           trackNumber: tr.track_number,
-                          statusDotColor:
-                            item.kind === 'suspect' ? 'var(--pd-err)' : 'var(--pd-warn)',
+                          statusDotColor: dotColor,
                           coverUrl: mediaUrl(`/api/v1/artwork/album/${tr.album_id}?size=160`),
                           onCoverClick: () => onOpenLocalAlbum(tr.album_id),
                           coverTooltip: `Open ${tr.album_title}`,
                           title: tr.title,
                           subtitle: `${tr.artist_name} · ${tr.album_title}`,
                           statusSlot: !isReplacementCompleted ? (
-                            <span
-                              role="img"
-                              aria-label={`${item.kind === 'suspect' ? 'Suspect' : 'Lossy'}${specSuffix}`}
-                              data-pd-tooltip={`${item.kind === 'suspect' ? 'Suspect' : 'Lossy'}${specSuffix}`}
-                              style={{
-                                backgroundColor:
-                                  item.kind === 'suspect' ? 'var(--pd-err)' : 'var(--pd-warn)',
-                              }}
-                              className="inline-block h-2 w-2 shrink-0 rounded-full"
-                            />
+                            isCorrupted ? (
+                              <Badge tone="err" icon="broken_image">
+                                {statusLabel}
+                              </Badge>
+                            ) : (
+                              <span
+                                role="img"
+                                aria-label={`${statusLabel}${specSuffix}`}
+                                data-pd-tooltip={`${statusLabel}${specSuffix}`}
+                                style={{ backgroundColor: dotColor }}
+                                className="inline-block h-2 w-2 shrink-0 rounded-full"
+                              />
+                            )
                           ) : null,
                           actionSlot: (
                             <MasteringRowAction
@@ -2040,10 +2350,10 @@ export function ShelfPage({
                                 },
                                 {
                                   label:
-                                    item.kind === 'suspect'
-                                      ? 'Replace Track'
-                                      : 'Upgrade to Lossless',
-                                  icon: item.kind === 'suspect' ? 'swap_horiz' : 'upgrade',
+                                    item.kind === 'lossy'
+                                      ? 'Upgrade to Lossless'
+                                      : 'Replace Track',
+                                  icon: item.kind === 'lossy' ? 'upgrade' : 'swap_horiz',
                                   onSelect: () =>
                                     enqueueMut.mutate({
                                       items: [
@@ -2130,8 +2440,13 @@ export function ShelfPage({
                           }}
                           headerRight={
                             <>
+                              {group.corruptedCount > 0 && (
+                                <Badge tone="err" icon="broken_image">
+                                  {group.corruptedCount} Corrupted
+                                </Badge>
+                              )}
                               {group.suspectCount > 0 && (
-                                <Badge tone="err" icon="warning">
+                                <Badge tone="warn" icon="warning">
                                   {group.suspectCount} Suspect
                                 </Badge>
                               )}
@@ -2268,6 +2583,50 @@ export function ShelfPage({
         stack={editionPickerStack}
         onClose={() => setEditionPickerStack(null)}
         onSelectEdition={(alb, seed) => onOpenLocalAlbum(alb.id, seed)}
+      />
+
+      {(() => {
+        const selAlbumIds = Object.keys(selectedAlbumIds)
+          .filter((k) => selectedAlbumIds[Number(k)])
+          .map(Number);
+        const selTrackIds = Object.keys(selectedTrackIds)
+          .filter((k) => selectedTrackIds[Number(k)])
+          .map(Number);
+        const isSongs = collectionView === 'songs';
+        const selectedCount = isSongs ? selTrackIds.length : selAlbumIds.length;
+        const itemLabel = isSongs ? 'song' : 'album';
+        return (
+          <>
+            <BatchLibraryBar
+              selectedCount={subTab === 'collection' ? selectedCount : 0}
+              itemLabel={itemLabel}
+              busy={batchTrashMut.isPending}
+              onEditTags={() => setBatchTagModalOpen(true)}
+              onMoveToTrash={() =>
+                batchTrashMut.mutate(
+                  isSongs ? { track_ids: selTrackIds } : { album_ids: selAlbumIds },
+                )
+              }
+              onClear={clearSelection}
+            />
+            <BatchTagEditModal
+              open={batchTagModalOpen}
+              onClose={() => setBatchTagModalOpen(false)}
+              trackIds={isSongs ? selTrackIds : []}
+              albumIds={isSongs ? [] : selAlbumIds}
+              selectionSummary={`${selectedCount} ${selectedCount === 1 ? itemLabel : `${itemLabel}s`} selected`}
+              onApplied={() => {
+                clearSelection();
+                setSelectMode(false);
+              }}
+            />
+          </>
+        );
+      })()}
+
+      <DuplicatesModal
+        open={duplicatesModalOpen}
+        onClose={() => setDuplicatesModalOpen(false)}
       />
 
       <ConfirmModal

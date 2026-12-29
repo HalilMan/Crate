@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { api } from '../api/client';
 import type { LibraryTrackSort, LocalTrack, SortDirection } from '../api/types';
+import { isTrackCorrupted } from '../state/masteringUi';
 import { useCertificateModalStore } from './MasteringCertificateModal';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from './MiniPlayerBar';
 import { isNativeMobile, mediaUrl } from '../state/connection';
@@ -12,6 +13,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   CoverImage,
   EmptyState,
   MarqueeText,
@@ -31,7 +33,10 @@ function fmtDuration(ms?: number | null): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function formatTelemetryBadge(tr: LocalTrack): { label: string; tone: 'hires' | 'ok' | 'warn' } | null {
+function formatTelemetryBadge(tr: LocalTrack): { label: string; tone: 'hires' | 'ok' | 'warn' | 'err' } | null {
+  if (isTrackCorrupted(tr)) {
+    return { label: 'Corrupted', tone: 'err' };
+  }
   if (tr.quality_tier === 'suspect') {
     return { label: 'Suspect', tone: 'warn' };
   }
@@ -82,8 +87,9 @@ function MobileVirtualSongRow({
     onLongPress,
   });
 
-  const actionableBadge =
-    track.quality_tier === 'suspect'
+  const actionableBadge = isTrackCorrupted(track)
+    ? { label: 'Corrupted', tone: 'err' as const }
+    : track.quality_tier === 'suspect'
       ? { label: 'Suspect', tone: 'warn' as const }
       : track.quality_tier === 'lossy_upgradeable'
         ? { label: 'Upgrade', tone: 'warn' as const }
@@ -171,6 +177,11 @@ export interface VirtualizedLibrarySongsProps {
   dir?: SortDirection;
   searchQuery: string;
   missingCoverOnly?: boolean;
+  selectMode?: boolean;
+  selectedTrackIds?: Record<number, boolean>;
+  onToggleSelectTrack?: (trackId: number, shiftKey: boolean, orderedIds: number[]) => void;
+  onTracksSnapshotChange?: (tracks: LocalTrack[]) => void;
+  jumpToIndexRef?: MutableRefObject<((index: number) => void) | null>;
   onOpenLocalAlbum: (id: number) => void;
   onOpenLocalArtist: (id: number) => void;
   onInspectTrackMobile?: (track: LocalTrack) => void;
@@ -187,6 +198,11 @@ export function VirtualizedLibrarySongs({
   dir,
   searchQuery,
   missingCoverOnly = false,
+  selectMode = false,
+  selectedTrackIds,
+  onToggleSelectTrack,
+  onTracksSnapshotChange,
+  jumpToIndexRef,
   onOpenLocalAlbum,
   onOpenLocalArtist,
   onInspectTrackMobile,
@@ -263,6 +279,12 @@ export function VirtualizedLibrarySongs({
     }
   }, [data, onTotalCountChange]);
 
+  useEffect(() => {
+    onTracksSnapshotChange?.(tracks);
+  }, [tracks, onTracksSnapshotChange]);
+
+  const orderedTrackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
+
   const useParentScroll = Boolean(scrollRef?.current);
 
   useEffect(() => {
@@ -301,6 +323,17 @@ export function VirtualizedLibrarySongs({
   });
 
   const virtualItems = virtualizer.getVirtualItems();
+
+  useEffect(() => {
+    if (!jumpToIndexRef) return;
+    jumpToIndexRef.current = (index: number) => {
+      if (index < 0 || index >= tracks.length) return;
+      virtualizer.scrollToIndex(index, { align: 'start' });
+    };
+    return () => {
+      jumpToIndexRef.current = null;
+    };
+  }, [jumpToIndexRef, tracks.length, virtualizer]);
 
   useEffect(() => {
     const last = virtualItems[virtualItems.length - 1];
@@ -432,8 +465,10 @@ export function VirtualizedLibrarySongs({
           );
         }
 
-        const badge =
-          track.quality_tier === 'suspect'
+        const isSelected = Boolean(selectedTrackIds?.[track.id]);
+        const badge = isTrackCorrupted(track)
+          ? { label: 'Corrupted', tone: 'err' as const }
+          : track.quality_tier === 'suspect'
             ? { label: 'Suspect', tone: 'warn' as const }
             : track.quality_tier === 'lossy_upgradeable'
               ? { label: 'Upgrade', tone: 'warn' as const }
@@ -466,25 +501,42 @@ export function VirtualizedLibrarySongs({
             )}
             <TrackRow
               leading={
-                <div
-                  style={{ borderRadius: 'var(--r-sm)' }}
-                  className="h-9 w-9 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                >
-                  <CoverImage
-                    src={mediaUrl(`/api/v1/artwork/album/${track.album_id}?size=128`)}
-                    alt={track.album_title}
-                    radius="sm"
-                    className="h-full w-full object-cover"
-                  />
+                <div className="flex items-center gap-2.5">
+                  {selectMode && onToggleSelectTrack && (
+                    <span onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected}
+                        aria-label={`Select ${track.title}`}
+                        onChange={() => onToggleSelectTrack(track.id, false, orderedTrackIds)}
+                      />
+                    </span>
+                  )}
+                  <div
+                    style={{ borderRadius: 'var(--r-sm)' }}
+                    className="h-9 w-9 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                  >
+                    <CoverImage
+                      src={mediaUrl(`/api/v1/artwork/album/${track.album_id}?size=128`)}
+                      alt={track.album_title}
+                      radius="sm"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
                 </div>
               }
               trackNumber={vRow.index + 1}
               title={track.title}
               subtitle={`${track.artist_name} · ${track.album_title}`}
               duration={fmtDuration(track.duration_ms)}
-              active={isActive}
+              active={isActive || isSelected}
               onPlay={() => handlePlayFromIndex(vRow.index)}
-              onClick={() => handlePlayFromIndex(vRow.index)}
+              onClick={(e) => {
+                if (selectMode && onToggleSelectTrack) {
+                  onToggleSelectTrack(track.id, Boolean(e?.shiftKey), orderedTrackIds);
+                } else {
+                  handlePlayFromIndex(vRow.index);
+                }
+              }}
               hasActions={Boolean(badge)}
               actions={badge ? <Badge tone={badge.tone}>{badge.label}</Badge> : undefined}
               onContextMenu={(e) =>

@@ -40,6 +40,7 @@ lofty = "0.22"
 symphonia = { version = "0.5", features = ["flac", "mp3", "aac", "alac", "aiff", "vorbis", "isomp4", "wav", "ogg", "pcm"] }
 rustfft = "6"
 ebur128 = "0.1"
+chromaprint-next = "0.1"
 md-5 = "0.10"
 rayon = "1"
 walkdir = "2"

@@ -4297,19 +4297,104 @@ function readJsonBody(req) {
   });
 }
 
+let mockUndoLog = [];
+let mockResolvedDupTrackIds = new Set();
+
+function buildMockDuplicateGroups() {
+  const flacTracks = localTracks.filter(
+    (t) => t.codec === 'flac' && !mockResolvedDupTrackIds.has(t.id),
+  );
+  const groups = [];
+  if (flacTracks.length >= 2) {
+    const k1 = flacTracks[0];
+    const dupId1 = 900001;
+    if (!mockResolvedDupTrackIds.has(dupId1)) {
+      groups.push({
+        group_id: `dup_${k1.id}_${dupId1}`,
+        match_kind: 'acoustic',
+        similarity: 0.962,
+        recommended_keeper_id: k1.id,
+        keeper_reason: 'True lossless FLAC over MP3',
+        reclaimable_bytes: 7_420_000,
+        tracks: [
+          {
+            track_id: k1.id,
+            album_id: k1.album_id,
+            artist_id: k1.artist_id,
+            artist_name: k1.artist_name,
+            album_title: k1.album_title,
+            title: k1.title,
+            file_path: k1.file_path,
+            filename: k1.filename,
+            file_size: k1.file_size,
+            codec: k1.codec,
+            bit_depth: k1.bit_depth,
+            sample_rate: k1.sample_rate,
+            bitrate_kbps: k1.bitrate_kbps,
+            duration_ms: k1.duration_ms,
+            quality_tier: k1.quality_tier,
+            integrity_status: 'ok',
+            dr_score: 12,
+            fake_24bit: false,
+            upsampled: false,
+            is_recommended_keeper: true,
+          },
+          {
+            track_id: dupId1,
+            album_id: k1.album_id,
+            artist_id: k1.artist_id,
+            artist_name: k1.artist_name,
+            album_title: `${k1.album_title} (Old MP3 Rip)`,
+            title: k1.title,
+            file_path: `${LIBRARY_ROOT}\\${k1.artist_name}\\Old Rip\\${k1.title}.mp3`,
+            filename: `${k1.title}.mp3`,
+            file_size: 7_420_000,
+            codec: 'mp3',
+            bit_depth: null,
+            sample_rate: 44100,
+            bitrate_kbps: 320,
+            duration_ms: (k1.duration_ms || 210000) + 420,
+            quality_tier: 'lossy_upgradeable',
+            integrity_status: 'ok',
+            dr_score: 8,
+            fake_24bit: false,
+            upsampled: false,
+            is_recommended_keeper: false,
+          },
+        ],
+      });
+    }
+  }
+  return groups;
+}
+
 function getAuditSummary() {
   const lossyTracks = localTracks.filter((t) => t.quality_tier === 'lossy_upgradeable');
-  const suspectTracks = localTracks.filter((t) => t.quality_tier === 'suspect');
+  const rawSuspect = localTracks.filter((t) => t.quality_tier === 'suspect');
+  const corruptedTracks = localTracks
+    .filter((t) => t.codec === 'flac' && t.quality_tier !== 'suspect')
+    .slice(0, 2)
+    .map((t, idx) => ({
+      ...t,
+      quality_tier: 'suspect',
+      integrity_status: idx === 0 ? 'md5_mismatch' : 'truncated',
+    }));
+  const corruptedIdSet = new Set(corruptedTracks.map((t) => t.id));
+  const suspectTracks = rawSuspect.filter((t) => !corruptedIdSet.has(t.id));
   return {
     total_tracks: localTracks.length,
     mp3_tracks: lossyTracks,
     lossy_tracks: lossyTracks,
     wav_tracks: [],
+    corrupted_count: corruptedTracks.length,
+    corrupted_tracks: corruptedTracks,
     suspect_tracks: suspectTracks,
-    // Balanced curated lossless library ratio (68 Hi-Res + 79 Verified + 6 Lossy + 3 Suspect = 156)
+    // Balanced curated lossless library ratio (68 Hi-Res + 79 Verified + 6 Lossy + 3 Suspect + 2 Corrupted)
     verified_hires_count: 68,
     verified_cd_count: 79,
     unverified_flac_count: 0,
+    best_available_count: 0,
+    best_available_tracks: [],
   };
 }
 
@@ -4761,6 +4846,135 @@ const server = http.createServer(async (req, res) => {
       },
     });
   }
+  if (path === '/api/v1/library/duplicates' && req.method === 'GET') {
+    const groups = buildMockDuplicateGroups();
+    const reclaimable = groups.reduce((acc, g) => acc + g.reclaimable_bytes, 0);
+    return sendJson(req, res, 200, {
+      status: {
+        running: false,
+        total: localTracks.length,
+        processed: localTracks.length,
+        cached_hits: localTracks.length,
+        fingerprinted: 0,
+        group_count: groups.length,
+        reclaimable_bytes: reclaimable,
+        current_file: null,
+        started_at: nowSec() - 40,
+        finished_at: nowSec() - 38,
+        last_error: null,
+      },
+      groups,
+    });
+  }
+  if (path === '/api/v1/library/duplicates/scan' && req.method === 'POST') {
+    const groups = buildMockDuplicateGroups();
+    return sendJson(req, res, 200, {
+      started: true,
+      already_running: false,
+      status: {
+        running: false,
+        total: localTracks.length,
+        processed: localTracks.length,
+        cached_hits: localTracks.length,
+        fingerprinted: 0,
+        group_count: groups.length,
+        reclaimable_bytes: groups.reduce((acc, g) => acc + g.reclaimable_bytes, 0),
+        current_file: null,
+        started_at: nowSec(),
+        finished_at: nowSec(),
+        last_error: null,
+      },
+    });
+  }
+  if (path === '/api/v1/library/duplicates/resolve' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const resolutions = Array.isArray(body?.resolutions) ? body.resolutions : [];
+    const removeIds = resolutions.flatMap((r) =>
+      Array.isArray(r.remove_track_ids) ? r.remove_track_ids : [],
+    );
+    if (!body?.dry_run) {
+      for (const rid of removeIds) mockResolvedDupTrackIds.add(Number(rid));
+      const undoId = `undo-${nowMs()}`;
+      mockUndoLog.push({ id: undoId, removeIds });
+      return sendJson(req, res, 200, {
+        dry_run: false,
+        undo_id: undoId,
+        moved_count: removeIds.length,
+        preserved_lyrics_count: removeIds.length > 0 ? 1 : 0,
+        freed_bytes: removeIds.length * 7_420_000,
+        preview_files: [],
+        errors: [],
+      });
+    }
+    return sendJson(req, res, 200, {
+      dry_run: true,
+      undo_id: null,
+      moved_count: removeIds.length,
+      preserved_lyrics_count: 0,
+      freed_bytes: removeIds.length * 7_420_000,
+      preview_files: [],
+      errors: [],
+    });
+  }
+  if (path === '/api/v1/library/undo' && req.method === 'POST') {
+    const last = mockUndoLog.pop();
+    const restored = last ? last.removeIds.length : 0;
+    if (last) {
+      for (const rid of last.removeIds) mockResolvedDupTrackIds.delete(Number(rid));
+    }
+    return sendJson(req, res, 200, {
+      ok: true,
+      undo_id: last?.id || 'undo-none',
+      action_type: 'duplicate_resolve',
+      summary: `Restored ${restored} files`,
+      restored_count: restored,
+      errors: [],
+    });
+  }
+  if (path === '/api/v1/library/batch/trash' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const trackIds = Array.isArray(body?.track_ids) ? body.track_ids : [];
+    const albumIds = Array.isArray(body?.album_ids) ? body.album_ids : [];
+    const matched = localTracks.filter(
+      (t) => trackIds.includes(t.id) || albumIds.includes(t.album_id),
+    );
+    const undoId = `undo-batch-${nowMs()}`;
+    if (!body?.dry_run) {
+      mockUndoLog.push({ id: undoId, removeIds: matched.map((t) => t.id) });
+    }
+    return sendJson(req, res, 200, {
+      dry_run: Boolean(body?.dry_run),
+      undo_id: body?.dry_run ? null : undoId,
+      track_count: matched.length,
+      moved_count: body?.dry_run ? 0 : matched.length,
+      freed_bytes: matched.reduce((acc, t) => acc + t.file_size, 0),
+      sample_titles: matched.slice(0, 6).map((t) => `${t.artist_name} — ${t.title}`),
+      errors: [],
+    });
+  }
+  if (path === '/api/v1/library/batch/tags' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const trackIds = Array.isArray(body?.track_ids) ? body.track_ids : [];
+    const albumIds = Array.isArray(body?.album_ids) ? body.album_ids : [];
+    const matched = localTracks.filter(
+      (t) => trackIds.includes(t.id) || albumIds.includes(t.album_id),
+    );
+    const fields = [];
+    if (body?.genre) fields.push(`Genre: ${body.genre}`);
+    if (body?.year) fields.push(`Year: ${body.year}`);
+    if (body?.album_artist) fields.push(`Album Artist: ${body.album_artist}`);
+    return sendJson(req, res, 200, {
+      dry_run: Boolean(body?.dry_run),
+      track_count: matched.length,
+      updated_count: body?.dry_run ? 0 : matched.length,
+      failed_count: 0,
+      fields,
+      sample_titles: matched.slice(0, 6).map((t) => `${t.artist_name} — ${t.title}`),
+      results: body?.dry_run
+        ? []
+        : matched.map((t) => ({ track_id: t.id, title: t.title, ok: true, error: null })),
+    });
+  }
   if (path === '/api/v1/library/tracks') {
     const q = (parsed.searchParams.get('q') || '').trim().toLowerCase();
     const list = q
@@ -5057,6 +5271,44 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/api/v1/audit/batch' && req.method === 'POST') {
     return sendJson(req, res, 200, { audited: 0 });
+  }
+  if (path === '/api/v1/audit/integrity-sweep' && req.method === 'GET') {
+    return sendJson(req, res, 200, {
+      running: false,
+      cancelled: false,
+      total: localTracks.length,
+      processed: localTracks.length,
+      skipped: 0,
+      ok_count: localTracks.length - 2,
+      no_md5_crc_ok_count: 0,
+      corrupt_count: 0,
+      md5_mismatch_count: 1,
+      truncated_count: 1,
+      current_file: null,
+      started_at: nowSec() - 120,
+      finished_at: nowSec() - 115,
+    });
+  }
+  if (path === '/api/v1/audit/integrity-sweep' && req.method === 'POST') {
+    return sendJson(req, res, 200, {
+      started: false,
+      already_running: false,
+      status: {
+        running: false,
+        cancelled: false,
+        total: localTracks.length,
+        processed: localTracks.length,
+        skipped: 0,
+        ok_count: localTracks.length - 2,
+        no_md5_crc_ok_count: 0,
+        corrupt_count: 0,
+        md5_mismatch_count: 1,
+        truncated_count: 1,
+        current_file: null,
+        started_at: nowSec(),
+        finished_at: nowSec(),
+      },
+    });
   }
 
   // Downloads

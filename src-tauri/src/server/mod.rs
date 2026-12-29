@@ -443,6 +443,27 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/library/tracks", get(routes::library::search_local_tracks))
         .route("/api/v1/library/tracks/page", get(routes::library::list_tracks_page))
         .route("/api/v1/library/shelves", get(routes::library::get_library_shelves))
+        .route(
+            "/api/v1/library/duplicates/scan",
+            post(routes::library::start_duplicates_scan),
+        )
+        .route(
+            "/api/v1/library/duplicates",
+            get(routes::library::get_duplicates),
+        )
+        .route(
+            "/api/v1/library/duplicates/resolve",
+            post(routes::library::resolve_library_duplicates),
+        )
+        .route("/api/v1/library/undo", post(routes::library::undo_library_action))
+        .route(
+            "/api/v1/library/batch/trash",
+            post(routes::library::batch_trash_library),
+        )
+        .route(
+            "/api/v1/library/batch/tags",
+            post(routes::library::batch_edit_tags),
+        )
         .route("/api/v1/artwork/artist/{id}", get(routes::library::artwork_artist))
         .route("/api/v1/artwork/album/{id}", get(routes::library::artwork_album))
         .route("/api/v1/library/reveal", post(routes::library::reveal_in_explorer))
@@ -676,6 +697,7 @@ mod tests {
             mobile_ws_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             library_watcher_tx,
             integrity_sweep: Arc::new(state::IntegritySweepState::default()),
+            duplicate_scan: Arc::new(state::DuplicateScanState::default()),
         }
     }
 
