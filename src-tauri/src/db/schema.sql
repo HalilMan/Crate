@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS local_tracks (
     upsampled INTEGER NOT NULL DEFAULT 0,
     soft_high_end INTEGER NOT NULL DEFAULT 0,
     audit_fingerprint_verified_at INTEGER,
+    master_ceiling TEXT,
+    master_ceiling_source TEXT,
     updated_at INTEGER NOT NULL
 );
 
@@ -107,12 +109,24 @@ CREATE TABLE IF NOT EXISTS peer_reputation (
     username TEXT PRIMARY KEY,
     avg_speed_bps INTEGER NOT NULL DEFAULT 0,
     completed_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
     stall_count INTEGER NOT NULL DEFAULT 0,
     fake_count INTEGER NOT NULL DEFAULT 0,
+    fake_strikes INTEGER NOT NULL DEFAULT 0,
     reject_count INTEGER NOT NULL DEFAULT 0,
+    shadow_banned INTEGER NOT NULL DEFAULT 0,
     cooldown_until INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rejected_file_hashes (
+    file_hash TEXT PRIMARY KEY,
+    username TEXT,
+    remote_path TEXT,
+    reason TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rejected_file_hashes_peer_path ON rejected_file_hashes(username, remote_path);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
     title,

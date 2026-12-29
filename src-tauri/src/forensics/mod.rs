@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub use integrity::{compute_file_fingerprint, is_fingerprint_match, FileFingerprint};
+pub use integrity::{compute_file_fingerprint, compute_full_file_md5, is_fingerprint_match, FileFingerprint};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum VerdictKind {

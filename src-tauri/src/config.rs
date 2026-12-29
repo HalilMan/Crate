@@ -37,6 +37,8 @@ pub struct AppConfig {
     pub live_media_local_enabled: bool,
     pub live_media_apple_enabled: bool,
     pub live_media_ytdlp_enabled: bool,
+    pub upload_slots: usize,
+    pub upload_speed_limit_kib: u32,
 }
 
 impl Default for AppConfig {
@@ -77,6 +79,8 @@ impl Default for AppConfig {
             live_media_local_enabled: true,
             live_media_apple_enabled: true,
             live_media_ytdlp_enabled: false,
+            upload_slots: 3,
+            upload_speed_limit_kib: 50,
         }
     }
 }
@@ -111,6 +115,8 @@ pub struct PublicSettings {
     pub live_media_local_enabled: bool,
     pub live_media_apple_enabled: bool,
     pub live_media_ytdlp_enabled: bool,
+    pub upload_slots: usize,
+    pub upload_speed_limit_kib: u32,
 }
 
 impl From<&AppConfig> for PublicSettings {
@@ -144,6 +150,8 @@ impl From<&AppConfig> for PublicSettings {
             live_media_local_enabled: c.live_media_local_enabled,
             live_media_apple_enabled: c.live_media_apple_enabled,
             live_media_ytdlp_enabled: c.live_media_ytdlp_enabled,
+            upload_slots: c.upload_slots.clamp(1, 20),
+            upload_speed_limit_kib: c.upload_speed_limit_kib,
         }
     }
 }

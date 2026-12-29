@@ -216,6 +216,48 @@ pub fn move_file_to_trash(src: &Path, library_root: &Path) -> Result<PathBuf> {
     Ok(trash_dest)
 }
 
+/// Safely moves a rejected candidate file (from staging, `.incoming`, or the library root)
+/// into `<library_root>/.trash/` without permanently unlinking it, verifying canonical
+/// containment inside at least one caller-supplied `allowed_roots` directory.
+pub fn move_staging_file_to_trash(
+    src: &Path,
+    allowed_roots: &[&Path],
+    library_root: &Path,
+) -> Result<PathBuf> {
+    let canon_src = std::fs::canonicalize(src)
+        .with_context(|| format!("canonicalize candidate file {:?}", src))?;
+    if !canon_src.is_file() {
+        anyhow::bail!("Refusing to move non-file path to .trash: {:?}", src);
+    }
+    let contained = allowed_roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|cr| canon_src.starts_with(&cr))
+            .unwrap_or(false)
+    });
+    if !contained {
+        anyhow::bail!(
+            "Refusing to move file outside allowed staging/library roots to .trash: {:?}",
+            src
+        );
+    }
+    std::fs::create_dir_all(library_root)
+        .with_context(|| format!("ensure library root {:?}", library_root))?;
+    let canon_lib = std::fs::canonicalize(library_root)
+        .with_context(|| format!("canonicalize library root {:?}", library_root))?;
+    let tdir = trash_dir(&canon_lib);
+    std::fs::create_dir_all(&tdir).context("create .trash directory")?;
+    let fname = canon_src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "rejected.bin".to_string());
+    let uniq = uuid::Uuid::new_v4().to_string();
+    let short_id = &uniq[..8];
+    let trash_dest = tdir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
+
+    move_file_atomic(&canon_src, &trash_dest).context("move rejected candidate to .trash")?;
+    Ok(trash_dest)
+}
+
 pub fn render_filename_stem(
     template: &str,
     artist: &str,

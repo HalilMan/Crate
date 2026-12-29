@@ -154,6 +154,8 @@ pub async fn enqueue_downloads(
                             peer_reject_count: 0,
                             peer_on_cooldown: false,
                             peer_unreliable: false,
+                            peer_shadow_banned: false,
+                            is_rejected_hash: false,
                         }];
                         serde_json::to_string(&seeded).ok()
                     }
@@ -540,6 +542,8 @@ pub async fn select_job_candidate(
                     peer_reject_count: 0,
                     peer_on_cooldown: false,
                     peer_unreliable: false,
+                    peer_shadow_banned: false,
+                    is_rejected_hash: false,
                 },
             );
         }
@@ -967,7 +971,7 @@ pub async fn direct_soulseek_search(
         .run(|conn| {
             let mut m = HashMap::new();
             let mut st_rep = conn.prepare(
-                "SELECT username, avg_speed_bps, completed_count, stall_count, fake_count, reject_count, cooldown_until
+                "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until
                  FROM peer_reputation",
             )?;
             let rows = st_rep.query_map([], |r| {
@@ -975,10 +979,13 @@ pub async fn direct_soulseek_search(
                     username: r.get(0)?,
                     avg_speed_bps: r.get(1)?,
                     completed_count: r.get(2)?,
-                    stall_count: r.get(3)?,
-                    fake_count: r.get(4)?,
-                    reject_count: r.get(5)?,
-                    cooldown_until: r.get(6)?,
+                    failed_count: r.get(3)?,
+                    stall_count: r.get(4)?,
+                    fake_count: r.get(5)?,
+                    fake_strikes: r.get(6)?,
+                    reject_count: r.get(7)?,
+                    shadow_banned: r.get::<_, i64>(8).unwrap_or(0) != 0,
+                    cooldown_until: r.get(9)?,
                 })
             })?;
             for rep in rows.flatten() {
@@ -1070,14 +1077,165 @@ pub async fn resume_slskd(State(st): State<AppState>) -> Json<SlskdStatus> {
     get_slskd_status(State(st)).await
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ShareHealthResponse {
+    pub uploading_slots: usize,
+    pub upload_slots_limit: usize,
+    pub upload_speed_bps: i64,
+    pub upload_speed_limit_kib: u32,
+    pub shared_dirs_count: i64,
+    pub shared_files_count: i64,
+    pub files_uploaded_session: i64,
+    pub listen_port: u16,
+    pub upnp_ok: bool,
+    pub port_status: String,
+    pub status_label: String,
+    pub hint: Option<String>,
+}
+
+pub fn build_share_health(
+    running: bool,
+    logged_in: bool,
+    listen_port: u16,
+    upnp_enabled: bool,
+    upnp_mapped: bool,
+    upnp_error: Option<&str>,
+    upload_slots_limit: usize,
+    upload_speed_limit_kib: u32,
+    uploading_slots: usize,
+    upload_speed_bps: i64,
+    shared_dirs_count: i64,
+    shared_files_count: i64,
+    files_uploaded_session: i64,
+) -> ShareHealthResponse {
+    let (port_status, upnp_ok) = if !running {
+        ("offline".to_string(), false)
+    } else if !upnp_enabled {
+        ("manual".to_string(), false)
+    } else if upnp_mapped {
+        ("open".to_string(), true)
+    } else {
+        ("closed".to_string(), false)
+    };
+
+    let (status_label, hint) = if !running || !logged_in {
+        (
+            "Offline".to_string(),
+            Some("Connect to Soulseek in Settings to share and check port health.".to_string()),
+        )
+    } else if shared_dirs_count == 0 || shared_files_count == 0 {
+        (
+            "Not Sharing".to_string(),
+            Some("Add a music library folder in Settings so peers can download from you too.".to_string()),
+        )
+    } else if upnp_enabled && !upnp_mapped {
+        let detail = upnp_error
+            .map(|e| format!(" ({})", e))
+            .unwrap_or_default();
+        (
+            "Port Closed".to_string(),
+            Some(format!(
+                "Forward TCP port {} on your router or check UPnP so peers can connect{}",
+                listen_port, detail
+            )),
+        )
+    } else {
+        ("Healthy".to_string(), None)
+    };
+
+    ShareHealthResponse {
+        uploading_slots,
+        upload_slots_limit,
+        upload_speed_bps,
+        upload_speed_limit_kib,
+        shared_dirs_count,
+        shared_files_count,
+        files_uploaded_session,
+        listen_port,
+        upnp_ok,
+        port_status,
+        status_label,
+        hint,
+    }
+}
+
+pub async fn get_soulseek_health(State(st): State<AppState>) -> Json<ShareHealthResponse> {
+    let cfg = st.cfg.read().unwrap().clone();
+    let paused = st.slskd.is_paused();
+    let mut running = st.slskd.is_process_running();
+    let mut logged_in = false;
+    let mut uploading_slots = 0usize;
+    let mut upload_speed_bps = 0i64;
+    let mut files_uploaded_session = 0i64;
+    let mut shared_dirs_count = 0i64;
+    let mut shared_files_count = 0i64;
+
+    if !paused {
+        let client = SlskdClient::with_limiter(
+            cfg.slskd_port,
+            cfg.slskd_api_key.clone(),
+            st.slskd_limiter.clone(),
+        );
+        if let Ok(app) = client.get_application().await {
+            running = true;
+            if let Some(srv) = app.server {
+                logged_in = srv.is_logged_in.unwrap_or(false);
+            }
+            if let Ok(shares) = client.get_shares().await {
+                for s in shares {
+                    if !s.is_excluded {
+                        shared_dirs_count += s.directories.max(1);
+                        shared_files_count += s.files.max(0);
+                    }
+                }
+            }
+            if let Ok(uploads) = client.get_uploads().await {
+                for u in uploads {
+                    for d in u.directories {
+                        for f in d.files {
+                            let lower = f.state.to_ascii_lowercase();
+                            if lower.contains("inprogress") || lower.contains("initializing") {
+                                uploading_slots += 1;
+                                upload_speed_bps += f.average_speed.max(0.0) as i64;
+                            } else if lower.contains("succeeded") {
+                                files_uploaded_session += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let (upnp_mapped, upnp_error) = st.slskd.upnp_status();
+    Json(build_share_health(
+        running,
+        logged_in,
+        cfg.listen_port,
+        cfg.upnp_enabled,
+        upnp_mapped,
+        upnp_error.as_deref(),
+        cfg.upload_slots.clamp(1, 20),
+        cfg.upload_speed_limit_kib,
+        uploading_slots,
+        upload_speed_bps,
+        shared_dirs_count,
+        shared_files_count,
+        files_uploaded_session,
+    ))
+}
+
 #[derive(Serialize)]
 pub struct PeerReputationRow {
     pub username: String,
     pub avg_speed_bps: i64,
     pub completed_count: i64,
+    pub failed_count: i64,
     pub stall_count: i64,
     pub fake_count: i64,
+    pub fake_strikes: i64,
     pub reject_count: i64,
+    pub shadow_banned: bool,
     pub cooldown_until: i64,
     pub is_cooled_down: bool,
     pub last_seen: i64,
@@ -1091,23 +1249,26 @@ pub async fn list_peer_reputations(
         .db
         .run(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT username, avg_speed_bps, completed_count, stall_count, fake_count, reject_count, cooldown_until, last_seen
+                "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until, last_seen
                  FROM peer_reputation
-                 ORDER BY cooldown_until DESC, (reject_count + fake_count + stall_count) DESC, completed_count DESC, username ASC
+                 ORDER BY shadow_banned DESC, cooldown_until DESC, (reject_count + fake_strikes + fake_count + stall_count) DESC, completed_count DESC, username ASC
                  LIMIT 200",
             )?;
             let mapped = stmt.query_map([], |r| {
-                let cu: i64 = r.get(6)?;
+                let cu: i64 = r.get(9)?;
                 Ok(PeerReputationRow {
                     username: r.get(0)?,
                     avg_speed_bps: r.get(1)?,
                     completed_count: r.get(2)?,
-                    stall_count: r.get(3)?,
-                    fake_count: r.get(4)?,
-                    reject_count: r.get(5)?,
+                    failed_count: r.get(3)?,
+                    stall_count: r.get(4)?,
+                    fake_count: r.get(5)?,
+                    fake_strikes: r.get(6)?,
+                    reject_count: r.get(7)?,
+                    shadow_banned: r.get::<_, i64>(8).unwrap_or(0) != 0,
                     cooldown_until: cu,
                     is_cooled_down: cu > now,
-                    last_seen: r.get(7)?,
+                    last_seen: r.get(10)?,
                 })
             })?;
             Ok(mapped.flatten().collect::<Vec<_>>())
@@ -1192,5 +1353,24 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn share_health_reports_healthy_port_closed_and_not_sharing() {
+        let healthy = build_share_health(true, true, 50300, true, true, None, 3, 50, 1, 250_000, 10, 120, 4);
+        assert_eq!(healthy.status_label, "Healthy");
+        assert_eq!(healthy.port_status, "open");
+        assert!(healthy.upnp_ok);
+        assert!(healthy.hint.is_none());
+
+        let port_closed = build_share_health(true, true, 50300, true, false, Some("no gateway"), 3, 50, 0, 0, 5, 50, 0);
+        assert_eq!(port_closed.status_label, "Port Closed");
+        assert_eq!(port_closed.port_status, "closed");
+        assert!(!port_closed.upnp_ok);
+        assert!(port_closed.hint.unwrap().contains("50300"));
+
+        let not_sharing = build_share_health(true, true, 50300, true, true, None, 3, 50, 0, 0, 0, 0, 0);
+        assert_eq!(not_sharing.status_label, "Not Sharing");
+        assert!(not_sharing.hint.is_some());
     }
 }

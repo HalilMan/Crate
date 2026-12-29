@@ -1,9 +1,9 @@
 use crate::config::{incoming_dir, slskd_staging_complete_dir, AppConfig};
 use crate::db::{Database, DownloadJob};
 use crate::forensics::identity::{read_embedded_identity, verify_embedded_identity, IdentityVerdict};
-use crate::forensics::{audit_audio_file, ForensicsReport, VerdictKind};
+use crate::forensics::{audit_audio_file, compute_full_file_md5, ForensicsReport, VerdictKind};
 use crate::importer::lyrics::fetch_and_save_lyrics_if_missing;
-use crate::importer::tagger::{tag_and_import_file, ImportMetadata};
+use crate::importer::tagger::{move_staging_file_to_trash, tag_and_import_file, ImportMetadata};
 use crate::library::scanner::{scan_library, upsert_single_local_file};
 use crate::missing::diff::remove_imported_track_from_missing_cache;
 use crate::soulseek::client::{
@@ -365,6 +365,224 @@ pub struct AlbumPackAssignment {
     pub upload_speed_bps: i64,
     #[allow(dead_code)]
     pub ceiling_label: String,
+    pub uniform_format: bool,
+    pub uniform_specs: bool,
+    pub duration_matched_count: usize,
+    #[allow(dead_code)]
+    pub duration_checked_count: usize,
+    pub all_durations_within_3s: bool,
+    pub is_coherent: bool,
+}
+
+pub const SHADOW_BAN_STRIKE_THRESHOLD: i64 = 3;
+pub const SWARM_LOSSY_CONSENSUS_MIN_PEERS: usize = 15;
+pub const PACK_DURATION_TOLERANCE_SECS: i64 = 3;
+pub const DR_REGRESSION_EPSILON: f32 = 0.5;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CandidateQualityScore {
+    /// 2 = ok / no_md5_crc_ok (or clean pass without integrity failure)
+    /// 1 = suspect without explicit integrity error
+    /// 0 = corrupt / md5_mismatch / truncated
+    pub integrity_rank: u8,
+    /// 2 = verified Pass (including organic soft_high_end)
+    /// 1 = Suspect
+    /// 0 = Fail (fake transcode / MP3-in-FLAC / corrupt)
+    pub authenticity_rank: u8,
+    /// 4 = genuine 24-bit+ / >48kHz Hi-Res
+    /// 3 = genuine 16-bit CD lossless
+    /// 2 = lossless container flagged fake_24bit or upsampled
+    /// 1 = lossy (MP3/AAC/OGG/Opus/M4A)
+    pub format_tier: u8,
+    pub dr_score: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwapDecision {
+    Accept { reason: String },
+    Reject { reason: String, is_fake_strike: bool },
+}
+
+fn is_lossless_codec_name(codec: &str) -> bool {
+    matches!(
+        codec.trim().to_ascii_lowercase().as_str(),
+        "flac" | "wav" | "alac" | "aiff"
+    )
+}
+
+pub fn score_forensics_report(report: &ForensicsReport) -> CandidateQualityScore {
+    let integrity_rank = match report.integrity_status.as_deref() {
+        Some("corrupt") | Some("md5_mismatch") | Some("truncated") => 0,
+        Some("ok") | Some("no_md5_crc_ok") => 2,
+        _ => match report.verdict {
+            VerdictKind::Pass => 2,
+            VerdictKind::Suspect => 1,
+            VerdictKind::Fail => 0,
+        },
+    };
+
+    let authenticity_rank = match report.verdict {
+        VerdictKind::Fail => 0,
+        VerdictKind::Suspect => 1,
+        VerdictKind::Pass => 2,
+    };
+
+    let is_lossless = is_lossless_codec_name(&report.codec);
+    let format_tier = if !is_lossless {
+        1
+    } else if report.fake_24bit == Some(true) || report.upsampled == Some(true) {
+        2
+    } else if report.bit_depth.unwrap_or(16) >= 24 || report.sample_rate.unwrap_or(44100) > 48000 {
+        4
+    } else {
+        3
+    };
+
+    CandidateQualityScore {
+        integrity_rank,
+        authenticity_rank,
+        format_tier,
+        dr_score: report.dr_score,
+    }
+}
+
+/// Strictly compares existing `Candidate A` against newly downloaded `Candidate B`:
+/// 1. Integrity (`ok` / `no_md5_crc_ok` > `corrupt` / `md5_mismatch` / `truncated`)
+/// 2. Forensic Authenticity (clean Pass / `soft_high_end` > `suspect` / fake transcode)
+/// 3. True Bit-Depth / Sample Rate / Format Tier (true 24-bit > fake 24-bit / upsampled; lossless > lossy)
+/// 4. Dynamic Range (`dr_score` on equal tier)
+pub fn evaluate_swap_matrix(
+    existing_a: &ForensicsReport,
+    incoming_b: &ForensicsReport,
+) -> SwapDecision {
+    let a = score_forensics_report(existing_a);
+    let b = score_forensics_report(incoming_b);
+
+    // 1. Integrity check
+    if b.integrity_rank < a.integrity_rank {
+        let status = incoming_b
+            .integrity_status
+            .as_deref()
+            .unwrap_or("corrupt");
+        return SwapDecision::Reject {
+            reason: format!(
+                "Swap rejected: incoming file failed integrity ({}) vs clean existing copy",
+                status
+            ),
+            is_fake_strike: true,
+        };
+    }
+    if b.integrity_rank > a.integrity_rank {
+        return SwapDecision::Accept {
+            reason: "Accepted: incoming file restores clean integrity over damaged existing copy"
+                .to_string(),
+        };
+    }
+
+    // 2. Forensic Authenticity check
+    if b.authenticity_rank < a.authenticity_rank {
+        let detail = incoming_b
+            .reason
+            .as_deref()
+            .unwrap_or("suspect/fake transcode");
+        let is_fake = incoming_b.verdict == VerdictKind::Fail;
+        return SwapDecision::Reject {
+            reason: format!(
+                "Swap rejected: incoming candidate failed forensic authenticity ({}) vs clean existing copy",
+                detail
+            ),
+            is_fake_strike: is_fake,
+        };
+    }
+    if b.authenticity_rank > a.authenticity_rank {
+        return SwapDecision::Accept {
+            reason: "Accepted: incoming file has higher forensic authenticity than existing copy"
+                .to_string(),
+        };
+    }
+
+    // 3. True Bit-Depth / Sample Rate / Format Tier
+    if b.format_tier < a.format_tier {
+        let fake_hi_res = incoming_b.fake_24bit == Some(true) || incoming_b.upsampled == Some(true);
+        let reason = if fake_hi_res {
+            "Swap rejected: incoming candidate is zero-padded/upsampled fake hi-res vs genuine existing master".to_string()
+        } else {
+            format!(
+                "Swap rejected: incoming format tier ({}) is strictly worse than existing copy ({})",
+                incoming_b.codec.to_uppercase(),
+                existing_a.codec.to_uppercase()
+            )
+        };
+        return SwapDecision::Reject {
+            reason,
+            is_fake_strike: fake_hi_res,
+        };
+    }
+    if b.format_tier > a.format_tier {
+        return SwapDecision::Accept {
+            reason: format!(
+                "Accepted: genuine quality upgrade ({} -> {})",
+                existing_a.codec.to_uppercase(),
+                incoming_b.codec.to_uppercase()
+            ),
+        };
+    }
+
+    // 4. Dynamic Range preservation on equal tier
+    if let (Some(dr_a), Some(dr_b)) = (a.dr_score, b.dr_score) {
+        if dr_b + DR_REGRESSION_EPSILON < dr_a {
+            return SwapDecision::Reject {
+                reason: format!(
+                    "Swap rejected: incoming master is more compressed (DR {:.1} vs existing DR {:.1}) — preserving higher dynamic range",
+                    dr_b, dr_a
+                ),
+                is_fake_strike: false,
+            };
+        }
+        if dr_b > dr_a + DR_REGRESSION_EPSILON {
+            return SwapDecision::Accept {
+                reason: format!(
+                    "Accepted: improved dynamic range on equal format tier (DR {:.1} -> DR {:.1})",
+                    dr_a, dr_b
+                ),
+            };
+        }
+    }
+
+    SwapDecision::Accept {
+        reason: "Accepted: incoming candidate meets or exceeds existing track quality".to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_baseline_report_from_db_row(
+    codec: &str,
+    bit_depth: Option<i64>,
+    sample_rate: Option<i64>,
+    integrity_status: Option<&str>,
+    dr_score: Option<f64>,
+    fake_24bit: bool,
+    upsampled: bool,
+    soft_high_end: bool,
+    quality_tier: &str,
+) -> ForensicsReport {
+    let verdict = match integrity_status {
+        Some("corrupt") | Some("md5_mismatch") | Some("truncated") => VerdictKind::Fail,
+        _ if quality_tier == "suspect" => VerdictKind::Suspect,
+        _ => VerdictKind::Pass,
+    };
+    ForensicsReport {
+        verdict,
+        codec: codec.to_ascii_lowercase(),
+        bit_depth: bit_depth.map(|v| v as u32),
+        sample_rate: sample_rate.map(|v| v as u32),
+        integrity_status: integrity_status.map(str::to_string),
+        dr_score: dr_score.map(|v| v as f32),
+        fake_24bit: Some(fake_24bit),
+        upsampled: Some(upsampled),
+        soft_high_end: Some(soft_high_end),
+        ..Default::default()
+    }
 }
 
 pub fn is_19_8khz_suspect_flac(report: &ForensicsReport) -> bool {
@@ -817,18 +1035,24 @@ pub async fn load_reputations(db: &Database) -> HashMap<String, PeerReputation> 
     db.run(|conn| {
         let mut map = HashMap::new();
         let mut st = conn.prepare(
-            "SELECT username, avg_speed_bps, completed_count, stall_count, fake_count, reject_count, cooldown_until
+            "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until
              FROM peer_reputation",
         )?;
         let rows = st.query_map([], |r| {
+            let fake_strikes: i64 = r.get(6)?;
+            let shadow_banned = r.get::<_, i64>(8).unwrap_or(0) != 0
+                || fake_strikes >= SHADOW_BAN_STRIKE_THRESHOLD;
             Ok(PeerReputation {
                 username: r.get(0)?,
                 avg_speed_bps: r.get(1)?,
                 completed_count: r.get(2)?,
-                stall_count: r.get(3)?,
-                fake_count: r.get(4)?,
-                reject_count: r.get(5)?,
-                cooldown_until: r.get(6)?,
+                failed_count: r.get(3)?,
+                stall_count: r.get(4)?,
+                fake_count: r.get(5)?,
+                fake_strikes,
+                reject_count: r.get(7)?,
+                shadow_banned,
+                cooldown_until: r.get(9)?,
             })
         })?;
         for rep in rows.flatten() {
@@ -840,10 +1064,156 @@ pub async fn load_reputations(db: &Database) -> HashMap<String, PeerReputation> 
     .unwrap_or_default()
 }
 
+pub async fn load_rejected_peer_paths(db: &Database) -> HashSet<(String, String)> {
+    db.run(|conn| {
+        let mut set = HashSet::new();
+        let mut st = conn.prepare(
+            "SELECT username, remote_path FROM rejected_file_hashes
+             WHERE username IS NOT NULL AND remote_path IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for pair in rows.flatten() {
+            set.insert(pair);
+        }
+        Ok(set)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+pub async fn is_file_hash_rejected(db: &Database, file_hash: &str) -> bool {
+    let h = file_hash.to_string();
+    db.run(move |conn| {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM rejected_file_hashes WHERE file_hash = ?1",
+                params![h],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        Ok(exists > 0)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+pub async fn record_rejected_file_hash(
+    db: &Database,
+    file_hash: &str,
+    username: &str,
+    remote_path: &str,
+    reason: &str,
+) {
+    let h = file_hash.to_string();
+    let u = username.to_string();
+    let rp = remote_path.to_string();
+    let r = reason.to_string();
+    let now = Utc::now().timestamp();
+    let _ = db
+        .run(move |conn| {
+            conn.execute(
+                "INSERT INTO rejected_file_hashes (file_hash, username, remote_path, reason, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(file_hash) DO UPDATE SET
+                    username = COALESCE(excluded.username, rejected_file_hashes.username),
+                    remote_path = COALESCE(excluded.remote_path, rejected_file_hashes.remote_path),
+                    reason = excluded.reason,
+                    created_at = excluded.created_at",
+                params![h, u, rp, r, now],
+            )?;
+            Ok(())
+        })
+        .await;
+}
+
+/// Atomically rolls back a rejected candidate file: hashes it, records the hash in
+/// `rejected_file_hashes`, moves it safely to `<library_root>/.trash/` (never permanently
+/// unlinking it), increments `fake_strikes` on the peer (`>= 3` -> `shadow_banned`),
+/// and emits a clear `swap_rolled_back` WS event.
+#[allow(clippy::too_many_arguments)]
+pub async fn rollback_rejected_candidate(
+    db: &Database,
+    library_root: &Path,
+    allowed_roots: &[PathBuf],
+    events: &broadcast::Sender<serde_json::Value>,
+    job: &DownloadJob,
+    username: &str,
+    remote_path: &str,
+    candidate_path: &Path,
+    reason: &str,
+    is_fake_strike: bool,
+) -> anyhow::Result<Option<PathBuf>> {
+    let mut file_hash = String::new();
+    let mut trashed_path: Option<PathBuf> = None;
+
+    if candidate_path.exists() {
+        let p_hash = candidate_path.to_path_buf();
+        if let Ok(Ok(h)) = tokio::task::spawn_blocking(move || compute_full_file_md5(&p_hash)).await
+        {
+            file_hash = h;
+        }
+        let p_move = candidate_path.to_path_buf();
+        let lib_c = library_root.to_path_buf();
+        let roots_c = allowed_roots.to_vec();
+        let moved = tokio::task::spawn_blocking(move || {
+            let root_refs: Vec<&Path> = roots_c.iter().map(|p| p.as_path()).collect();
+            move_staging_file_to_trash(&p_move, &root_refs, &lib_c)
+        })
+        .await??;
+        trashed_path = Some(moved);
+    }
+
+    if !file_hash.is_empty() {
+        record_rejected_file_hash(db, &file_hash, username, remote_path, reason).await;
+    } else {
+        // Fallback deterministic key if file was already missing before hashing
+        let fallback_key = format!("path:{}:{}", username, remote_path);
+        record_rejected_file_hash(db, &fallback_key, username, remote_path, reason).await;
+        file_hash = fallback_key;
+    }
+
+    let mut shadow_banned = false;
+    if is_fake_strike {
+        record_peer_outcome(db, username, 0, true, false, false).await;
+        let u = username.to_string();
+        shadow_banned = db
+            .run(move |conn| {
+                let sb: i64 = conn
+                    .query_row(
+                        "SELECT shadow_banned FROM peer_reputation WHERE username = ?1",
+                        params![u],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                Ok(sb != 0)
+            })
+            .await
+            .unwrap_or(false);
+    }
+
+    let _ = events.send(serde_json::json!({
+        "type": "swap_rolled_back",
+        "data": {
+            "job_id": job.id,
+            "replace_local_track_id": job.replace_local_track_id,
+            "username": username,
+            "filename": remote_path,
+            "reason": reason,
+            "trash_path": trashed_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "file_hash": file_hash,
+            "is_fake_strike": is_fake_strike,
+            "shadow_banned": shadow_banned,
+        }
+    }));
+
+    Ok(trashed_path)
+}
+
 pub const PEER_COOLDOWN_SECS: i64 = 30 * 60;
 
 /// Records peer transfer/forensics outcomes.
 /// Requires `>= 2` real remote rejections (or confirmed fake) before writing a cooldown.
+/// Auto-sets `shadow_banned = 1` when `fake_strikes >= 3`.
 pub async fn record_peer_outcome(
     db: &Database,
     username: &str,
@@ -861,22 +1231,30 @@ pub async fn record_peer_outcome(
     };
     let candidate_cooldown_until = now + PEER_COOLDOWN_SECS;
     let success = !fake && !stall && !rejected;
+    let failed_inc: i64 = if fake || stall || rejected { 1 } else { 0 };
+    let fake_inc: i64 = if fake { 1 } else { 0 };
     let _ = db
         .run(move |conn| {
             conn.execute(
-                "INSERT INTO peer_reputation (username, avg_speed_bps, completed_count, stall_count, fake_count, reject_count, cooldown_until, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO peer_reputation (username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)
                  ON CONFLICT(username) DO UPDATE SET
                     avg_speed_bps = CASE WHEN excluded.avg_speed_bps > 0 THEN (peer_reputation.avg_speed_bps + excluded.avg_speed_bps)/2 ELSE peer_reputation.avg_speed_bps END,
                     completed_count = peer_reputation.completed_count + excluded.completed_count,
+                    failed_count = peer_reputation.failed_count + excluded.failed_count,
                     stall_count = peer_reputation.stall_count + excluded.stall_count,
                     fake_count = peer_reputation.fake_count + excluded.fake_count,
+                    fake_strikes = peer_reputation.fake_strikes + excluded.fake_strikes,
                     reject_count = peer_reputation.reject_count + excluded.reject_count,
+                    shadow_banned = CASE
+                        WHEN (peer_reputation.fake_strikes + excluded.fake_strikes) >= ?12 THEN 1
+                        ELSE peer_reputation.shadow_banned
+                    END,
                     cooldown_until = CASE
                         WHEN excluded.completed_count > 0 THEN 0
-                        WHEN excluded.fake_count > 0 THEN MAX(peer_reputation.cooldown_until, ?9)
+                        WHEN excluded.fake_count > 0 THEN MAX(peer_reputation.cooldown_until, ?11)
                         WHEN excluded.reject_count > 0 AND (peer_reputation.reject_count + excluded.reject_count) >= 2
-                            THEN MAX(peer_reputation.cooldown_until, ?9)
+                            THEN MAX(peer_reputation.cooldown_until, ?11)
                         ELSE peer_reputation.cooldown_until
                     END,
                     last_seen = excluded.last_seen",
@@ -884,12 +1262,15 @@ pub async fn record_peer_outcome(
                     user,
                     speed_bps,
                     if success { 1 } else { 0 },
+                    failed_inc,
                     if stall { 1 } else { 0 },
-                    if fake { 1 } else { 0 },
+                    fake_inc,
+                    fake_inc,
                     if rejected { 1 } else { 0 },
                     insert_cooldown_until,
                     now,
-                    candidate_cooldown_until
+                    candidate_cooldown_until,
+                    SHADOW_BAN_STRIKE_THRESHOLD
                 ],
             )?;
             Ok(())
@@ -944,6 +1325,52 @@ async fn save_job_candidates(
         .await;
 }
 
+pub async fn maybe_record_swarm_lossy_ceiling(
+    db: &Database,
+    local_track_id: i64,
+    candidates: &[RankedCandidate],
+) -> bool {
+    let unique_matching_peers: HashSet<&str> = candidates
+        .iter()
+        .filter(|c| {
+            c.artist_match
+                && !c.is_fallback_match
+                && c.title_similarity >= 0.60
+                && !c.peer_shadow_banned
+        })
+        .map(|c| c.username.as_str())
+        .collect();
+    let genuine_lossless_count = candidates
+        .iter()
+        .filter(|c| {
+            c.artist_match
+                && !c.is_fallback_match
+                && !c.is_lossy
+                && !c.is_outlier_suspect
+                && !c.peer_shadow_banned
+                && !c.is_rejected_hash
+        })
+        .count();
+
+    if unique_matching_peers.len() >= SWARM_LOSSY_CONSENSUS_MIN_PEERS && genuine_lossless_count == 0
+    {
+        let updated = db
+            .run(move |conn| {
+                let n = conn.execute(
+                    "UPDATE local_tracks
+                     SET master_ceiling = 'lossy_best', master_ceiling_source = 'swarm_consensus'
+                     WHERE id = ?1 AND COALESCE(master_ceiling_source, '') != 'manual'",
+                    params![local_track_id],
+                )?;
+                Ok(n > 0)
+            })
+            .await
+            .unwrap_or(false);
+        return updated;
+    }
+    false
+}
+
 pub async fn search_candidates_for_job(
     db: &Database,
     cfg: &AppConfig,
@@ -953,6 +1380,7 @@ pub async fn search_candidates_for_job(
 ) -> anyhow::Result<(String, String, Vec<RankedCandidate>)> {
     let client = SlskdClient::with_limiter(cfg.slskd_port, cfg.slskd_api_key.clone(), limiter.clone());
     let reps = load_reputations(db).await;
+    let rejected_paths = load_rejected_peer_paths(db).await;
 
     let custom = custom_query.map(|s| s.trim()).filter(|s| !s.is_empty());
     let queries: Vec<String> = if let Some(q) = custom {
@@ -1027,10 +1455,24 @@ pub async fn search_candidates_for_job(
         }
     }
 
-    let (ceiling_label, mut candidates) = match best_rank {
+    let (mut ceiling_label, mut candidates) = match best_rank {
         Some(r) => (r.swarm_ceiling_label, r.candidates),
         None => ("No matching peers".to_string(), vec![]),
     };
+
+    for c in &mut candidates {
+        if rejected_paths.contains(&(c.username.clone(), c.filename.clone())) {
+            c.is_rejected_hash = true;
+        }
+    }
+
+    if custom.is_none() {
+        if let Some(local_track_id) = job.replace_local_track_id {
+            if maybe_record_swarm_lossy_ceiling(db, local_track_id, &candidates).await {
+                ceiling_label = "Lossy best (swarm consensus)".to_string();
+            }
+        }
+    }
 
     truncate_candidates_preserving_artist(&mut candidates, 60);
 
@@ -1040,6 +1482,9 @@ pub async fn search_candidates_for_job(
 }
 
 pub fn is_auto_download_eligible(cand: &RankedCandidate, target_artist: &str) -> bool {
+    if cand.peer_shadow_banned || cand.is_rejected_hash {
+        return false;
+    }
     if target_artist.eq_ignore_ascii_case("Soulseek Direct") {
         return !cand.peer_on_cooldown;
     }
@@ -1145,25 +1590,66 @@ pub fn select_best_album_pack_peers(
     let mut assignments: Vec<AlbumPackAssignment> = packs
         .into_iter()
         .filter(|(_, acc)| acc.matched_jobs.len() >= 2)
-        .map(|((username, directory), acc)| AlbumPackAssignment {
-            username,
-            directory,
-            matched_jobs: acc.matched_jobs,
-            quality_tier: acc.worst_tier,
-            peer_fake_count: acc.fake_count,
-            has_free_slot: acc.has_free_slot,
-            queue_length: acc.queue_length,
-            upload_speed_bps: acc.upload_speed_bps,
-            ceiling_label: acc.ceiling_label,
+        .map(|((username, directory), acc)| {
+            let codecs: HashSet<String> = acc
+                .matched_jobs
+                .values()
+                .map(|c| c.codec.trim().to_ascii_lowercase())
+                .collect();
+            let uniform_format = codecs.len() == 1;
+
+            let specs: HashSet<(Option<i64>, Option<i64>)> = acc
+                .matched_jobs
+                .values()
+                .filter(|c| c.bit_depth.is_some() || c.sample_rate.is_some())
+                .map(|c| (c.bit_depth, c.sample_rate))
+                .collect();
+            let uniform_specs = specs.len() <= 1;
+
+            let mut duration_checked_count = 0usize;
+            let mut duration_matched_count = 0usize;
+            for c in acc.matched_jobs.values() {
+                if let Some(diff) = c.duration_diff_sec {
+                    duration_checked_count += 1;
+                    if diff <= PACK_DURATION_TOLERANCE_SECS {
+                        duration_matched_count += 1;
+                    }
+                }
+            }
+            let all_durations_within_3s = duration_matched_count == duration_checked_count;
+            let is_coherent = uniform_format && all_durations_within_3s;
+
+            AlbumPackAssignment {
+                username,
+                directory,
+                matched_jobs: acc.matched_jobs,
+                quality_tier: acc.worst_tier,
+                peer_fake_count: acc.fake_count,
+                has_free_slot: acc.has_free_slot,
+                queue_length: acc.queue_length,
+                upload_speed_bps: acc.upload_speed_bps,
+                ceiling_label: acc.ceiling_label,
+                uniform_format,
+                uniform_specs,
+                duration_matched_count,
+                duration_checked_count,
+                all_durations_within_3s,
+                is_coherent,
+            }
         })
         .collect();
 
     assignments.sort_by(|a, b| {
         (a.peer_fake_count > 0)
             .cmp(&(b.peer_fake_count > 0))
+            .then_with(|| (!a.is_coherent).cmp(&(!b.is_coherent)))
+            .then_with(|| (!a.uniform_format).cmp(&(!b.uniform_format)))
+            .then_with(|| (!a.uniform_specs).cmp(&(!b.uniform_specs)))
             .then_with(|| a.quality_tier.cmp(&b.quality_tier))
             .then_with(|| b.matched_jobs.len().cmp(&a.matched_jobs.len()))
+            .then_with(|| (a.queue_length >= 500).cmp(&(b.queue_length >= 500)))
             .then_with(|| b.has_free_slot.cmp(&a.has_free_slot))
+            .then_with(|| (a.queue_length == 0).cmp(&(b.queue_length == 0)).reverse())
             .then_with(|| {
                 if a.has_free_slot {
                     b.upload_speed_bps.cmp(&a.upload_speed_bps)
@@ -1173,6 +1659,7 @@ pub fn select_best_album_pack_peers(
                         .then_with(|| b.upload_speed_bps.cmp(&a.upload_speed_bps))
                 }
             })
+            .then_with(|| b.duration_matched_count.cmp(&a.duration_matched_count))
     });
 
     (assignments, per_job_ranked)
@@ -1301,15 +1788,23 @@ async fn process_album_batch(
                     continue;
                 }
             }
-            // Re-evaluate live cooldown before starting pack transfer
+            // Re-evaluate live cooldown, shadow-ban & rejected hashes before starting pack transfer
             let live_reps = load_reputations(db).await;
+            let live_rejected = load_rejected_peer_paths(db).await;
             let now_ts = Utc::now().timestamp();
             if live_reps
                 .get(&pack_cand.username)
-                .map(|r| r.cooldown_until > now_ts)
+                .map(|r| {
+                    r.cooldown_until > now_ts
+                        || r.shadow_banned
+                        || r.fake_strikes >= SHADOW_BAN_STRIKE_THRESHOLD
+                })
                 .unwrap_or(false)
             {
                 bad_pack_peers.lock().await.insert(pack.username.clone());
+                continue;
+            }
+            if live_rejected.contains(&(pack_cand.username.clone(), pack_cand.filename.clone())) {
                 continue;
             }
 
@@ -1561,6 +2056,8 @@ async fn process_single_job(
                 peer_reject_count: 0,
                 peer_on_cooldown: false,
                 peer_unreliable: false,
+                peer_shadow_banned: false,
+                is_rejected_hash: false,
             }]
         };
         if !explicit_pick {
@@ -2201,6 +2698,43 @@ async fn postprocess_downloaded_file(
         }
     };
 
+    let lib_root = PathBuf::from(&cfg.library_path);
+    let allowed_trash_roots = vec![
+        lib_root.clone(),
+        incoming_dir(&lib_root),
+        slskd_staging_complete_dir(),
+    ];
+
+    // Check persistent content-hash blacklist BEFORE spending time on swap/import
+    if let Ok(Ok(cand_hash)) = {
+        let p = local_dl_path.clone();
+        tokio::task::spawn_blocking(move || compute_full_file_md5(&p)).await
+    } {
+        if is_file_hash_rejected(db, &cand_hash).await {
+            let reason = format!(
+                "Previously rejected fake candidate (hash {}) — rolled back to .trash/",
+                &cand_hash[..8.min(cand_hash.len())]
+            );
+            let _ = rollback_rejected_candidate(
+                db,
+                &lib_root,
+                &allowed_trash_roots,
+                events,
+                job,
+                &cand.username,
+                &cand.filename,
+                local_dl_path,
+                &reason,
+                false,
+            )
+            .await;
+            return Ok(PostProcessOutcome::RetryCandidate {
+                scope: TransferFailureScope::SingleTrack,
+                reason,
+            });
+        }
+    }
+
     // Enforce lossless replacement for lossy-upgrade hunt jobs
     if job.replace_local_track_id.is_some()
         && !matches!(
@@ -2208,12 +2742,23 @@ async fn postprocess_downloaded_file(
             "flac" | "wav" | "alac" | "aiff"
         )
     {
-        let _ = std::fs::remove_file(local_dl_path);
         let reason = format!(
-            "Lossy upgrade requires lossless audio (got {}) — switching peer",
+            "Lossy upgrade requires lossless audio (got {}) — rolled back to .trash/ & switching peer",
             report.codec.to_uppercase()
         );
-        record_peer_outcome(db, &cand.username, 0, true, false, false).await;
+        let _ = rollback_rejected_candidate(
+            db,
+            &lib_root,
+            &allowed_trash_roots,
+            events,
+            job,
+            &cand.username,
+            &cand.filename,
+            local_dl_path,
+            &reason,
+            true,
+        )
+        .await;
         return Ok(PostProcessOutcome::RetryCandidate {
             scope: TransferFailureScope::PeerWide,
             reason,
@@ -2245,12 +2790,23 @@ async fn postprocess_downloaded_file(
 
     match report.verdict {
         VerdictKind::Fail => {
-            let _ = std::fs::remove_file(local_dl_path);
             let reason = report
                 .reason
                 .clone()
                 .unwrap_or_else(|| "DSP forensics failed (fake lossless)".to_string());
-            record_peer_outcome(db, &cand.username, 0, true, false, false).await;
+            let _ = rollback_rejected_candidate(
+                db,
+                &lib_root,
+                &allowed_trash_roots,
+                events,
+                job,
+                &cand.username,
+                &cand.filename,
+                local_dl_path,
+                &reason,
+                true,
+            )
+            .await;
             update_job_status(
                 db,
                 events,
@@ -2365,6 +2921,100 @@ async fn postprocess_downloaded_file(
                 scope: TransferFailureScope::SingleTrack,
                 reason,
             });
+        }
+    }
+
+    // Objective Swap Matrix: never overwrite Candidate A (or touch its .lrc/.elrc)
+    // when newly downloaded Candidate B scores strictly worse.
+    if let Some(existing_id) = job.replace_local_track_id {
+        let existing_report_opt: Option<ForensicsReport> = db
+            .run(move |conn| {
+                let row = conn.query_row(
+                    "SELECT codec, bit_depth, sample_rate, integrity_status, dr_score,
+                            fake_24bit, upsampled, soft_high_end, quality_tier, audit_json
+                     FROM local_tracks WHERE id = ?1",
+                    params![existing_id],
+                    |r| {
+                        let codec: String = r.get(0)?;
+                        let bit_depth: Option<i64> = r.get(1)?;
+                        let sample_rate: Option<i64> = r.get(2)?;
+                        let integrity_status: Option<String> = r.get(3)?;
+                        let dr_score: Option<f64> = r.get(4)?;
+                        let fake_24bit = r.get::<_, i64>(5).unwrap_or(0) != 0;
+                        let upsampled = r.get::<_, i64>(6).unwrap_or(0) != 0;
+                        let soft_high_end = r.get::<_, i64>(7).unwrap_or(0) != 0;
+                        let quality_tier: String = r.get(8)?;
+                        let audit_json: Option<String> = r.get(9)?;
+                        Ok(audit_json
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok())
+                            .unwrap_or_else(|| {
+                                build_baseline_report_from_db_row(
+                                    &codec,
+                                    bit_depth,
+                                    sample_rate,
+                                    integrity_status.as_deref(),
+                                    dr_score,
+                                    fake_24bit,
+                                    upsampled,
+                                    soft_high_end,
+                                    &quality_tier,
+                                )
+                            }))
+                    },
+                );
+                Ok(row.ok())
+            })
+            .await
+            .ok()
+            .flatten();
+
+        if let Some(existing_a) = existing_report_opt {
+            if let SwapDecision::Reject {
+                reason,
+                is_fake_strike,
+            } = evaluate_swap_matrix(&existing_a, &report)
+            {
+                tracing::warn!(
+                    "Swap Matrix rejected replacement for track {} ({}): {}",
+                    existing_id,
+                    cand.username,
+                    reason
+                );
+                let _ = rollback_rejected_candidate(
+                    db,
+                    &lib_root,
+                    &allowed_trash_roots,
+                    events,
+                    job,
+                    &cand.username,
+                    &cand.filename,
+                    local_dl_path,
+                    &reason,
+                    is_fake_strike,
+                )
+                .await;
+                update_job_status(
+                    db,
+                    events,
+                    &job.id,
+                    "searching",
+                    0.0,
+                    0,
+                    Some(&cand.username),
+                    Some(&cand.filename),
+                    Some(&reason),
+                )
+                .await;
+                return Ok(PostProcessOutcome::RetryCandidate {
+                    scope: if is_fake_strike {
+                        TransferFailureScope::PeerWide
+                    } else {
+                        TransferFailureScope::SingleTrack
+                    },
+                    reason,
+                });
+            }
         }
     }
 
@@ -2514,17 +3164,24 @@ async fn execute_job_with_candidates(
     peers: &PeerCoordinator,
     hub: Option<&TransferSnapshotHub>,
 ) -> anyhow::Result<Option<String>> {
-    // Re-evaluate `peer_on_cooldown` against live `peer_reputation` at execution time
+    // Re-evaluate `peer_on_cooldown`, `peer_shadow_banned`, and `is_rejected_hash` live
     if !explicit_pick {
         let live_reps = load_reputations(db).await;
+        let rejected_paths = load_rejected_peer_paths(db).await;
         let now_ts = Utc::now().timestamp();
         for c in &mut candidates {
             if let Some(rep) = live_reps.get(&c.username) {
                 c.peer_on_cooldown = rep.cooldown_until > now_ts;
-                c.peer_fake_count = rep.fake_count;
+                c.peer_fake_count = rep.fake_count.max(rep.fake_strikes);
                 c.peer_reject_count = rep.reject_count;
+                c.peer_shadow_banned =
+                    rep.shadow_banned || rep.fake_strikes >= SHADOW_BAN_STRIKE_THRESHOLD;
             } else {
                 c.peer_on_cooldown = false;
+                c.peer_shadow_banned = false;
+            }
+            if rejected_paths.contains(&(c.username.clone(), c.filename.clone())) {
+                c.is_rejected_hash = true;
             }
         }
         candidates = filter_auto_download_candidates(&candidates, &job.target_artist);
@@ -2571,13 +3228,17 @@ async fn execute_job_with_candidates(
 
     for idx in 0..max_tries {
         let cand = candidates[idx].clone();
-        // Re-check live cooldown before each candidate attempt (non-explicit)
+        // Re-check live cooldown & shadow-ban before each candidate attempt (non-explicit)
         if !explicit_pick {
             let live_reps = load_reputations(db).await;
             let now_ts = Utc::now().timestamp();
             if live_reps
                 .get(&cand.username)
-                .map(|r| r.cooldown_until > now_ts)
+                .map(|r| {
+                    r.cooldown_until > now_ts
+                        || r.shadow_banned
+                        || r.fake_strikes >= SHADOW_BAN_STRIKE_THRESHOLD
+                })
                 .unwrap_or(false)
             {
                 continue;
@@ -3042,6 +3703,8 @@ mod tests {
             peer_reject_count: 1,
             peer_on_cooldown: true,
             peer_unreliable: false,
+            peer_shadow_banned: false,
+            is_rejected_hash: false,
         };
         assert!(!is_auto_download_eligible(&cooled_cand, "Childish Gambino"));
     }
@@ -3184,6 +3847,8 @@ mod tests {
             peer_reject_count: 0,
             peer_on_cooldown: false,
             peer_unreliable: false,
+            peer_shadow_banned: false,
+            is_rejected_hash: false,
         };
 
         let mut cands = vec![
@@ -3227,6 +3892,8 @@ mod tests {
             peer_reject_count: 0,
             peer_on_cooldown: false,
             peer_unreliable: false,
+            peer_shadow_banned: false,
+            is_rejected_hash: false,
         };
 
         let mut list = vec![
@@ -3505,5 +4172,429 @@ mod tests {
             dup_packs.is_empty(),
             "two jobs must not bind to the same filename inside a single pack"
         );
+    }
+
+    #[test]
+    fn swap_matrix_rejects_corrupt_fake_transcode_fake_24bit_and_lower_dr() {
+        // 1. Corrupt Candidate B rejected against clean Candidate A
+        let clean_flac = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            dr_score: Some(9.0),
+            ..Default::default()
+        };
+        let corrupt_flac = ForensicsReport {
+            verdict: VerdictKind::Fail,
+            codec: "flac".to_string(),
+            bit_depth: Some(24),
+            sample_rate: Some(96000),
+            integrity_status: Some("corrupt".to_string()),
+            ..Default::default()
+        };
+        match evaluate_swap_matrix(&clean_flac, &corrupt_flac) {
+            SwapDecision::Reject { is_fake_strike, .. } => assert!(is_fake_strike),
+            other => panic!("expected corrupt reject, got {:?}", other),
+        }
+
+        // 2. Fake MP3-in-FLAC rejected against clean 320k MP3
+        let clean_mp3 = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "mp3".to_string(),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            ..Default::default()
+        };
+        let fake_flac = ForensicsReport {
+            verdict: VerdictKind::Fail,
+            reason: Some("FAKE_TRANSCODE: hard 16kHz shelf".to_string()),
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            ..Default::default()
+        };
+        match evaluate_swap_matrix(&clean_mp3, &fake_flac) {
+            SwapDecision::Reject { is_fake_strike, .. } => assert!(is_fake_strike),
+            other => panic!("expected fake transcode reject, got {:?}", other),
+        }
+        // Genuine soft_high_end FLAC beats clean MP3
+        let soft_flac = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("no_md5_crc_ok".to_string()),
+            soft_high_end: Some(true),
+            ..Default::default()
+        };
+        assert!(matches!(
+            evaluate_swap_matrix(&clean_mp3, &soft_flac),
+            SwapDecision::Accept { .. }
+        ));
+
+        // 3. True 24-bit beats zero-padded fake 24-bit (even if verdict were Pass)
+        let true_24 = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(24),
+            sample_rate: Some(96000),
+            integrity_status: Some("ok".to_string()),
+            fake_24bit: Some(false),
+            upsampled: Some(false),
+            dr_score: Some(10.0),
+            ..Default::default()
+        };
+        let padded_24 = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(24),
+            sample_rate: Some(96000),
+            integrity_status: Some("ok".to_string()),
+            fake_24bit: Some(true),
+            ..Default::default()
+        };
+        match evaluate_swap_matrix(&true_24, &padded_24) {
+            SwapDecision::Reject { is_fake_strike, .. } => assert!(is_fake_strike),
+            other => panic!("expected fake 24-bit reject, got {:?}", other),
+        }
+
+        // 4. Higher DR wins equal-tier tie (and lower DR is rejected without fake strike)
+        let brickwalled_flac = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            dr_score: Some(5.0),
+            ..Default::default()
+        };
+        let dynamic_flac = ForensicsReport {
+            verdict: VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            dr_score: Some(11.0),
+            ..Default::default()
+        };
+        match evaluate_swap_matrix(&dynamic_flac, &brickwalled_flac) {
+            SwapDecision::Reject {
+                is_fake_strike,
+                reason,
+            } => {
+                assert!(!is_fake_strike, "DR regression must not count as fake strike");
+                assert!(reason.contains("dynamic range"));
+            }
+            other => panic!("expected brickwalled DR reject, got {:?}", other),
+        }
+        assert!(matches!(
+            evaluate_swap_matrix(&brickwalled_flac, &dynamic_flac),
+            SwapDecision::Accept { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn rollback_moves_rejected_candidate_to_trash_preserves_lrc_records_hash_and_shadow_bans_at_3_strikes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib_root = tmp.path().join("lib");
+        let album_dir = lib_root.join("Artist").join("Album");
+        let staging_dir = tmp.path().join("staging");
+        std::fs::create_dir_all(&album_dir).unwrap();
+        std::fs::create_dir_all(&staging_dir).unwrap();
+
+        let cand_a = album_dir.join("01 - Song.mp3");
+        let lrc_a = album_dir.join("01 - Song.lrc");
+        std::fs::write(&cand_a, b"clean-320k-mp3").unwrap();
+        std::fs::write(&lrc_a, b"[00:05.00] Keep me safe").unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let (tx, mut rx) = broadcast::channel(16);
+        let job = mk_job("swap-job-1", "Song", 180);
+
+        for strike in 1..=3 {
+            let fake_b = staging_dir.join(format!("fake_{}.flac", strike));
+            std::fs::write(&fake_b, format!("fake-mp3-in-flac-{}", strike)).unwrap();
+            let trashed = rollback_rejected_candidate(
+                &db,
+                &lib_root,
+                &[lib_root.clone(), staging_dir.clone()],
+                &tx,
+                &job,
+                "bad_uploader",
+                &format!("Music\\fake_{}.flac", strike),
+                &fake_b,
+                "FAKE_TRANSCODE: 16kHz cutoff",
+                true,
+            )
+            .await
+            .unwrap()
+            .expect("candidate B must be moved to .trash");
+
+            assert!(!fake_b.exists(), "staging candidate must be moved away");
+            assert!(trashed.exists(), "rolled-back file must live in .trash");
+            let canon_trash = std::fs::canonicalize(&lib_root).unwrap().join(".trash");
+            assert!(
+                trashed.starts_with(&canon_trash),
+                "expected {:?} inside {:?}",
+                trashed,
+                canon_trash
+            );
+
+            let ev = rx.recv().await.unwrap();
+            assert_eq!(ev["type"], "swap_rolled_back");
+            assert_eq!(ev["data"]["shadow_banned"], strike >= 3);
+        }
+
+        // Candidate A and .lrc untouched
+        assert_eq!(std::fs::read(&cand_a).unwrap(), b"clean-320k-mp3");
+        assert_eq!(std::fs::read(&lrc_a).unwrap(), b"[00:05.00] Keep me safe");
+
+        // All 3 fake hashes persisted in rejected_file_hashes
+        let hash_count: i64 = db
+            .run(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM rejected_file_hashes", [], |r| r.get(0))?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(hash_count, 3);
+
+        // Peer auto shadow-banned after 3 fake_strikes
+        let reps = load_reputations(&db).await;
+        let rep = reps.get("bad_uploader").expect("peer rep row");
+        assert_eq!(rep.fake_strikes, 3);
+        assert!(rep.shadow_banned);
+
+        // Verify shadow-banned peer is excluded from auto-download
+        let blocked_cand = RankedCandidate {
+            username: "bad_uploader".to_string(),
+            filename: "Music\\other.flac".to_string(),
+            directory: "Music".to_string(),
+            size: 1000,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            bitrate_kbps: None,
+            duration_sec: Some(180),
+            has_free_slot: true,
+            queue_length: 0,
+            upload_speed_bps: 10_000_000,
+            score: 1000.0,
+            is_outlier_suspect: false,
+            is_lossy: false,
+            title_similarity: 1.0,
+            duration_diff_sec: Some(0),
+            is_fallback_match: false,
+            quality_tier: 0,
+            peer_fake_count: 3,
+            artist_match: true,
+            peer_reject_count: 0,
+            peer_on_cooldown: false,
+            peer_unreliable: false,
+            peer_shadow_banned: true,
+            is_rejected_hash: false,
+        };
+        assert!(!is_auto_download_eligible(&blocked_cand, "Artist"));
+    }
+
+    #[test]
+    fn pack_coherence_prefers_uniform_format_duration_matched_pack_over_mixed_or_drifted() {
+        let j1 = mk_job("p1", "Me and Your Mama", 379);
+        let j2 = mk_job("p2", "Redbone", 326);
+
+        let responses = vec![
+            // Faster mixed-format folder (FLAC + MP3)
+            SlskdSearchResponse {
+                username: "mixed_fast_peer".to_string(),
+                has_free_upload_slot: true,
+                queue_length: 0,
+                upload_speed: 30_000_000,
+                files: vec![
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\01 - Me and Your Mama.flac".to_string(),
+                        size: 40_000_000,
+                        bit_rate: None,
+                        bit_depth: Some(16),
+                        sample_rate: Some(44100),
+                        length: Some(379),
+                        extension: Some("flac".to_string()),
+                        is_locked: false,
+                    },
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\06 - Redbone.mp3".to_string(),
+                        size: 10_000_000,
+                        bit_rate: Some(320),
+                        bit_depth: None,
+                        sample_rate: Some(44100),
+                        length: Some(326),
+                        extension: Some("mp3".to_string()),
+                        is_locked: false,
+                    },
+                ],
+                locked_files: vec![],
+            },
+            // Duration-drifted uniform FLAC folder (8s off > ±3s tolerance)
+            SlskdSearchResponse {
+                username: "drifted_dur_peer".to_string(),
+                has_free_upload_slot: true,
+                queue_length: 0,
+                upload_speed: 25_000_000,
+                files: vec![
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\01 - Me and Your Mama.flac".to_string(),
+                        size: 40_000_000,
+                        bit_rate: None,
+                        bit_depth: Some(16),
+                        sample_rate: Some(44100),
+                        length: Some(387),
+                        extension: Some("flac".to_string()),
+                        is_locked: false,
+                    },
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\06 - Redbone.flac".to_string(),
+                        size: 35_000_000,
+                        bit_rate: None,
+                        bit_depth: Some(16),
+                        sample_rate: Some(44100),
+                        length: Some(326),
+                        extension: Some("flac".to_string()),
+                        is_locked: false,
+                    },
+                ],
+                locked_files: vec![],
+            },
+            // Coherent uniform-format, uniform-spec, duration-matched (±3s) pack
+            SlskdSearchResponse {
+                username: "coherent_peer".to_string(),
+                has_free_upload_slot: true,
+                queue_length: 0,
+                upload_speed: 3_000_000,
+                files: vec![
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\01 - Me and Your Mama.flac".to_string(),
+                        size: 40_000_000,
+                        bit_rate: None,
+                        bit_depth: Some(16),
+                        sample_rate: Some(44100),
+                        length: Some(381),
+                        extension: Some("flac".to_string()),
+                        is_locked: false,
+                    },
+                    SlskdFileEntry {
+                        filename: "Music\\Childish Gambino\\Awaken, My Love!\\06 - Redbone.flac".to_string(),
+                        size: 35_000_000,
+                        bit_rate: None,
+                        bit_depth: Some(16),
+                        sample_rate: Some(44100),
+                        length: Some(324),
+                        extension: Some("flac".to_string()),
+                        is_locked: false,
+                    },
+                ],
+                locked_files: vec![],
+            },
+        ];
+
+        let (packs, _) =
+            select_best_album_pack_peers(&[j1, j2], &responses, true, true, &HashMap::new());
+        assert_eq!(packs.len(), 3);
+        assert_eq!(packs[0].username, "coherent_peer");
+        assert!(packs[0].is_coherent);
+        assert!(packs[0].uniform_format);
+        assert!(packs[0].uniform_specs);
+        assert!(packs[0].all_durations_within_3s);
+        let mixed = packs.iter().find(|p| p.username == "mixed_fast_peer").unwrap();
+        assert!(!mixed.uniform_format);
+        assert!(!mixed.is_coherent);
+        let drifted = packs.iter().find(|p| p.username == "drifted_dur_peer").unwrap();
+        assert!(!drifted.all_durations_within_3s);
+        assert!(!drifted.is_coherent);
+    }
+
+    #[tokio::test]
+    async fn swarm_lossy_consensus_sets_lossy_best_and_respects_manual_confirmed_best() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        let track_id = db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (folder_name, display_name, updated_at) VALUES ('Artist', 'Artist', ?1)",
+                    params![now],
+                )?;
+                let ar_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_albums (artist_id, folder_path, title, updated_at) VALUES (?1, 'C:\\lib\\Artist\\Alb', 'Alb', ?2)",
+                    params![ar_id, now],
+                )?;
+                let al_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, updated_at)
+                     VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\01.mp3', '01.mp3', ?3, 1000, 'mp3', 'Song', 'lossy_upgradeable', ?3)",
+                    params![al_id, ar_id, now],
+                )?;
+                Ok(conn.last_insert_rowid())
+            })
+            .await
+            .unwrap();
+
+        let lossy_cands: Vec<RankedCandidate> = (0..15)
+            .map(|i| RankedCandidate {
+                username: format!("peer_{}", i),
+                filename: format!("Music\\Artist\\01 - Song.mp3"),
+                directory: "Music\\Artist".to_string(),
+                size: 5_000_000,
+                codec: "mp3".to_string(),
+                bit_depth: None,
+                sample_rate: Some(44100),
+                bitrate_kbps: Some(320),
+                duration_sec: Some(180),
+                has_free_slot: true,
+                queue_length: 0,
+                upload_speed_bps: 1_000_000,
+                score: 500.0,
+                is_outlier_suspect: false,
+                is_lossy: true,
+                title_similarity: 1.0,
+                duration_diff_sec: Some(0),
+                is_fallback_match: false,
+                quality_tier: 2,
+                peer_fake_count: 0,
+                artist_match: true,
+                peer_reject_count: 0,
+                peer_on_cooldown: false,
+                peer_unreliable: false,
+                peer_shadow_banned: false,
+                is_rejected_hash: false,
+            })
+            .collect();
+
+        assert!(maybe_record_swarm_lossy_ceiling(&db, track_id, &lossy_cands).await);
+
+        let (ceiling, source): (Option<String>, Option<String>) = db
+            .run(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT master_ceiling, master_ceiling_source FROM local_tracks WHERE id = ?1",
+                    params![track_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(ceiling.as_deref(), Some("lossy_best"));
+        assert_eq!(source.as_deref(), Some("swarm_consensus"));
+
+        // Manual lock must not be overwritten by swarm consensus
+        db.run(move |conn| {
+            conn.execute(
+                "UPDATE local_tracks SET master_ceiling = 'confirmed_best', master_ceiling_source = 'manual' WHERE id = ?1",
+                params![track_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(!maybe_record_swarm_lossy_ceiling(&db, track_id, &lossy_cands).await);
     }
 }

@@ -101,7 +101,9 @@ pub async fn get_stats(State(st): State<AppState>) -> Result<Json<LibraryStats>,
                 |r| r.get(0),
             )?;
             let lossy_upgradeable_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM local_tracks WHERE quality_tier = 'lossy_upgradeable'",
+                "SELECT COUNT(*) FROM local_tracks
+                 WHERE quality_tier = 'lossy_upgradeable'
+                   AND COALESCE(master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')",
                 [],
                 |r| r.get(0),
             )?;
@@ -901,7 +903,8 @@ pub async fn get_album_detail(
                 "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
                         t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                         t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                        t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                        t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                        t.master_ceiling, t.master_ceiling_source
                  FROM local_tracks t
                  JOIN local_artists ar ON ar.id = t.artist_id
                  JOIN local_albums al ON al.id = t.album_id
@@ -935,6 +938,8 @@ pub async fn get_album_detail(
                     isrc: r.get(16)?,
                     quality_tier: r.get(17)?,
                     audit_json: r.get(18)?,
+                    master_ceiling: r.get(19)?,
+                    master_ceiling_source: r.get(20)?,
                 })
             })?;
             Ok((album, rows.flatten().collect::<Vec<_>>()))
@@ -1107,7 +1112,8 @@ pub async fn search_local_tracks(
                 "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
                         t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                         t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                        t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                        t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                        t.master_ceiling, t.master_ceiling_source
                  FROM tracks_fts f
                  JOIN local_tracks t ON t.id = f.track_id
                  JOIN local_artists ar ON ar.id = t.artist_id
@@ -1136,6 +1142,8 @@ pub async fn search_local_tracks(
                     isrc: r.get(16)?,
                     quality_tier: r.get(17)?,
                     audit_json: r.get(18)?,
+                    master_ceiling: r.get(19)?,
+                    master_ceiling_source: r.get(20)?,
                 })
             })?;
             let mut tracks: Vec<LocalTrack> = rows.flatten().collect();
@@ -1152,7 +1160,8 @@ pub async fn search_local_tracks(
                             "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
                                     t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                                     t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                                    t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                                    t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                                    t.master_ceiling, t.master_ceiling_source
                              FROM local_tracks t
                              JOIN local_artists ar ON ar.id = t.artist_id
                              JOIN local_albums al ON al.id = t.album_id
@@ -1185,6 +1194,8 @@ pub async fn search_local_tracks(
                                     isrc: r.get(16)?,
                                     quality_tier: r.get(17)?,
                                     audit_json: r.get(18)?,
+                                    master_ceiling: r.get(19)?,
+                                    master_ceiling_source: r.get(20)?,
                                 })
                             }) {
                                 let by_id: std::collections::HashMap<i64, LocalTrack> =

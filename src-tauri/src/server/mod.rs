@@ -598,6 +598,7 @@ pub fn build_router(state: AppState) -> Router {
             delete(routes::downloads::reset_peer_reputation),
         )
         .route("/api/v1/soulseek/search", post(routes::downloads::direct_soulseek_search))
+        .route("/api/v1/soulseek/health", get(routes::downloads::get_soulseek_health))
         .route("/api/soulseek/status", get(routes::downloads::get_slskd_status))
         .route("/api/v1/slskd/status", get(routes::downloads::get_slskd_status))
         .route("/api/v1/slskd/pause", post(routes::downloads::pause_slskd))
@@ -605,6 +606,11 @@ pub fn build_router(state: AppState) -> Router {
         // Audit, Settings & System
         .route("/api/v1/audit/summary", get(routes::audit::get_audit_summary))
         .route("/api/v1/audit/track/{id}", post(routes::audit::audit_single_track))
+        .route(
+            "/api/v1/audit/track/{id}/best-available",
+            post(routes::audit::set_track_best_available)
+                .delete(routes::audit::clear_track_best_available),
+        )
         .route("/api/v1/audit/batch", post(routes::audit::audit_batch_flacs))
         .route(
             "/api/v1/audit/integrity-sweep",

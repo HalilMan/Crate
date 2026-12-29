@@ -69,6 +69,28 @@ pub fn compute_file_fingerprint(path: &Path) -> Result<FileFingerprint> {
     })
 }
 
+/// Computes a streaming MD5 hex digest over the entire file (reusing `md-5`)
+/// so rolled-back fake candidates can be persistently blocked by content hash.
+pub fn compute_full_file_md5(path: &Path) -> Result<String> {
+    let mut f = File::open(path).with_context(|| format!("open file for md5 {:?}", path))?;
+    let mut hasher = Md5::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    Ok(hex)
+}
+
 /// Returns true only when file size, mtime, and first-64KB hash all match the cached record.
 pub fn is_fingerprint_match(
     cached_size: i64,

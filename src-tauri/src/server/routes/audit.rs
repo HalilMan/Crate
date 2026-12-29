@@ -32,6 +32,8 @@ pub struct AuditSummary {
     pub verified_hires_count: i64,
     pub verified_cd_count: i64,
     pub unverified_flac_count: i64,
+    pub best_available_count: i64,
+    pub best_available_tracks: Vec<LocalTrack>,
 }
 
 fn query_tracks(conn: &mut rusqlite::Connection, where_clause: &str) -> anyhow::Result<Vec<LocalTrack>> {
@@ -39,7 +41,8 @@ fn query_tracks(conn: &mut rusqlite::Connection, where_clause: &str) -> anyhow::
         "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
                 t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                 t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                t.master_ceiling, t.master_ceiling_source
          FROM local_tracks t
          JOIN local_artists ar ON ar.id = t.artist_id
          JOIN local_albums al ON al.id = t.album_id
@@ -69,53 +72,152 @@ fn query_tracks(conn: &mut rusqlite::Connection, where_clause: &str) -> anyhow::
             isrc: r.get(16)?,
             quality_tier: r.get(17)?,
             audit_json: r.get(18)?,
+            master_ceiling: r.get(19)?,
+            master_ceiling_source: r.get(20)?,
         })
     })?;
     Ok(rows.flatten().collect())
 }
 
+pub fn load_audit_summary_db(conn: &mut rusqlite::Connection) -> anyhow::Result<AuditSummary> {
+    let total_tracks: i64 =
+        conn.query_row("SELECT COUNT(*) FROM local_tracks", [], |r| r.get(0))?;
+    let verified_hires_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM local_tracks WHERE quality_tier = 'hires_verified'",
+        [],
+        |r| r.get(0),
+    )?;
+    let verified_cd_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM local_tracks WHERE quality_tier = 'cd_verified'",
+        [],
+        |r| r.get(0),
+    )?;
+    let unverified_flac_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM local_tracks WHERE codec = 'flac' AND quality_tier = 'unverified'",
+        [],
+        |r| r.get(0),
+    )?;
+    let mp3_tracks = query_tracks(
+        conn,
+        "LOWER(t.codec) = 'mp3'
+         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')",
+    )?;
+    let lossy_tracks = query_tracks(
+        conn,
+        "(LOWER(t.codec) IN ('mp3', 'aac', 'ogg', 'opus', 'wma')
+          OR (LOWER(t.codec) = 'm4a' AND t.bit_depth IS NULL AND COALESCE(t.bitrate_kbps, 0) < 500))
+         AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')",
+    )?;
+    let wav_tracks = query_tracks(conn, "LOWER(t.codec) = 'wav'")?;
+    let suspect_tracks = query_tracks(conn, "t.quality_tier = 'suspect'")?;
+    let best_available_tracks = query_tracks(
+        conn,
+        "COALESCE(t.master_ceiling, '') IN ('confirmed_best', 'lossy_best')",
+    )?;
+    let best_available_count = best_available_tracks.len() as i64;
+    Ok(AuditSummary {
+        total_tracks,
+        mp3_tracks,
+        lossy_tracks,
+        wav_tracks,
+        suspect_tracks,
+        verified_hires_count,
+        verified_cd_count,
+        unverified_flac_count,
+        best_available_count,
+        best_available_tracks,
+    })
+}
+
 pub async fn get_audit_summary(State(st): State<AppState>) -> Result<Json<AuditSummary>, ApiError> {
-    let summary = st
+    let summary = st.db.run(load_audit_summary_db).await?;
+    Ok(Json(summary))
+}
+
+#[derive(Deserialize, Default)]
+pub struct BestAvailableBody {
+    pub ceiling: Option<String>,
+}
+
+pub async fn set_track_best_available(
+    State(st): State<AppState>,
+    Path(track_id): Path<i64>,
+    body: Option<Json<BestAvailableBody>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let requested = body
+        .and_then(|b| b.ceiling.clone())
+        .unwrap_or_else(|| "confirmed_best".to_string());
+    let ceiling = match requested.trim().to_ascii_lowercase().as_str() {
+        "lossy_best" => "lossy_best",
+        "cd_16" => "cd_16",
+        _ => "confirmed_best",
+    }
+    .to_string();
+    let ceiling_db = ceiling.clone();
+    let track = st
         .db
-        .run(|conn| {
-            let total_tracks: i64 =
-                conn.query_row("SELECT COUNT(*) FROM local_tracks", [], |r| r.get(0))?;
-            let verified_hires_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM local_tracks WHERE quality_tier = 'hires_verified'",
-                [],
-                |r| r.get(0),
+        .run(move |conn| {
+            let changed = conn.execute(
+                "UPDATE local_tracks
+                 SET master_ceiling = ?1, master_ceiling_source = 'manual'
+                 WHERE id = ?2",
+                params![ceiling_db, track_id],
             )?;
-            let verified_cd_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM local_tracks WHERE quality_tier = 'cd_verified'",
-                [],
-                |r| r.get(0),
-            )?;
-            let unverified_flac_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM local_tracks WHERE codec = 'flac' AND quality_tier = 'unverified'",
-                [],
-                |r| r.get(0),
-            )?;
-            let mp3_tracks = query_tracks(conn, "LOWER(t.codec) = 'mp3'")?;
-            let lossy_tracks = query_tracks(
-                conn,
-                "(LOWER(t.codec) IN ('mp3', 'aac', 'ogg', 'opus', 'wma')
-                  OR (LOWER(t.codec) = 'm4a' AND t.bit_depth IS NULL AND COALESCE(t.bitrate_kbps, 0) < 500))",
-            )?;
-            let wav_tracks = query_tracks(conn, "LOWER(t.codec) = 'wav'")?;
-            let suspect_tracks = query_tracks(conn, "t.quality_tier = 'suspect'")?;
-            Ok(AuditSummary {
-                total_tracks,
-                mp3_tracks,
-                lossy_tracks,
-                wav_tracks,
-                suspect_tracks,
-                verified_hires_count,
-                verified_cd_count,
-                unverified_flac_count,
-            })
+            if changed == 0 {
+                anyhow::bail!("Track {} not found", track_id);
+            }
+            let mut list = query_tracks(conn, &format!("t.id = {}", track_id))?;
+            Ok(list.pop().ok_or_else(|| anyhow::anyhow!("Track missing"))?)
         })
         .await?;
-    Ok(Json(summary))
+    let _ = st.events.send(serde_json::json!({
+        "type": "master_ceiling_updated",
+        "data": {
+            "track_id": track_id,
+            "master_ceiling": ceiling,
+            "master_ceiling_source": "manual",
+        }
+    }));
+    Ok(Json(serde_json::json!({
+        "track": track,
+        "master_ceiling": ceiling,
+        "master_ceiling_source": "manual",
+    })))
+}
+
+pub async fn clear_track_best_available(
+    State(st): State<AppState>,
+    Path(track_id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let track = st
+        .db
+        .run(move |conn| {
+            let changed = conn.execute(
+                "UPDATE local_tracks
+                 SET master_ceiling = NULL, master_ceiling_source = NULL
+                 WHERE id = ?1",
+                params![track_id],
+            )?;
+            if changed == 0 {
+                anyhow::bail!("Track {} not found", track_id);
+            }
+            let mut list = query_tracks(conn, &format!("t.id = {}", track_id))?;
+            Ok(list.pop().ok_or_else(|| anyhow::anyhow!("Track missing"))?)
+        })
+        .await?;
+    let _ = st.events.send(serde_json::json!({
+        "type": "master_ceiling_updated",
+        "data": {
+            "track_id": track_id,
+            "master_ceiling": serde_json::Value::Null,
+            "master_ceiling_source": serde_json::Value::Null,
+        }
+    }));
+    Ok(Json(serde_json::json!({
+        "track": track,
+        "master_ceiling": serde_json::Value::Null,
+        "master_ceiling_source": serde_json::Value::Null,
+    })))
 }
 
 struct CachedAuditRow {
@@ -578,6 +680,8 @@ pub struct UpdateSettingsBody {
     pub live_media_local_enabled: Option<bool>,
     pub live_media_apple_enabled: Option<bool>,
     pub live_media_ytdlp_enabled: Option<bool>,
+    pub upload_slots: Option<usize>,
+    pub upload_speed_limit_kib: Option<u32>,
 }
 
 pub async fn update_settings(
@@ -597,7 +701,9 @@ pub async fn update_settings(
         || body.soulseek_username.is_some()
         || body.soulseek_password.is_some()
         || body.listen_port.is_some()
-        || body.live_media_ytdlp_enabled.is_some();
+        || body.live_media_ytdlp_enabled.is_some()
+        || body.upload_slots.is_some()
+        || body.upload_speed_limit_kib.is_some();
     if touches_host_sensitive && !is_local {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -739,6 +845,20 @@ pub async fn update_settings(
         }
         if let Some(v) = body.live_media_ytdlp_enabled {
             cfg.live_media_ytdlp_enabled = v;
+        }
+        if let Some(v) = body.upload_slots {
+            let clamped = v.clamp(1, 20);
+            if cfg.upload_slots != clamped {
+                cfg.upload_slots = clamped;
+                needs_slskd_restart = true;
+            }
+        }
+        if let Some(v) = body.upload_speed_limit_kib {
+            let normalized = if v == 0 { 0 } else { v.max(50) };
+            if cfg.upload_speed_limit_kib != normalized {
+                cfg.upload_speed_limit_kib = normalized;
+                needs_slskd_restart = true;
+            }
         }
         save_config(&cfg)?;
         cfg.clone()
@@ -1269,4 +1389,80 @@ pub async fn cleanup_staging(
         "freed_bytes": freed_bytes
     }))
     .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+
+    #[test]
+    fn master_ceiling_suppresses_upgrade_nagging_and_restores_on_unlock() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        let track_id = db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (folder_name, display_name, updated_at) VALUES ('Artist', 'Artist', ?1)",
+                    params![now],
+                )?;
+                let ar_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_albums (artist_id, folder_path, title, updated_at) VALUES (?1, 'C:\\lib\\Artist\\Alb', 'Alb', ?2)",
+                    params![ar_id, now],
+                )?;
+                let al_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO local_tracks (album_id, artist_id, file_path, filename, mtime, file_size, codec, title, quality_tier, updated_at)
+                     VALUES (?1, ?2, 'C:\\lib\\Artist\\Alb\\01.mp3', '01.mp3', ?3, 1000, 'mp3', 'Song', 'lossy_upgradeable', ?3)",
+                    params![al_id, ar_id, now],
+                )?;
+                Ok(conn.last_insert_rowid())
+            })
+            .unwrap();
+
+        let s0 = db.with_conn(load_audit_summary_db).unwrap();
+        assert_eq!(s0.lossy_tracks.len(), 1);
+        assert_eq!(s0.best_available_count, 0);
+
+        // Lock as confirmed_best -> suppressed
+        db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE local_tracks SET master_ceiling = 'confirmed_best', master_ceiling_source = 'manual' WHERE id = ?1",
+                params![track_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let s1 = db.with_conn(load_audit_summary_db).unwrap();
+        assert_eq!(s1.lossy_tracks.len(), 0);
+        assert_eq!(s1.mp3_tracks.len(), 0);
+        assert_eq!(s1.best_available_count, 1);
+
+        // lossy_best -> also suppressed
+        db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE local_tracks SET master_ceiling = 'lossy_best', master_ceiling_source = 'swarm_consensus' WHERE id = ?1",
+                params![track_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let s2 = db.with_conn(load_audit_summary_db).unwrap();
+        assert_eq!(s2.lossy_tracks.len(), 0);
+        assert_eq!(s2.best_available_count, 1);
+
+        // Unlock -> restored
+        db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE local_tracks SET master_ceiling = NULL, master_ceiling_source = NULL WHERE id = ?1",
+                params![track_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let s3 = db.with_conn(load_audit_summary_db).unwrap();
+        assert_eq!(s3.lossy_tracks.len(), 1);
+        assert_eq!(s3.best_available_count, 0);
+    }
 }

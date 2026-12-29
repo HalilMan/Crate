@@ -413,6 +413,13 @@ pub fn render_slskd_yml(cfg: &AppConfig, dl_dir: &Path, inc_dir: &Path) -> Strin
         share_lines.push(format!("    - {}", yaml_quote(&format!("!{}", full))));
     }
 
+    let upload_slots = cfg.upload_slots.clamp(1, 20);
+    let upload_speed_limit = if cfg.upload_speed_limit_kib == 0 {
+        0
+    } else {
+        cfg.upload_speed_limit_kib.max(50)
+    };
+
     format!(
         r#"remote_configuration: false
 directories:
@@ -424,6 +431,10 @@ shares:
   filters:
     - \.ini$
     - \.db$
+global:
+  upload:
+    slots: {upload_slots}
+    speed_limit: {upload_speed_limit}
 web:
   port: {web_port}
   ip_address: 127.0.0.1
@@ -460,6 +471,8 @@ retention:
         slsk_user = yaml_quote(&cfg.soulseek_username),
         slsk_pass = yaml_quote(&cfg.soulseek_password),
         listen_port = cfg.listen_port,
+        upload_slots = upload_slots,
+        upload_speed_limit = upload_speed_limit,
     )
 }
 
@@ -866,5 +879,14 @@ mod tests {
             "YAML injection must be escaped inside quoted scalars"
         );
         assert!(yml.contains(r#"username: "user\"\n  password: hacked""#));
+    }
+
+    #[test]
+    fn render_slskd_yml_includes_polite_global_upload_defaults() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.upload_slots, 3);
+        assert_eq!(cfg.upload_speed_limit_kib, 50);
+        let yml = render_slskd_yml(&cfg, Path::new("C:\\dl"), Path::new("C:\\inc"));
+        assert!(yml.contains("global:\n  upload:\n    slots: 3\n    speed_limit: 50"));
     }
 }

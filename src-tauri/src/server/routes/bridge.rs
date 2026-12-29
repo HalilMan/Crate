@@ -194,6 +194,8 @@ fn row_to_local_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalTrack> {
         isrc: r.get(16)?,
         quality_tier: r.get(17)?,
         audit_json: r.get(18)?,
+        master_ceiling: r.get(19)?,
+        master_ceiling_source: r.get(20)?,
     })
 }
 
@@ -208,7 +210,8 @@ fn resolve_local_track(
         "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
                 t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
                 t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json
+                t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                t.master_ceiling, t.master_ceiling_source
          FROM local_tracks t
          JOIN local_artists ar ON ar.id = t.artist_id
          JOIN local_albums al ON al.id = t.album_id";
@@ -737,6 +740,9 @@ pub async fn track_status(
             "duration_ms": track.duration_ms,
             "quality_tier": track.quality_tier,
             "quality_label": quality_label,
+            "master_ceiling": track.master_ceiling,
+            "master_ceiling_source": track.master_ceiling_source,
+            "upgrade_suppressed": matches!(track.master_ceiling.as_deref(), Some("confirmed_best" | "lossy_best")),
             "spectral_cutoff_hz": report.as_ref().and_then(|r| r.detected_cutoff_hz),
             "md5_valid": report.as_ref().and_then(|r| r.md5_valid),
             "verdict": verdict,

@@ -317,6 +317,33 @@ impl SlskdClient {
         Ok(resp.json().await.unwrap_or_default())
     }
 
+    pub async fn get_uploads(&self) -> Result<Vec<SlskdUserTransfers>> {
+        let resp = self
+            .http
+            .get(format!("{}/transfers/uploads", self.base_url))
+            .header("X-API-Key", &self.api_key)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Ok(vec![]);
+        }
+        Ok(resp.json().await.unwrap_or_default())
+    }
+
+    pub async fn get_shares(&self) -> Result<Vec<SlskdShareInfo>> {
+        let resp = self
+            .http
+            .get(format!("{}/shares", self.base_url))
+            .header("X-API-Key", &self.api_key)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Ok(vec![]);
+        }
+        let val: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        Ok(parse_slskd_shares_json(&val))
+    }
+
     pub async fn cancel_download(&self, username: &str, transfer_id: &str) {
         let _ = self
             .http
@@ -459,4 +486,34 @@ pub struct SlskdTransferFile {
     pub percent_complete: f64,
     pub state: String,
     pub state_description: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlskdShareInfo {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub is_excluded: bool,
+    #[serde(default)]
+    pub local_path: String,
+    #[serde(default)]
+    pub directories: i64,
+    #[serde(default)]
+    pub files: i64,
+}
+
+/// Parses `GET /api/v0/shares` across both array and `{ local: [...] }` slskd response shapes.
+pub fn parse_slskd_shares_json(val: &serde_json::Value) -> Vec<SlskdShareInfo> {
+    if let Ok(list) = serde_json::from_value::<Vec<SlskdShareInfo>>(val.clone()) {
+        return list;
+    }
+    if let Some(local) = val.get("local") {
+        if let Ok(list) = serde_json::from_value::<Vec<SlskdShareInfo>>(local.clone()) {
+            return list;
+        }
+    }
+    Vec::new()
 }

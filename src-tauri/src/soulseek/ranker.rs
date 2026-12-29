@@ -12,10 +12,16 @@ pub struct PeerReputation {
     pub username: String,
     pub avg_speed_bps: i64,
     pub completed_count: i64,
+    #[serde(default)]
+    pub failed_count: i64,
     pub stall_count: i64,
     pub fake_count: i64,
     #[serde(default)]
+    pub fake_strikes: i64,
+    #[serde(default)]
     pub reject_count: i64,
+    #[serde(default)]
+    pub shadow_banned: bool,
     #[serde(default)]
     pub cooldown_until: i64,
 }
@@ -55,6 +61,10 @@ pub struct RankedCandidate {
     pub peer_on_cooldown: bool,
     #[serde(default)]
     pub peer_unreliable: bool,
+    #[serde(default)]
+    pub peer_shadow_banned: bool,
+    #[serde(default)]
+    pub is_rejected_hash: bool,
 }
 
 pub fn truncate_candidates_preserving_artist(candidates: &mut Vec<RankedCandidate>, cap: usize) {
@@ -414,7 +424,11 @@ pub fn rank_search_responses(
 
         let rep = reputations.get(&h.resp.username);
         let peer_fake_count = rep.map(|r| r.fake_count).unwrap_or(0);
+        let peer_fake_strikes = rep.map(|r| r.fake_strikes).unwrap_or(0);
         let peer_reject_count = rep.map(|r| r.reject_count).unwrap_or(0);
+        let peer_shadow_banned = rep
+            .map(|r| r.shadow_banned || r.fake_strikes >= 3)
+            .unwrap_or(false);
         let peer_on_cooldown = rep.map(|r| r.cooldown_until > now_ts).unwrap_or(false);
         let stall_count = rep.map(|r| r.stall_count).unwrap_or(0);
         let completed_count = rep.map(|r| r.completed_count).unwrap_or(0);
@@ -424,7 +438,8 @@ pub fn rank_search_responses(
             .unwrap_or(h.resp.upload_speed)
             .max(1);
 
-        // Monotonic UI display score aligned with strict tiered sorting
+        // Monotonic composite score aligned with strict tiered sorting:
+        // favors 0-queue free-slot fast peers; heavily penalizes 500+ queues & shadow-banned peers.
         let tier_base = match quality_tier {
             0 => 1000.0,
             1 => 750.0,
@@ -436,14 +451,27 @@ pub fn rank_search_responses(
         } else {
             (75.0 - (h.resp.queue_length as f64)).max(0.0)
         };
-        let speed_bonus = (((eff_speed as f64) / 1024.0).ln_1p() / (20_000.0_f64).ln_1p()) * 50.0;
-        let rep_penalty = (peer_fake_count as f64) * 500.0
+        let zero_queue_bonus = if h.resp.queue_length == 0 { 60.0 } else { 0.0 };
+        let queue_penalty = if h.resp.queue_length >= 500 {
+            650.0 + ((h.resp.queue_length - 500) as f64 * 0.2).min(200.0)
+        } else if h.resp.queue_length >= 100 {
+            180.0 + ((h.resp.queue_length - 100) as f64 * 0.4)
+        } else if h.resp.queue_length > 10 {
+            (h.resp.queue_length - 10) as f64 * 1.0
+        } else {
+            0.0
+        };
+        let speed_bonus = (((eff_speed as f64) / 1024.0).ln_1p() / (20_000.0_f64).ln_1p()) * 120.0;
+        let rep_penalty = (peer_fake_count.max(peer_fake_strikes) as f64) * 500.0
             + (peer_reject_count as f64) * 40.0
             + (stall_count as f64) * 5.0
-            + if peer_on_cooldown { 600.0 } else { 0.0 };
+            + if peer_on_cooldown { 600.0 } else { 0.0 }
+            + if peer_shadow_banned { 2000.0 } else { 0.0 };
         let score = tier_base
             + slot_bonus
-            + speed_bonus.min(50.0)
+            + zero_queue_bonus
+            + speed_bonus.min(120.0)
+            - queue_penalty
             - rep_penalty
             + h.album_sim * 5.0
             + if h.artist_match { 25.0 } else { -100.0 };
@@ -460,7 +488,7 @@ pub fn rank_search_responses(
             duration_sec: h.duration_sec,
             has_free_slot: h.resp.has_free_upload_slot,
             queue_length: h.resp.queue_length,
-            upload_speed_bps: h.resp.upload_speed,
+            upload_speed_bps: eff_speed.max(h.resp.upload_speed),
             score,
             is_outlier_suspect,
             is_lossy: !h.is_lossless,
@@ -468,17 +496,26 @@ pub fn rank_search_responses(
             duration_diff_sec: h.duration_diff_sec,
             is_fallback_match: h.is_fallback_match,
             quality_tier,
-            peer_fake_count,
+            peer_fake_count: peer_fake_count.max(peer_fake_strikes),
             artist_match: h.artist_match,
             peer_reject_count,
             peer_on_cooldown,
             peer_unreliable,
+            peer_shadow_banned,
+            is_rejected_hash: false,
         });
     }
 
     ranked.sort_by(|a, b| {
-        a.quality_tier
-            .cmp(&b.quality_tier)
+        a.peer_shadow_banned
+            .cmp(&b.peer_shadow_banned)
+            .then_with(|| a.is_rejected_hash.cmp(&b.is_rejected_hash))
+            .then_with(|| {
+                let a_huge_q = a.quality_tier <= 2 && a.queue_length >= 500;
+                let b_huge_q = b.quality_tier <= 2 && b.queue_length >= 500;
+                a_huge_q.cmp(&b_huge_q)
+            })
+            .then_with(|| a.quality_tier.cmp(&b.quality_tier))
             .then_with(|| {
                 if a.quality_tier >= 3 {
                     b.artist_match
@@ -497,9 +534,12 @@ pub fn rank_search_responses(
             .then_with(|| a.peer_unreliable.cmp(&b.peer_unreliable))
             .then_with(|| a.peer_fake_count.cmp(&b.peer_fake_count))
             .then_with(|| b.has_free_slot.cmp(&a.has_free_slot))
+            .then_with(|| (a.queue_length == 0).cmp(&(b.queue_length == 0)).reverse())
             .then_with(|| {
                 if a.has_free_slot {
-                    b.upload_speed_bps.cmp(&a.upload_speed_bps)
+                    a.queue_length
+                        .cmp(&b.queue_length)
+                        .then_with(|| b.upload_speed_bps.cmp(&a.upload_speed_bps))
                 } else {
                     a.queue_length
                         .cmp(&b.queue_length)
@@ -748,6 +788,7 @@ mod tests {
                 fake_count: 1,
                 reject_count: 0,
                 cooldown_until: 0,
+                ..Default::default()
             },
         );
 
@@ -1105,6 +1146,7 @@ mod tests {
                 fake_count: 0,
                 reject_count: 1,
                 cooldown_until: Utc::now().timestamp() + 1800,
+                ..Default::default()
             },
         );
         reps.insert(
@@ -1117,6 +1159,7 @@ mod tests {
                 fake_count: 0,
                 reject_count: 1,
                 cooldown_until: 0,
+                ..Default::default()
             },
         );
 
@@ -1136,5 +1179,57 @@ mod tests {
         assert!(ranked.candidates[1].peer_unreliable);
         assert_eq!(ranked.candidates[2].username, "paradox1977");
         assert!(ranked.candidates[2].peer_on_cooldown);
+    }
+
+    #[test]
+    fn composite_score_favors_zero_queue_free_slot_over_huge_queue_and_skips_shadow_banned() {
+        let mut resps = vec![
+            make_resp("huge_queue_flac", false, 550, 50_000_000, 16, 44100),
+            make_resp("shadow_banned_flac", true, 0, 100_000_000, 16, 44100),
+        ];
+        resps.push(SlskdSearchResponse {
+            username: "clean_free_mp3".to_string(),
+            has_free_upload_slot: true,
+            queue_length: 0,
+            upload_speed: 2_000_000,
+            files: vec![SlskdFileEntry {
+                filename: "Music\\Kendrick Lamar\\GNX\\01 - wacced out murals.mp3".to_string(),
+                size: 12_000_000,
+                bit_rate: Some(320),
+                bit_depth: None,
+                sample_rate: Some(44100),
+                length: Some(317),
+                extension: Some("mp3".to_string()),
+                is_locked: false,
+            }],
+            locked_files: vec![],
+        });
+
+        let mut reps = HashMap::new();
+        reps.insert(
+            "shadow_banned_flac".to_string(),
+            PeerReputation {
+                username: "shadow_banned_flac".to_string(),
+                avg_speed_bps: 100_000_000,
+                fake_strikes: 3,
+                shadow_banned: true,
+                ..Default::default()
+            },
+        );
+
+        let ranked = rank_search_responses(
+            &resps,
+            Some("Kendrick Lamar"),
+            Some("wacced out murals"),
+            Some("GNX"),
+            Some(317_000),
+            true,
+            true,
+            &reps,
+        );
+        let names: Vec<&str> = ranked.candidates.iter().map(|c| c.username.as_str()).collect();
+        assert_eq!(names, vec!["clean_free_mp3", "huge_queue_flac", "shadow_banned_flac"]);
+        assert!(ranked.candidates[0].score > ranked.candidates[1].score);
+        assert!(ranked.candidates[2].peer_shadow_banned);
     }
 }

@@ -20,6 +20,9 @@ fn run_migrations(conn: &Connection) -> Result<()> {
     let alters = [
         "ALTER TABLE peer_reputation ADD COLUMN reject_count INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE peer_reputation ADD COLUMN cooldown_until INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE peer_reputation ADD COLUMN failed_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE peer_reputation ADD COLUMN fake_strikes INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE peer_reputation ADD COLUMN shadow_banned INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE download_jobs ADD COLUMN imported_path TEXT",
         "ALTER TABLE download_jobs ADD COLUMN explicit_pick INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE local_albums ADD COLUMN album_artist TEXT",
@@ -33,6 +36,8 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         "ALTER TABLE local_tracks ADD COLUMN upsampled INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE local_tracks ADD COLUMN soft_high_end INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE local_tracks ADD COLUMN audit_fingerprint_verified_at INTEGER",
+        "ALTER TABLE local_tracks ADD COLUMN master_ceiling TEXT",
+        "ALTER TABLE local_tracks ADD COLUMN master_ceiling_source TEXT",
     ];
     for sql in alters {
         if let Err(e) = conn.execute(sql, []) {
@@ -86,6 +91,14 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             track_paths_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS rejected_file_hashes (
+            file_hash TEXT PRIMARY KEY,
+            username TEXT,
+            remote_path TEXT,
+            reason TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_rejected_file_hashes_peer_path ON rejected_file_hashes(username, remote_path);
         CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
             entity_type UNINDEXED,
             entity_id UNINDEXED,
@@ -346,6 +359,10 @@ pub struct LocalTrack {
     pub isrc: Option<String>,
     pub quality_tier: String,
     pub audit_json: Option<String>,
+    #[serde(default)]
+    pub master_ceiling: Option<String>,
+    #[serde(default)]
+    pub master_ceiling_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
