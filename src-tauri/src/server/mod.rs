@@ -2,7 +2,7 @@ pub mod routes;
 pub mod state;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -277,6 +277,19 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "bridge_local_only" })),
+        )
+            .into_response();
+    }
+
+    if path == "/api/v1/integrations/byok"
+        || path.starts_with("/api/v1/integrations/byok/")
+        || path == "/api/v1/system/backup"
+        || path.starts_with("/api/v1/system/backup/")
+        || path == "/api/v1/system/onboarding-detect"
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "local_only" })),
         )
             .into_response();
     }
@@ -659,6 +672,36 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/settings", patch(routes::audit::update_settings))
         .route("/api/v1/system/pick-folder", post(routes::audit::pick_library_folder))
         .route("/api/v1/system/cleanup-staging", post(routes::audit::cleanup_staging))
+        .route(
+            "/api/v1/system/diagnostics",
+            get(routes::system::get_system_diagnostics),
+        )
+        .route(
+            "/api/v1/system/backup/export",
+            post(routes::system::export_system_backup),
+        )
+        .route(
+            "/api/v1/system/backup/restore",
+            post(routes::system::restore_system_backup)
+                .layer(DefaultBodyLimit::max(routes::system::MAX_BACKUP_ARCHIVE_BYTES)),
+        )
+        .route(
+            "/api/v1/system/onboarding-detect",
+            get(routes::system::get_onboarding_detect),
+        )
+        .route(
+            "/api/v1/integrations/byok",
+            get(routes::system::list_byok_providers),
+        )
+        .route(
+            "/api/v1/integrations/byok/{provider}",
+            post(routes::system::update_byok_provider)
+                .delete(routes::system::delete_byok_provider),
+        )
+        .route(
+            "/api/v1/integrations/byok/{provider}/test",
+            post(routes::system::test_byok_provider),
+        )
         .route("/api/v1/ui/zoom", post(routes::audit::set_ui_zoom))
         .route("/api/v1/ui/window/state", get(routes::audit::get_window_state))
         .route("/api/v1/ui/window/action", post(routes::audit::window_action))

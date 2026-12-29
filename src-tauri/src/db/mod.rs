@@ -5,8 +5,9 @@ pub mod telemetry;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
@@ -14,6 +15,7 @@ const SCHEMA_SQL: &str = include_str!("schema.sql");
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
     read_conn: Arc<Mutex<Connection>>,
+    db_path: Option<PathBuf>,
 }
 
 fn run_migrations(conn: &Connection) -> Result<()> {
@@ -449,6 +451,7 @@ impl Database {
         Ok(Self {
             conn: writer,
             read_conn: reader,
+            db_path: Some(path.to_path_buf()),
         })
     }
 
@@ -467,7 +470,12 @@ impl Database {
         Ok(Self {
             conn: Arc::clone(&shared),
             read_conn: shared,
+            db_path: None,
         })
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.db_path.as_deref()
     }
 
     pub fn with_conn<F, T>(&self, f: F) -> Result<T>
@@ -524,6 +532,41 @@ impl Database {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
             })?;
             Ok(res)
+        })
+        .await
+    }
+
+    /// Writes a consistent SQLite snapshot of the database to `dest` via the SQLite online backup API.
+    pub async fn backup_to(&self, dest: PathBuf) -> Result<()> {
+        self.run(move |conn| {
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut dst = Connection::open(&dest).context("open backup destination sqlite")?;
+            let backup = rusqlite::backup::Backup::new(conn, &mut dst)
+                .context("initialize sqlite backup")?;
+            backup
+                .run_to_completion(250, Duration::from_millis(5), None)
+                .context("run sqlite backup to completion")?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Restores the live database cleanly from a validated SQLite file at `src` via the SQLite online backup API.
+    pub async fn restore_from(&self, src: PathBuf) -> Result<()> {
+        self.run(move |dst| {
+            let src_conn = Connection::open_with_flags(
+                &src,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .context("open staged backup sqlite")?;
+            let backup = rusqlite::backup::Backup::new(&src_conn, dst)
+                .context("initialize sqlite restore")?;
+            backup
+                .run_to_completion(250, Duration::from_millis(5), None)
+                .context("run sqlite restore to completion")?;
+            Ok(())
         })
         .await
     }

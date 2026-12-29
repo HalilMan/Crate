@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod byok;
 mod catalog;
 mod config;
 mod db;
@@ -327,6 +328,7 @@ fn main() {
     let (library_watcher_tx, _) = tokio::sync::watch::channel(std::path::PathBuf::from(&cfg.library_path));
 
     let cfg_arc = Arc::new(RwLock::new(cfg.clone()));
+    catalog.set_config(cfg_arc.clone());
     let app_handle_slot: Arc<RwLock<Option<tauri::AppHandle>>> = Arc::new(RwLock::new(None));
 
     let state = AppState {

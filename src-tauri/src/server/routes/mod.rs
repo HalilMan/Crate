@@ -7,4 +7,5 @@ pub mod media;
 pub mod missing;
 pub mod player;
 pub mod stats;
+pub mod system;
 pub mod telemetry;

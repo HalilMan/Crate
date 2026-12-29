@@ -11,6 +11,10 @@ import type {
   AuditSummary,
   BatchTagsResponse,
   BatchTrashResponse,
+  ByokListResponse,
+  ByokProviderId,
+  ByokProviderStatus,
+  ByokTestResult,
   CatalogAlbumDetail,
   CatalogArtistDetail,
   CatalogArtistResult,
@@ -19,6 +23,7 @@ import type {
   CatalogSearchResponse,
   ClearMediaCacheResult,
   DeleteCatalogOverrideResponse,
+  DiagnosticReportResponse,
   DownloadJob,
   DuplicateResolutionItem,
   DuplicateResolveResult,
@@ -40,6 +45,7 @@ import type {
   MediaCacheStats,
   MissingDiagnosticsResponse,
   MissingScanResponse,
+  OnboardingDetectResponse,
   PeerReputationItem,
   PlayEventPayload,
   QuickDigResponse,
@@ -48,6 +54,7 @@ import type {
   RemotePlayerState,
   ResolvedCatalogPreview,
   ResolvedLiveMedia,
+  RestoreBackupResponse,
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
@@ -864,5 +871,65 @@ export const api = {
       (format === 'csv' ? 'crate-listening-history.csv' : 'crate-listenbrainz-export.json');
     const blob = await res.blob();
     return { blob, filename, contentType };
+  },
+
+  // OS-Native BYOK Integrations (Loopback-only)
+  listByokProviders: () => apiFetch<ByokListResponse>('/api/v1/integrations/byok'),
+  updateByokProvider: (
+    provider: ByokProviderId,
+    patch: { enabled?: boolean; api_key?: string },
+  ) =>
+    apiFetch<ByokProviderStatus>(`/api/v1/integrations/byok/${encodeURIComponent(provider)}`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
+  deleteByokProvider: (provider: ByokProviderId) =>
+    apiFetch<ByokProviderStatus>(`/api/v1/integrations/byok/${encodeURIComponent(provider)}`, {
+      method: 'DELETE',
+    }),
+  testByokProvider: (provider: ByokProviderId, apiKey?: string) =>
+    apiFetch<ByokTestResult>(`/api/v1/integrations/byok/${encodeURIComponent(provider)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(apiKey ? { api_key: apiKey } : {}),
+    }),
+
+  // Sanitized Diagnostics, Portable `.cratebak` Backup/Restore & Onboarding Auto-Detect
+  getSystemDiagnostics: () => apiFetch<DiagnosticReportResponse>('/api/v1/system/diagnostics'),
+  getOnboardingDetect: () => apiFetch<OnboardingDetectResponse>('/api/v1/system/onboarding-detect'),
+  exportSystemBackup: async (): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch(apiUrl('/api/v1/system/backup/export'), {
+      method: 'POST',
+      headers: { ...getAuthHeaders() },
+    });
+    if (res.status === 401) {
+      useConnectionStore.getState().setAuthError(true);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    const disposition = res.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1] || 'crate-backup.cratebak';
+    const blob = await res.blob();
+    return { blob, filename };
+  },
+  restoreSystemBackup: async (archive: Blob | ArrayBuffer): Promise<RestoreBackupResponse> => {
+    const res = await fetch(apiUrl('/api/v1/system/backup/restore'), {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/octet-stream',
+      },
+      body: archive,
+    });
+    if (res.status === 401) {
+      useConnectionStore.getState().setAuthError(true);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as RestoreBackupResponse;
   },
 };

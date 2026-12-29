@@ -864,6 +864,7 @@ export interface PlayEventPayload {
   duration_listened_ms: number;
   track_duration_ms?: number | null;
   source?: 'local' | 'preview' | string;
+  incognito?: boolean;
   played_at?: number;
 }
 
@@ -1199,3 +1200,76 @@ export interface GenreAliasEntry {
 }
 
 export type StatsExportFormat = 'listenbrainz_json' | 'csv';
+
+// Settings Backend & Security Foundation (BYOK, Diagnostics, Backup, Onboarding)
+export type ByokProviderId = 'fanart_tv' | 'lastfm' | 'genius' | 'listenbrainz';
+
+export interface ByokProviderStatus {
+  provider: ByokProviderId | string;
+  enabled: boolean;
+  has_key: boolean;
+  masked_hint: string | null;
+}
+
+export interface ByokListResponse {
+  providers: ByokProviderStatus[];
+}
+
+export interface ByokTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface DiagnosticDbStats {
+  file_size_bytes: number;
+  journal_mode: string;
+  wal_mode: boolean;
+}
+
+export interface DiagnosticLibraryStats {
+  artists: number;
+  albums: number;
+  tracks: number;
+  corrupted_count: number;
+  suspect_count: number;
+}
+
+export interface DiagnosticSoulseekStats {
+  port: number;
+  upnp_ok: boolean;
+  share_health_label: string;
+}
+
+export interface DiagnosticData {
+  generated_at: string;
+  os: string;
+  arch: string;
+  crate_version: string;
+  rust_version: string;
+  tauri_version: string;
+  tray_backend: string;
+  db: DiagnosticDbStats;
+  library: DiagnosticLibraryStats;
+  soulseek: DiagnosticSoulseekStats;
+  byok_enabled_providers: string[];
+}
+
+export interface DiagnosticReportResponse {
+  markdown: string;
+  data: DiagnosticData;
+}
+
+export interface RestoreBackupResponse {
+  ok: boolean;
+  restored_tables: string[];
+  requires_restart: boolean;
+}
+
+export interface OnboardingDetectResponse {
+  detected_music_dir: string | null;
+  detected_track_count: number;
+  track_count_capped: boolean;
+  noctis_detected: boolean;
+  soulseek_port_ok: boolean;
+  upnp_ok: boolean;
+}

@@ -624,6 +624,7 @@ pub struct CatalogService {
     inflight_refreshes: Arc<Mutex<HashSet<String>>>,
     interactive_inflight: Arc<AtomicUsize>,
     local_lookup_cache: Arc<std::sync::RwLock<Option<Arc<LocalLookupBundle>>>>,
+    cfg: Option<Arc<std::sync::RwLock<crate::config::AppConfig>>>,
     events_tx: Option<broadcast::Sender<serde_json::Value>>,
     sf_search: Singleflight<CatalogSearchResponse>,
     sf_deezer_search: Singleflight<CatalogSearchResponse>,
@@ -683,6 +684,7 @@ impl CatalogService {
             inflight_refreshes: Arc::new(Mutex::new(HashSet::new())),
             interactive_inflight: Arc::new(AtomicUsize::new(0)),
             local_lookup_cache: Arc::new(std::sync::RwLock::new(None)),
+            cfg: None,
             events_tx: None,
             sf_search: Singleflight::new(),
             sf_deezer_search: Singleflight::new(),
@@ -694,6 +696,65 @@ impl CatalogService {
             sf_artist_related: Singleflight::new(),
             sf_album_detail: Singleflight::new(),
         }
+    }
+
+    pub fn set_config(&mut self, cfg: Arc<std::sync::RwLock<crate::config::AppConfig>>) {
+        self.cfg = Some(cfg);
+    }
+
+    pub fn http_client(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Optional Fanart.tv verified artist portrait lookup when `fanart_tv` BYOK is enabled
+    /// and a MusicBrainz artist UUID is known. Silently returns `None` when disabled or unconfigured.
+    pub async fn enrich_artist_portrait_with_fanart(
+        &self,
+        mbid: &str,
+        artist_name: &str,
+    ) -> Option<String> {
+        let cfg_snapshot = self
+            .cfg
+            .as_ref()
+            .and_then(|c| c.read().ok().map(|g| g.clone()))?;
+        if !cfg_snapshot.byok.fanart_tv.enabled {
+            return None;
+        }
+        let clean_mbid = mbid.trim();
+        if clean_mbid.len() < 16 {
+            return None;
+        }
+        let cache_key = format!("fanart_portrait_v1:{}", clean_mbid.to_ascii_lowercase());
+        if let Some(cached_json) = self.get_cached(&cache_key).await {
+            if let Ok(url) = serde_json::from_str::<String>(&cached_json) {
+                if is_valid_artist_portrait_url(&url) {
+                    return Some(url);
+                }
+            }
+        }
+        let url = crate::byok::lookup_fanart_portrait_if_enabled(&self.http, &cfg_snapshot, clean_mbid)
+            .await?;
+        if let Ok(json) = serde_json::to_string(&url) {
+            self.set_cached(&cache_key, "fanart_tv", &json, ARTIST_RESOLVE_TTL_SECS)
+                .await;
+        }
+        let url_db = url.clone();
+        let name_db = artist_name.to_string();
+        let mbid_db = clean_mbid.to_string();
+        let _ = self
+            .db
+            .run(move |conn| {
+                let _ = conn.execute(
+                    "UPDATE local_artists
+                     SET image_url = ?1
+                     WHERE (mbid = ?2 OR LOWER(display_name) = LOWER(?3) OR LOWER(folder_name) = LOWER(?3))
+                       AND (image_url IS NULL OR image_url = '' OR image_url LIKE '%d41d8cd98f00b204e9800998ecf8427e%')",
+                    params![url_db, mbid_db, name_db],
+                );
+                Ok(())
+            })
+            .await;
+        Some(url)
     }
 
     /// Quiet, non-blocking boot pre-warm that establishes DNS + TLS connection pools
@@ -3825,21 +3886,48 @@ impl CatalogService {
                             Ok(())
                         })
                         .await;
-                    svc.mb.release_groups(&mb_art.id).await.ok()
+                    let fanart_portrait = svc
+                        .enrich_artist_portrait_with_fanart(&mb_art.id, &artist_name_bg)
+                        .await;
+                    let rgs = svc.mb.release_groups(&mb_art.id).await.ok();
+                    Some((fanart_portrait, rgs))
                 };
-                let Ok(Some(rgs)) = tokio::time::timeout(CATALOG_MB_TIMEOUT, mb_fut).await else {
+                let Ok(Some((fanart_portrait, rgs_opt))) =
+                    tokio::time::timeout(CATALOG_MB_TIMEOUT, mb_fut).await
+                else {
                     return;
                 };
+                let mut changed = false;
+                if let Some(portrait_url) = fanart_portrait {
+                    let existing_valid = detail_bg
+                        .artist
+                        .image_url
+                        .as_deref()
+                        .map(is_valid_artist_portrait_url)
+                        .unwrap_or(false);
+                    if !existing_valid {
+                        detail_bg.artist.image_url = Some(portrait_url);
+                        changed = true;
+                    }
+                }
                 let mut mb_map: HashMap<String, (String, Vec<String>)> = HashMap::new();
-                for rg in rgs {
-                    if let Some(pt) = rg.primary_type {
-                        mb_map.insert(
-                            canonical_release_title(&rg.title),
-                            (pt.to_ascii_lowercase(), rg.secondary_types),
-                        );
+                if let Some(rgs) = rgs_opt {
+                    for rg in rgs {
+                        if let Some(pt) = rg.primary_type {
+                            mb_map.insert(
+                                canonical_release_title(&rg.title),
+                                (pt.to_ascii_lowercase(), rg.secondary_types),
+                            );
+                        }
                     }
                 }
                 if mb_map.is_empty() {
+                    if changed {
+                        if let Ok(json) = serde_json::to_string(&detail_bg) {
+                            svc.set_cached(&cache_key_bg, &provider_bg, &json, ARTIST_DETAIL_TTL_SECS)
+                                .await;
+                        }
+                    }
                     return;
                 }
                 let mut combined = Vec::new();
@@ -3847,7 +3935,6 @@ impl CatalogService {
                 combined.append(&mut detail_bg.eps);
                 combined.append(&mut detail_bg.singles);
                 combined.append(&mut detail_bg.extras);
-                let mut changed = false;
                 for alb in &mut combined {
                     let canon_t = canonical_release_title(&alb.title);
                     // Preserve strict Single/EP classification for 1-3 tracks, - Single, and short remixes/instrumentals.

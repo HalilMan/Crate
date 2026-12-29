@@ -1,5 +1,6 @@
 @import "@fontsource-variable/material-symbols-rounded/full.css";
 @import "@fontsource-variable/rethink-sans";
+@import "@fontsource-variable/bricolage-grotesque";
 
 /* ==========================================================================
    Platter Dynamic 1 (PD1) — Crate 2.0 Design System Tokens & Core Primitives
@@ -10,6 +11,22 @@
   font-family: "Cabinet Grotesk";
   src: url("../assets/fonts/CabinetGrotesk-Variable.woff2") format("woff2");
   font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Clash Grotesk";
+  src: url("../assets/fonts/ClashGrotesk-Variable.woff2") format("woff2");
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Aspekta";
+  src: url("../dev/fonts/AspektaVF.woff2") format("woff2");
+  font-weight: 50 1000;
   font-style: normal;
   font-display: swap;
 }
@@ -101,6 +118,7 @@ html[data-pd-theme="dark"],
   /* Typography (Locked Default: Cabinet Grotesk Display + Rethink Sans UI; zero monospace) */
   --pd-font-display: "Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --pd-font-ui: "Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --pd-font-scale: 1;
 
   /* Shape Language — 3-Tier Platter System (+ 3px M3E connected joint micro-corner) */
   --r-sm: 8px;
@@ -196,6 +214,66 @@ html[data-theme="linen"],
   --pd-toggle-thumb-off: #f4f2ed;
 }
 
+/* Curated Display Font Presets (100% locally bundled, ligatures disabled, zero monospace) */
+html[data-pd-display-font="cabinet"],
+.pd1-root[data-pd-display-font="cabinet"] {
+  --pd-font-display: "Cabinet Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html[data-pd-display-font="clash"],
+.pd1-root[data-pd-display-font="clash"] {
+  --pd-font-display: "Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html[data-pd-display-font="bricolage"],
+.pd1-root[data-pd-display-font="bricolage"] {
+  --pd-font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* Curated UI Font Presets (100% locally bundled, tabular-nums & ligatures disabled, zero monospace) */
+html[data-pd-ui-font="rethink"],
+.pd1-root[data-pd-ui-font="rethink"] {
+  --pd-font-ui: "Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html[data-pd-ui-font="aspekta"],
+.pd1-root[data-pd-ui-font="aspekta"] {
+  --pd-font-ui: "Aspekta", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html[data-pd-ui-font="clash"],
+.pd1-root[data-pd-ui-font="clash"] {
+  --pd-font-ui: "Clash Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* Contrast Boost — OLED True-Black (#000000) in Obsidian Dark + Crisp High Contrast in Paper Light */
+html[data-pd-theme="dark"][data-pd-contrast-boost="true"],
+.pd1-root[data-pd-theme="dark"][data-pd-contrast-boost="true"] {
+  --pd-surface-0: #000000;
+  --pd-surface-1: #070709;
+  --pd-surface-2: #111115;
+  --pd-surface-3: #1b1b22;
+  --pd-ink-1: #ffffff;
+  --pd-ink-2: #c6c6d0;
+  --pd-ink-3: #8e8e9c;
+  --pd-hairline: rgba(255, 255, 255, 0.14);
+  --pd-hairline-strong: rgba(255, 255, 255, 0.24);
+}
+
+html[data-pd-theme="light"][data-pd-contrast-boost="true"],
+html[data-theme="linen"][data-pd-contrast-boost="true"],
+.pd1-root[data-pd-theme="light"][data-pd-contrast-boost="true"] {
+  --pd-surface-0: #f4f1eb;
+  --pd-surface-1: #eae5dc;
+  --pd-surface-2: #ffffff;
+  --pd-surface-3: #ded8cc;
+  --pd-ink-1: #09090b;
+  --pd-ink-2: #2e2e36;
+  --pd-ink-3: #52525c;
+  --pd-hairline: rgba(9, 9, 11, 0.18);
+  --pd-hairline-strong: rgba(9, 9, 11, 0.3);
+}
+
 input,
 textarea,
 [contenteditable="true"],
@@ -217,52 +295,58 @@ pre,
 
 .pd-display-lg {
   font-family: var(--pd-font-display);
-  font-size: 32px;
+  font-size: calc(32px * var(--pd-font-scale, 1));
   line-height: 1.12;
   font-weight: 700;
   letter-spacing: -0.025em;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
 }
 
 .pd-display-md {
   font-family: var(--pd-font-display);
-  font-size: 24px;
+  font-size: calc(24px * var(--pd-font-scale, 1));
   line-height: 1.18;
   font-weight: 700;
   letter-spacing: -0.025em;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
 }
 
 .pd-heading-sm {
   font-family: var(--pd-font-display);
-  font-size: 17px;
+  font-size: calc(17px * var(--pd-font-scale, 1));
   line-height: 1.25;
   font-weight: 600;
   letter-spacing: -0.015em;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
 }
 
 .pd-body-md {
   font-family: var(--pd-font-ui);
-  font-size: 14px;
+  font-size: calc(14px * var(--pd-font-scale, 1));
   line-height: 1.45;
   font-weight: 400;
 }
 
 .pd-body-sm {
   font-family: var(--pd-font-ui);
-  font-size: 13px;
+  font-size: calc(13px * var(--pd-font-scale, 1));
   line-height: 1.4;
   font-weight: 400;
 }
 
 .pd-caption {
   font-family: var(--pd-font-ui);
-  font-size: 12px;
+  font-size: calc(12px * var(--pd-font-scale, 1));
   line-height: 1.35;
   font-weight: 500;
 }
 
 .pd-micro {
   font-family: var(--pd-font-ui);
-  font-size: 11px;
+  font-size: calc(11px * var(--pd-font-scale, 1));
   line-height: 1.2;
   font-weight: 600;
 }

@@ -3,6 +3,72 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ByokProviderFlags {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ByokProvidersConfig {
+    pub fanart_tv: ByokProviderFlags,
+    pub lastfm: ByokProviderFlags,
+    pub genius: ByokProviderFlags,
+    pub listenbrainz: ByokProviderFlags,
+}
+
+impl ByokProvidersConfig {
+    pub fn is_enabled(&self, provider: &str) -> bool {
+        match provider {
+            "fanart_tv" => self.fanart_tv.enabled,
+            "lastfm" => self.lastfm.enabled,
+            "genius" => self.genius.enabled,
+            "listenbrainz" => self.listenbrainz.enabled,
+            _ => false,
+        }
+    }
+
+    pub fn set_enabled(&mut self, provider: &str, enabled: bool) -> bool {
+        match provider {
+            "fanart_tv" => {
+                self.fanart_tv.enabled = enabled;
+                true
+            }
+            "lastfm" => {
+                self.lastfm.enabled = enabled;
+                true
+            }
+            "genius" => {
+                self.genius.enabled = enabled;
+                true
+            }
+            "listenbrainz" => {
+                self.listenbrainz.enabled = enabled;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn enabled_names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.fanart_tv.enabled {
+            out.push("fanart_tv".to_string());
+        }
+        if self.lastfm.enabled {
+            out.push("lastfm".to_string());
+        }
+        if self.genius.enabled {
+            out.push("genius".to_string());
+        }
+        if self.listenbrainz.enabled {
+            out.push("listenbrainz".to_string());
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -39,6 +105,19 @@ pub struct AppConfig {
     pub live_media_ytdlp_enabled: bool,
     pub upload_slots: usize,
     pub upload_speed_limit_kib: u32,
+    pub byok: ByokProvidersConfig,
+}
+
+impl AppConfig {
+    /// Returns a portable copy of `AppConfig` safe to include in `.cratebak` backups.
+    /// Strips machine-local tokens and Soulseek password; BYOK stores only `{ enabled }` flags.
+    pub fn sanitized_for_backup(&self) -> Self {
+        let mut copy = self.clone();
+        copy.remote_api_token.clear();
+        copy.slskd_api_key.clear();
+        copy.soulseek_password.clear();
+        copy
+    }
 }
 
 impl Default for AppConfig {
@@ -81,6 +160,7 @@ impl Default for AppConfig {
             live_media_ytdlp_enabled: false,
             upload_slots: 3,
             upload_speed_limit_kib: 50,
+            byok: ByokProvidersConfig::default(),
         }
     }
 }

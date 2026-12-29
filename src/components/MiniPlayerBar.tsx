@@ -1038,6 +1038,7 @@ export function MiniPlayerBar({
     sess.initialReported = true;
     sess.lastSentMs = roundedMs;
     const t = sess.track;
+    const incognito = useUiPrefsStore.getState().incognitoListening;
     void api
       .recordPlayEvent({
         track_title: t.title,
@@ -1052,6 +1053,7 @@ export function MiniPlayerBar({
         duration_listened_ms: roundedMs,
         track_duration_ms: sess.durationMs,
         source: t.isPreview ? 'preview' : 'local',
+        incognito,
         played_at: sess.startedAtSec,
       })
       .catch(() => {

@@ -33,6 +33,38 @@ export type PersistedMasteringSort = 'artist' | 'title' | 'bitrate';
 export type PersistedMasteringFilter = 'corrupted' | 'suspect' | 'lossy' | 'all' | null;
 export type PersistedMasteringViewMode = 'album' | 'tracks';
 export type PersistedDownloadsFilter = 'all' | 'active' | 'needs_action' | 'done';
+export type DisplayFontPreset = 'cabinet' | 'clash' | 'bricolage';
+export type UiFontPreset = 'rethink' | 'aspekta' | 'clash';
+export type MobileLiveCoversPolicy = 'wifi' | 'always' | 'never';
+export type NotificationLevel = 'all' | 'errors' | 'silent';
+
+export const FONT_SCALE_MIN = 0.85;
+export const FONT_SCALE_MAX = 1.25;
+
+export const DISPLAY_FONT_PRESETS: ReadonlyArray<{
+  id: DisplayFontPreset;
+  label: string;
+  tagline: string;
+}> = [
+  { id: 'cabinet', label: 'Cabinet Grotesk', tagline: 'Default warm studio display' },
+  { id: 'clash', label: 'Clash Grotesk', tagline: 'Sharp geometric neo-grotesk' },
+  { id: 'bricolage', label: 'Bricolage Grotesque', tagline: 'Expressive editorial grotesk' },
+] as const;
+
+export const UI_FONT_PRESETS: ReadonlyArray<{
+  id: UiFontPreset;
+  label: string;
+  tagline: string;
+}> = [
+  { id: 'rethink', label: 'Rethink Sans', tagline: 'Default balanced UI voice' },
+  { id: 'aspekta', label: 'Aspekta', tagline: 'Crisp technical neo-grotesk' },
+  { id: 'clash', label: 'Clash Grotesk', tagline: 'Unified geometric UI voice' },
+] as const;
+
+function clampFontScale(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+  return Math.round(Math.max(FONT_SCALE_MIN, Math.min(FONT_SCALE_MAX, raw)) * 100) / 100;
+}
 
 const MAX_PERSISTED_GROUP_IDS = 150;
 
@@ -141,6 +173,13 @@ interface PersistedUiPrefs {
   animatedArtistBanners: boolean;
   dynamicColorMode: PdDynamicColorMode;
   accentSwatch: AccentSwatchId;
+  displayFont: DisplayFontPreset;
+  uiFont: UiFontPreset;
+  fontScale: number;
+  contrastBoost: boolean;
+  incognitoListening: boolean;
+  mobileLiveCoversPolicy: MobileLiveCoversPolicy;
+  notificationLevel: NotificationLevel;
   studioTelemetry: boolean;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
@@ -190,6 +229,13 @@ const DEFAULT_PREFS: PersistedUiPrefs = {
   animatedArtistBanners: true,
   dynamicColorMode: 'accent',
   accentSwatch: 'crimson',
+  displayFont: 'cabinet',
+  uiFont: 'rethink',
+  fontScale: 1,
+  contrastBoost: false,
+  incognitoListening: false,
+  mobileLiveCoversPolicy: 'wifi',
+  notificationLevel: 'all',
   studioTelemetry: false,
   sidebarCollapsed: false,
   sidebarWidth: 232,
@@ -353,6 +399,37 @@ function readStoredPrefs(): PersistedUiPrefs {
       typeof parsed.accentSwatch === 'string' && validSwatches.has(parsed.accentSwatch)
         ? parsed.accentSwatch
         : DEFAULT_PREFS.accentSwatch;
+    const displayFont: DisplayFontPreset =
+      parsed.displayFont === 'cabinet' ||
+      parsed.displayFont === 'clash' ||
+      parsed.displayFont === 'bricolage'
+        ? parsed.displayFont
+        : DEFAULT_PREFS.displayFont;
+    const uiFont: UiFontPreset =
+      parsed.uiFont === 'rethink' || parsed.uiFont === 'aspekta' || parsed.uiFont === 'clash'
+        ? parsed.uiFont
+        : DEFAULT_PREFS.uiFont;
+    const fontScale = clampFontScale(parsed.fontScale);
+    const contrastBoost =
+      typeof parsed.contrastBoost === 'boolean'
+        ? parsed.contrastBoost
+        : DEFAULT_PREFS.contrastBoost;
+    const incognitoListening =
+      typeof parsed.incognitoListening === 'boolean'
+        ? parsed.incognitoListening
+        : DEFAULT_PREFS.incognitoListening;
+    const mobileLiveCoversPolicy: MobileLiveCoversPolicy =
+      parsed.mobileLiveCoversPolicy === 'wifi' ||
+      parsed.mobileLiveCoversPolicy === 'always' ||
+      parsed.mobileLiveCoversPolicy === 'never'
+        ? parsed.mobileLiveCoversPolicy
+        : DEFAULT_PREFS.mobileLiveCoversPolicy;
+    const notificationLevel: NotificationLevel =
+      parsed.notificationLevel === 'all' ||
+      parsed.notificationLevel === 'errors' ||
+      parsed.notificationLevel === 'silent'
+        ? parsed.notificationLevel
+        : DEFAULT_PREFS.notificationLevel;
     const studioTelemetry =
       typeof parsed.studioTelemetry === 'boolean'
         ? parsed.studioTelemetry
@@ -396,6 +473,13 @@ function readStoredPrefs(): PersistedUiPrefs {
       animatedArtistBanners,
       dynamicColorMode,
       accentSwatch,
+      displayFont,
+      uiFont,
+      fontScale,
+      contrastBoost,
+      incognitoListening,
+      mobileLiveCoversPolicy,
+      notificationLevel,
       studioTelemetry,
       sidebarCollapsed,
       sidebarWidth,
@@ -533,6 +617,7 @@ export function applyDynamicColorToRoot(
   theme: SurfaceTheme,
   mode: PdDynamicColorMode,
   accentSwatch: AccentSwatchId = 'crimson',
+  contrastBoost = false,
 ) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -543,7 +628,10 @@ export function applyDynamicColorToRoot(
   const hasValidSeed = Boolean(seedHex && /^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(seedHex.trim()));
 
   if (mode !== 'off' && hasValidSeed && seedHex) {
-    const palette = buildPd1DynamicPalette(seedHex.trim(), pdTheme, mode);
+    // Preserve pure OLED true-black surfaces in Obsidian when contrastBoost is active
+    const effectiveMode: PdDynamicColorMode =
+      contrastBoost && pdTheme === 'dark' && mode === 'full-tint' ? 'accent' : mode;
+    const palette = buildPd1DynamicPalette(seedHex.trim(), pdTheme, effectiveMode);
     for (const [k, v] of Object.entries(palette.cssVars)) {
       if (typeof v === 'string') {
         root.style.setProperty(k, v);
@@ -574,6 +662,10 @@ export function applyPrefsToRoot(prefs: PersistedUiPrefs) {
   root.dataset.theme = prefs.theme;
   root.dataset.pdTheme = pdTheme;
   root.dataset.density = prefs.uiDensity;
+  root.dataset.pdDisplayFont = prefs.displayFont;
+  root.dataset.pdUiFont = prefs.uiFont;
+  root.dataset.pdContrastBoost = String(prefs.contrastBoost);
+  root.style.setProperty('--pd-font-scale', String(prefs.fontScale));
   delete root.dataset.reduceMotion;
   root.dataset.pdReduceMotion = String(prefs.reduceMotion);
   root.dataset.studioTelemetry = String(prefs.studioTelemetry);
@@ -588,6 +680,7 @@ export function applyPrefsToRoot(prefs: PersistedUiPrefs) {
     prefs.theme,
     prefs.dynamicColorMode,
     prefs.accentSwatch,
+    prefs.contrastBoost,
   );
 
   if (lastNativeTheme !== prefs.theme) {
@@ -597,15 +690,18 @@ export function applyPrefsToRoot(prefs: PersistedUiPrefs) {
 
   const isTauri = Boolean((window as unknown as { __CRATE_TAURI__?: boolean }).__CRATE_TAURI__);
   if (isTauri) {
-    root.style.fontSize = '';
+    root.style.fontSize = prefs.fontScale === 1 ? '' : `${prefs.fontScale * 16}px`;
     if (lastAppliedZoom !== prefs.uiZoom) {
       lastAppliedZoom = prefs.uiZoom;
       void api.setNativeZoom(prefs.uiZoom / 100).catch(() => {
-        root.style.fontSize = `${(prefs.uiZoom / 100) * 16}px`;
+        root.style.fontSize = `${(prefs.uiZoom / 100) * prefs.fontScale * 16}px`;
       });
     }
   } else {
-    root.style.fontSize = prefs.uiZoom === 100 ? '' : `${(prefs.uiZoom / 100) * 16}px`;
+    root.style.fontSize =
+      prefs.uiZoom === 100 && prefs.fontScale === 1
+        ? ''
+        : `${(prefs.uiZoom / 100) * prefs.fontScale * 16}px`;
   }
 }
 
@@ -650,6 +746,14 @@ interface UiPrefsStore extends PersistedUiPrefs {
   setAnimatedArtistBanners: (val: boolean) => void;
   setDynamicColorMode: (mode: PdDynamicColorMode) => void;
   setAccentSwatch: (swatch: AccentSwatchId) => void;
+  setDisplayFont: (font: DisplayFontPreset) => void;
+  setUiFont: (font: UiFontPreset) => void;
+  setFontScale: (scale: number) => void;
+  setContrastBoost: (val: boolean) => void;
+  setIncognitoListening: (val: boolean) => void;
+  toggleIncognitoListening: () => void;
+  setMobileLiveCoversPolicy: (policy: MobileLiveCoversPolicy) => void;
+  setNotificationLevel: (level: NotificationLevel) => void;
   setDynamicColorSeed: (seedHex: string | null, source?: 'playing' | 'view') => void;
   setStudioTelemetry: (val: boolean) => void;
   toggleStudioTelemetry: () => void;
@@ -726,6 +830,13 @@ function persistUpdate(
     animatedArtistBanners: patch.animatedArtistBanners ?? cur.animatedArtistBanners,
     dynamicColorMode: patch.dynamicColorMode ?? cur.dynamicColorMode,
     accentSwatch: patch.accentSwatch ?? cur.accentSwatch,
+    displayFont: patch.displayFont ?? cur.displayFont,
+    uiFont: patch.uiFont ?? cur.uiFont,
+    fontScale: patch.fontScale !== undefined ? clampFontScale(patch.fontScale) : cur.fontScale,
+    contrastBoost: patch.contrastBoost ?? cur.contrastBoost,
+    incognitoListening: patch.incognitoListening ?? cur.incognitoListening,
+    mobileLiveCoversPolicy: patch.mobileLiveCoversPolicy ?? cur.mobileLiveCoversPolicy,
+    notificationLevel: patch.notificationLevel ?? cur.notificationLevel,
     studioTelemetry: patch.studioTelemetry ?? cur.studioTelemetry,
     sidebarCollapsed: patch.sidebarCollapsed ?? cur.sidebarCollapsed,
     sidebarWidth: patch.sidebarWidth ?? cur.sidebarWidth,
@@ -805,6 +916,16 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
     persistUpdate(set, get, { animatedArtistBanners }),
   setDynamicColorMode: (dynamicColorMode) => persistUpdate(set, get, { dynamicColorMode }),
   setAccentSwatch: (accentSwatch) => persistUpdate(set, get, { accentSwatch }),
+  setDisplayFont: (displayFont) => persistUpdate(set, get, { displayFont }),
+  setUiFont: (uiFont) => persistUpdate(set, get, { uiFont }),
+  setFontScale: (fontScale) => persistUpdate(set, get, { fontScale: clampFontScale(fontScale) }),
+  setContrastBoost: (contrastBoost) => persistUpdate(set, get, { contrastBoost }),
+  setIncognitoListening: (incognitoListening) => persistUpdate(set, get, { incognitoListening }),
+  toggleIncognitoListening: () =>
+    persistUpdate(set, get, { incognitoListening: !get().incognitoListening }),
+  setMobileLiveCoversPolicy: (mobileLiveCoversPolicy) =>
+    persistUpdate(set, get, { mobileLiveCoversPolicy }),
+  setNotificationLevel: (notificationLevel) => persistUpdate(set, get, { notificationLevel }),
   setDynamicColorSeed: (seedHex, source = 'playing') => {
     if (source === 'view') {
       viewDynamicSeed = seedHex;
@@ -812,8 +933,8 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
       playingDynamicSeed = seedHex;
     }
     const effective = effectiveDynamicSeed();
-    const { theme, dynamicColorMode, accentSwatch } = get();
-    applyDynamicColorToRoot(effective, theme, dynamicColorMode, accentSwatch);
+    const { theme, dynamicColorMode, accentSwatch, contrastBoost } = get();
+    applyDynamicColorToRoot(effective, theme, dynamicColorMode, accentSwatch, contrastBoost);
     set({ dynamicColorSeed: effective });
   },
   setStudioTelemetry: (studioTelemetry) => persistUpdate(set, get, { studioTelemetry }),
