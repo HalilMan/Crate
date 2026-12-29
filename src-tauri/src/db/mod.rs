@@ -745,3 +745,273 @@ pub struct DownloadJob {
     pub created_at: i64,
     pub updated_at: i64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn table_columns(conn: &Connection, table: &str) -> HashSet<String> {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .expect("prepare pragma table_info");
+        stmt.query_map([], |row| row.get::<_, String>(1))
+            .expect("query table_info")
+            .filter_map(|r| r.ok())
+            .collect()
+    }
+
+    fn sqlite_objects(conn: &Connection, obj_type: &str) -> HashSet<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = ?1")
+            .expect("prepare sqlite_master query");
+        stmt.query_map([obj_type], |row| row.get::<_, String>(0))
+            .expect("query sqlite_master")
+            .filter_map(|r| r.ok())
+            .collect()
+    }
+
+    #[test]
+    fn upgrades_legacy_v240_database_without_errors_and_preserves_rows() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let db_path = dir.path().join("legacy_v240.db");
+
+        // Seed an on-disk SQLite DB with exact v2.4.0 table schemas (pre-v2.4.9 columns omitted)
+        {
+            let conn = Connection::open(&db_path).expect("open legacy sqlite db");
+            conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA foreign_keys = ON;
+
+                 CREATE TABLE local_artists (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     folder_name TEXT NOT NULL UNIQUE,
+                     display_name TEXT NOT NULL,
+                     deezer_id TEXT,
+                     mbid TEXT,
+                     itunes_id TEXT,
+                     image_url TEXT,
+                     banner_path TEXT,
+                     track_discography INTEGER NOT NULL DEFAULT 0,
+                     is_local_only INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE local_albums (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     artist_id INTEGER NOT NULL REFERENCES local_artists(id) ON DELETE CASCADE,
+                     folder_path TEXT NOT NULL UNIQUE,
+                     title TEXT NOT NULL,
+                     catalog_provider TEXT,
+                     catalog_id TEXT,
+                     release_type TEXT NOT NULL DEFAULT 'unknown',
+                     release_year INTEGER,
+                     expected_tracks INTEGER,
+                     owned_tracks INTEGER NOT NULL DEFAULT 0,
+                     cover_path TEXT,
+                     cover_url TEXT,
+                     auto_fill INTEGER NOT NULL DEFAULT 0,
+                     album_artist TEXT,
+                     group_key TEXT,
+                     updated_at INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE local_tracks (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     album_id INTEGER NOT NULL REFERENCES local_albums(id) ON DELETE CASCADE,
+                     artist_id INTEGER NOT NULL REFERENCES local_artists(id) ON DELETE CASCADE,
+                     file_path TEXT NOT NULL UNIQUE,
+                     filename TEXT NOT NULL,
+                     mtime INTEGER NOT NULL,
+                     file_size INTEGER NOT NULL,
+                     codec TEXT NOT NULL,
+                     bit_depth INTEGER,
+                     sample_rate INTEGER,
+                     bitrate_kbps INTEGER,
+                     duration_ms INTEGER,
+                     title TEXT NOT NULL,
+                     track_number INTEGER,
+                     disc_number INTEGER,
+                     isrc TEXT,
+                     quality_tier TEXT NOT NULL DEFAULT 'unverified',
+                     audit_json TEXT,
+                     updated_at INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE peer_reputation (
+                     username TEXT PRIMARY KEY,
+                     avg_speed_bps INTEGER NOT NULL DEFAULT 0,
+                     completed_count INTEGER NOT NULL DEFAULT 0,
+                     stall_count INTEGER NOT NULL DEFAULT 0,
+                     fake_count INTEGER NOT NULL DEFAULT 0,
+                     reject_count INTEGER NOT NULL DEFAULT 0,
+                     cooldown_until INTEGER NOT NULL DEFAULT 0,
+                     last_seen INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE play_events (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     track_title TEXT NOT NULL,
+                     artist_name TEXT NOT NULL,
+                     artist_key TEXT NOT NULL,
+                     album_title TEXT NOT NULL DEFAULT '',
+                     album_key TEXT NOT NULL DEFAULT '',
+                     local_track_id INTEGER,
+                     local_album_id INTEGER,
+                     local_artist_id INTEGER,
+                     catalog_provider TEXT,
+                     catalog_album_id TEXT,
+                     catalog_artist_id TEXT,
+                     duration_listened_ms INTEGER NOT NULL DEFAULT 0,
+                     track_duration_ms INTEGER,
+                     source TEXT NOT NULL DEFAULT 'local',
+                     played_at INTEGER NOT NULL
+                 );
+
+                 INSERT INTO local_artists (id, folder_name, display_name, updated_at)
+                 VALUES (1, 'Radiohead', 'Radiohead', 1700000000);
+
+                 INSERT INTO local_albums (id, artist_id, folder_path, title, release_year, owned_tracks, updated_at)
+                 VALUES (10, 1, '/music/Radiohead/In Rainbows', 'In Rainbows', 2007, 1, 1700000000);
+
+                 INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, duration_ms, title, track_number, updated_at)
+                 VALUES (100, 10, 1, '/music/Radiohead/In Rainbows/01 15 Step.flac', '01 15 Step.flac', 1700000000, 32000000, 'FLAC', 237000, '15 Step', 1, 1700000000);
+
+                 INSERT INTO peer_reputation (username, avg_speed_bps, completed_count, stall_count, fake_count, reject_count, cooldown_until, last_seen)
+                 VALUES ('legacy_peer', 1500000, 12, 1, 0, 0, 0, 1700000000);
+
+                 INSERT INTO play_events (id, track_title, artist_name, artist_key, album_title, album_key, local_track_id, local_album_id, local_artist_id, duration_listened_ms, track_duration_ms, source, played_at)
+                 VALUES (1, '15 Step', 'Radiohead', 'radiohead', 'In Rainbows', 'radiohead::in rainbows', 100, 10, 1, 210000, 237000, 'local', 1710000000);",
+            )
+            .expect("seed legacy v2.4.0 schema and rows");
+        }
+
+        // Open through Database::open — must succeed cleanly with 0 errors
+        let db = Database::open(&db_path).expect("Database::open must migrate legacy v2.4.0 DB");
+
+        db.with_conn(|conn| {
+            // 1. Verify all migrated columns exist
+            let pe_cols = table_columns(conn, "play_events");
+            for col in [
+                "listen_duration_ms",
+                "skip_ratio",
+                "discovery_origin",
+                "session_id",
+                "is_passive_loop",
+                "played_at_iso",
+            ] {
+                assert!(pe_cols.contains(col), "play_events missing column {col}");
+            }
+
+            let track_cols = table_columns(conn, "local_tracks");
+            for col in [
+                "genre",
+                "bpm",
+                "musical_key",
+                "lufs",
+                "dr_score",
+                "master_ceiling",
+                "master_ceiling_source",
+                "integrity_status",
+                "first_64kb_hash",
+                "external_play_count",
+            ] {
+                assert!(track_cols.contains(col), "local_tracks missing column {col}");
+            }
+
+            let album_cols = table_columns(conn, "local_albums");
+            assert!(
+                album_cols.contains("release_date"),
+                "local_albums missing column release_date"
+            );
+
+            let peer_cols = table_columns(conn, "peer_reputation");
+            for col in ["failed_count", "fake_strikes", "shadow_banned"] {
+                assert!(peer_cols.contains(col), "peer_reputation missing column {col}");
+            }
+
+            // 2. Verify migrated indexes and rollup triggers exist
+            let indexes = sqlite_objects(conn, "index");
+            for idx in [
+                "idx_play_events_session",
+                "idx_play_events_hour",
+                "idx_play_events_dow",
+                "idx_local_albums_group_key",
+                "idx_local_tracks_mtime_id",
+                "idx_local_tracks_title_id",
+                "idx_local_tracks_duration_id",
+            ] {
+                assert!(indexes.contains(idx), "missing index {idx}");
+            }
+
+            let triggers = sqlite_objects(conn, "trigger");
+            for trg in [
+                "trg_play_events_daily_artist_rollup",
+                "trg_play_events_daily_album_rollup",
+            ] {
+                assert!(triggers.contains(trg), "missing trigger {trg}");
+            }
+
+            // 3. Verify all legacy rows are intact and backfills succeeded
+            let artist_name: String = conn.query_row(
+                "SELECT display_name FROM local_artists WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(artist_name, "Radiohead");
+
+            let album_title: String = conn.query_row(
+                "SELECT title FROM local_albums WHERE id = 10",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(album_title, "In Rainbows");
+
+            let track_title: String = conn.query_row(
+                "SELECT title FROM local_tracks WHERE id = 100",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(track_title, "15 Step");
+
+            let peer_completed: i64 = conn.query_row(
+                "SELECT completed_count FROM peer_reputation WHERE username = 'legacy_peer'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(peer_completed, 12);
+
+            let (listen_ms, played_iso): (i64, String) = conn.query_row(
+                "SELECT listen_duration_ms, played_at_iso FROM play_events WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(listen_ms, 210000);
+            assert!(
+                played_iso.starts_with("2024-03-09T"),
+                "expected backfilled ISO timestamp, got {played_iso}"
+            );
+
+            let daily_artist_plays: i64 = conn.query_row(
+                "SELECT play_count FROM daily_artist_stats WHERE artist_key = 'radiohead'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(daily_artist_plays, 1);
+
+            let daily_album_plays: i64 = conn.query_row(
+                "SELECT play_count FROM daily_album_stats WHERE album_key = 'radiohead::in rainbows'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(daily_album_plays, 1);
+
+            Ok(())
+        })
+        .expect("verify migrated legacy database");
+
+        // Re-opening must remain idempotent
+        drop(db);
+        let _reopened = Database::open(&db_path).expect("re-opening migrated DB must succeed");
+    }
+}

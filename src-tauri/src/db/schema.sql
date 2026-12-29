@@ -207,9 +207,8 @@ CREATE TABLE IF NOT EXISTS play_events (
 CREATE INDEX IF NOT EXISTS idx_play_events_played_at ON play_events(played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_play_events_artist_key ON play_events(artist_key, played_at DESC);
 CREATE INDEX IF NOT EXISTS idx_play_events_album_key ON play_events(album_key, played_at DESC);
-CREATE INDEX IF NOT EXISTS idx_play_events_session ON play_events(session_id, played_at);
-CREATE INDEX IF NOT EXISTS idx_play_events_hour ON play_events(strftime('%H', played_at_iso));
-CREATE INDEX IF NOT EXISTS idx_play_events_dow ON play_events(strftime('%w', played_at_iso));
+-- Indexes on columns added via ALTER TABLE (session_id, played_at_iso) are created
+-- in run_migrations() after column migrations complete so legacy DBs upgrade cleanly.
 
 CREATE TABLE IF NOT EXISTS daily_artist_stats (
     date TEXT NOT NULL,
