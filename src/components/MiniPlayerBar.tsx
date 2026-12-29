@@ -792,6 +792,7 @@ export function MiniPlayerBar({
   } = useEffectivePlayback();
 
   const pcOnline = useConnectionStore((s) => s.pcStatus === 'online');
+  const incognitoListening = useUiPrefsStore((s) => s.incognitoListening);
   const remoteState = useRemotePlayerStore((s) => s.remoteState);
   const remoteReceivedAt = useRemotePlayerStore((s) => s.receivedAt);
   const remoteServerElapsed = useRemotePlayerStore((s) => s.serverElapsedAtReceipt);
@@ -1542,6 +1543,9 @@ export function MiniPlayerBar({
                 : undefined,
             opacity:
               swipeOffset.y > 0 ? Math.max(0.35, 1 - swipeOffset.y / 110) : undefined,
+            boxShadow: incognitoListening
+              ? 'inset 0 0 0 1px rgba(148, 163, 184, 0.36), var(--pd-glass-shadow)'
+              : undefined,
             transition: swiping
               ? 'none'
               : 'transform 200ms var(--pd-ease-decel), opacity 180ms ease',
@@ -1577,12 +1581,28 @@ export function MiniPlayerBar({
             </div>
 
             <div className="min-w-0 flex-1">
-              <MarqueeText
-                as="p"
-                className="pd-body-md font-semibold leading-tight text-[var(--pd-ink-1)]"
-              >
-                {displayTrack.title}
-              </MarqueeText>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <MarqueeText
+                  as="p"
+                  className="pd-body-md min-w-0 flex-1 font-semibold leading-tight text-[var(--pd-ink-1)]"
+                >
+                  {displayTrack.title}
+                </MarqueeText>
+                {incognitoListening && (
+                  <span
+                    aria-label="Incognito Listening active"
+                    data-pd-tooltip="Incognito Listening active"
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: 'rgba(148, 163, 184, 0.18)',
+                      color: '#94a3b8',
+                    }}
+                    className="pd-incognito-pulse inline-flex h-5 w-5 shrink-0 items-center justify-center"
+                  >
+                    <Icon name="visibility_off" size={13} filled />
+                  </span>
+                )}
+              </div>
               <p className="pd-caption mt-0.5 flex items-center gap-1 truncate leading-tight text-[var(--pd-ink-2)]">
                 {isRemoteControl && (
                   <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--pd-accent)]">
@@ -1657,6 +1677,9 @@ export function MiniPlayerBar({
           maxWidth: '820px',
           width: 'min(820px, calc(100% - 48px))',
           borderRadius: 'var(--r-pill)',
+          boxShadow: incognitoListening
+            ? 'inset 0 0 0 1px rgba(148, 163, 184, 0.36), var(--pd-glass-shadow)'
+            : undefined,
         }}
         className={`pd-glass ${
           closing ? 'pd-mini-out pointer-events-none' : 'pd-pop-in pointer-events-auto'
@@ -1917,6 +1940,23 @@ export function MiniPlayerBar({
             {fmtSec(duration)}
           </span>
         </div>
+
+        {incognitoListening && (
+          <span
+            role="status"
+            aria-label="Incognito Listening active"
+            data-pd-tooltip="Incognito Listening active"
+            style={{
+              borderRadius: 'var(--r-pill)',
+              backgroundColor: 'rgba(148, 163, 184, 0.18)',
+              border: '1px solid rgba(148, 163, 184, 0.32)',
+              color: '#94a3b8',
+            }}
+            className="pd-incognito-pulse inline-flex h-7 w-7 shrink-0 items-center justify-center"
+          >
+            <Icon name="visibility_off" size={16} filled />
+          </span>
+        )}
 
         {/* Connected Hover-Only Borderless Volume Pill (symmetric 9px right margin matching left cover; wheel anywhere adjusts ±5%) */}
         <div

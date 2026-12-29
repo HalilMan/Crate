@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
+import { AppearancePreviewCard } from '../components/AppearancePreviewCard';
 import { sanitizeSoulseekQuery } from '../components/CandidatePickerModal';
 import {
   extractApiErrorMessage,
@@ -9,6 +10,7 @@ import {
   validateAppleMusicUrl,
   type FixMatchTarget,
 } from '../components/FixMatchModal';
+import { GenreAliasModal } from '../components/GenreAliasModal';
 import { HomeLayoutList } from '../components/HomeLayoutList';
 import { CHANGELOG_RELEASES } from '../data/changelog';
 import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
@@ -17,10 +19,16 @@ import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import {
   CURATED_ACCENT_SWATCHES,
+  DISPLAY_FONT_PRESETS,
+  FONT_SCALE_MAX,
+  FONT_SCALE_MIN,
   SURFACE_THEMES,
+  UI_FONT_PRESETS,
   useUiPrefsStore,
   type HomeRecentCols,
   type HomeSectionId,
+  type MobileLiveCoversPolicy,
+  type NotificationLevel,
   type PdDynamicColorMode,
 } from '../state/uiPrefs';
 import { APP_VERSION, useUpdaterStore } from '../state/updater';
@@ -33,6 +41,7 @@ import {
   Input,
   SearchInput,
   Segmented,
+  Slider,
   ToggleRow,
   type BadgeTone,
 } from '../ui';
@@ -631,6 +640,20 @@ export function MobileSettingsPage({
     setDynamicColorMode,
     accentSwatch,
     setAccentSwatch,
+    displayFont,
+    setDisplayFont,
+    uiFont,
+    setUiFont,
+    fontScale,
+    setFontScale,
+    contrastBoost,
+    setContrastBoost,
+    incognitoListening,
+    setIncognitoListening,
+    mobileLiveCoversPolicy,
+    setMobileLiveCoversPolicy,
+    notificationLevel,
+    setNotificationLevel,
     studioTelemetry,
     setStudioTelemetry,
     autoCheckUpdates,
@@ -656,6 +679,7 @@ export function MobileSettingsPage({
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const { androidChecking, androidUpdate, androidError, checkAndroid } = useUpdaterStore();
   const [repairing, setRepairing] = useState(false);
+  const [genreAliasOpen, setGenreAliasOpen] = useState(false);
   const [appIcon, setAppIcon] = useState<MobileAppIconId>(() => readStoredMobileAppIcon());
   const [switchingIcon, setSwitchingIcon] = useState(false);
   const [expandedReleases, setExpandedReleases] = useState<Set<string>>(() => {
@@ -716,6 +740,38 @@ export function MobileSettingsPage({
     queryKey: ['media-cache-stats'],
     queryFn: api.getMediaCacheStats,
     enabled: isOnline && section === 'appearance',
+  });
+  const { data: byokData } = useQuery({
+    queryKey: ['byok-providers'],
+    queryFn: api.listByokProviders,
+    enabled: isOnline && section === 'connection',
+    retry: false,
+  });
+
+  const copyDiagnosticsMut = useMutation({
+    mutationFn: api.getSystemDiagnostics,
+    onSuccess: async (res) => {
+      try {
+        await navigator.clipboard.writeText(res.markdown);
+        pushToast({
+          title: 'Diagnostic report copied',
+          subtitle: 'Sanitized Markdown copied to clipboard',
+          tone: 'success',
+        });
+      } catch {
+        pushToast({
+          title: 'Diagnostic report ready',
+          subtitle: 'Clipboard permission unavailable',
+        });
+      }
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Diagnostics unavailable',
+        subtitle: err instanceof Error ? err.message : 'Connect to PC first',
+        tone: 'error',
+      });
+    },
   });
 
   const patchSettingsMut = useMutation({
@@ -974,7 +1030,7 @@ export function MobileSettingsPage({
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Desktop Controls</p>
             {!isOnline && <span className="pd-caption text-[var(--pd-ink-3)]">PC offline</span>}
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-[minmax(0,1.32fr)_minmax(0,0.88fr)] gap-2">
             <Button
               variant="secondary"
               size="lg"
@@ -1025,6 +1081,35 @@ export function MobileSettingsPage({
               {offlineCount} waiting
             </span>
           </div>
+        </Card>
+
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                Integrations &amp; Keychain
+              </p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                BYOK API keys are stored strictly in Desktop OS keychain
+              </p>
+            </div>
+            <Badge tone="neutral">
+              {byokData
+                ? `${byokData.providers.filter((p) => p.enabled).length} active`
+                : 'Desktop'}
+            </Badge>
+          </div>
+          <Button
+            variant="secondary"
+            size="lg"
+            icon="sell"
+            fullWidth
+            disabled={!isOnline}
+            onClick={() => setGenreAliasOpen(true)}
+          >
+            Manage Genre Aliases
+          </Button>
+          <GenreAliasModal open={genreAliasOpen} onClose={() => setGenreAliasOpen(false)} />
         </Card>
       </div>
     );
@@ -1111,7 +1196,7 @@ export function MobileSettingsPage({
               <span className="pd-body-sm block font-semibold text-[var(--pd-ink-1)]">
                 Accent Swatch
               </span>
-              <div className="grid grid-cols-6 gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
                 {CURATED_ACCENT_SWATCHES.map((sw) => {
                   const selected = accentSwatch === sw.id;
                   return (
@@ -1121,7 +1206,7 @@ export function MobileSettingsPage({
                       aria-label={sw.label}
                       aria-pressed={selected}
                       onClick={() => setAccentSwatch(sw.id)}
-                      className="pd-press flex h-11 w-full items-center justify-center rounded-full"
+                      className="pd-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full"
                     >
                       <span
                         style={{
@@ -1192,12 +1277,191 @@ export function MobileSettingsPage({
 
           <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-2">
             <ToggleRow
+              title="OLED Contrast Boost"
+              description="Pure #000000 black surfaces in Dark mode"
+              icon="contrast"
+              checked={contrastBoost}
+              onChange={setContrastBoost}
+              className="!px-1.5"
+            />
+            <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
+            <ToggleRow
               title="Reduce Motion"
               description="Collapse spring animations to quick fades"
               icon="animation"
               checked={reduceMotion}
               onChange={setReduceMotion}
               className="!px-1.5"
+            />
+          </div>
+        </Card>
+
+        {/* Typography, Live Preview & Font Scale */}
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
+          <div>
+            <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+              Typography &amp; Scale
+            </p>
+            <p className="pd-caption text-[var(--pd-ink-2)]">
+              Curated bundled fonts updating live across Crate
+            </p>
+          </div>
+
+          <AppearancePreviewCard
+            displayFont={displayFont}
+            uiFont={uiFont}
+            fontScale={fontScale}
+            contrastBoost={contrastBoost}
+            compact
+          />
+
+          <div className="space-y-2">
+            <span className="pd-caption block font-semibold text-[var(--pd-ink-2)]">
+              Display Font
+            </span>
+            <div className="space-y-1.5">
+              {DISPLAY_FONT_PRESETS.map((preset) => {
+                const active = displayFont === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDisplayFont(preset.id)}
+                    style={{
+                      borderRadius: 'var(--r-md)',
+                      border: active
+                        ? '1px solid var(--pd-accent)'
+                        : '1px solid var(--pd-hairline)',
+                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                    }}
+                    className="pd-press flex min-h-[46px] w-full items-center justify-between gap-2 px-3 py-2 text-left"
+                  >
+                    <div className="min-w-0">
+                      <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                        {preset.label}
+                      </p>
+                      <p className="pd-caption text-[var(--pd-ink-2)]">{preset.tagline}</p>
+                    </div>
+                    {active && (
+                      <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="pd-caption block font-semibold text-[var(--pd-ink-2)]">UI Font</span>
+            <div className="space-y-1.5">
+              {UI_FONT_PRESETS.map((preset) => {
+                const active = uiFont === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setUiFont(preset.id)}
+                    style={{
+                      borderRadius: 'var(--r-md)',
+                      border: active
+                        ? '1px solid var(--pd-accent)'
+                        : '1px solid var(--pd-hairline)',
+                      backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-2)',
+                    }}
+                    className="pd-press flex min-h-[46px] w-full items-center justify-between gap-2 px-3 py-2 text-left"
+                  >
+                    <div className="min-w-0">
+                      <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
+                        {preset.label}
+                      </p>
+                      <p className="pd-caption text-[var(--pd-ink-2)]">{preset.tagline}</p>
+                    </div>
+                    {active && (
+                      <Icon name="check" size={18} className="shrink-0 text-[var(--pd-accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-3 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Font Scale</span>
+              <div className="flex items-center gap-2">
+                <Badge tone={fontScale !== 1 ? 'accent' : 'neutral'}>
+                  {Math.round(fontScale * 100)}%
+                </Badge>
+                {fontScale !== 1 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    style={{ minHeight: '44px', height: '44px' }}
+                    onClick={() => setFontScale(1)}
+                  >
+                    Reset
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className="flex min-h-[44px] items-center gap-3 px-1">
+              <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">85%</span>
+              <Slider
+                aria-label="Font Scale"
+                min={FONT_SCALE_MIN}
+                max={FONT_SCALE_MAX}
+                step={0.05}
+                value={fontScale}
+                onChange={setFontScale}
+                style={{ minHeight: '44px' }}
+                className="flex-1"
+              />
+              <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">125%</span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Mobile Bandwidth & Notifications */}
+        <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
+          <div className="space-y-2.5">
+            <div>
+              <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Live Covers</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Bandwidth policy for looping artwork on mobile
+              </p>
+            </div>
+            <Segmented<MobileLiveCoversPolicy>
+              size="lg"
+              fullWidth
+              value={mobileLiveCoversPolicy}
+              onChange={setMobileLiveCoversPolicy}
+              options={[
+                { value: 'wifi', label: 'Wi-Fi Only' },
+                { value: 'always', label: 'Always' },
+                { value: 'never', label: 'Never' },
+              ]}
+            />
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-2.5 pt-3.5">
+            <div>
+              <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Notifications</p>
+              <p className="pd-caption text-[var(--pd-ink-2)]">
+                Control download and import alerts
+              </p>
+            </div>
+            <Segmented<NotificationLevel>
+              size="lg"
+              fullWidth
+              value={notificationLevel}
+              onChange={setNotificationLevel}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'errors', label: 'Errors Only' },
+                { value: 'silent', label: 'Silent' },
+              ]}
             />
           </div>
         </Card>
@@ -1380,7 +1644,26 @@ export function MobileSettingsPage({
   if (section === 'audio') {
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" radius="xl" padding="md">
+        <Card
+          surface="surface-1"
+          radius="xl"
+          padding="md"
+          style={
+            incognitoListening
+              ? { boxShadow: 'inset 0 0 0 1px rgba(148, 163, 184, 0.36)' }
+              : undefined
+          }
+          className="space-y-1"
+        >
+          <ToggleRow
+            title="Incognito Listening"
+            description="Pause scrobbling and Stats recording quietly"
+            icon="visibility_off"
+            checked={incognitoListening}
+            onChange={setIncognitoListening}
+            className="!px-1.5"
+          />
+          <div className="mx-1.5 h-px bg-[var(--pd-hairline)]" />
           <ToggleRow
             title="Studio Telemetry"
             description="Show inline bit depth, kHz, and transfer speeds"
@@ -1517,7 +1800,18 @@ export function MobileSettingsPage({
           </a>
         )}
 
-        <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-3">
+        <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-2.5 pt-3">
+          <Button
+            variant="secondary"
+            size="lg"
+            icon="content_copy"
+            fullWidth
+            disabled={!isOnline}
+            loading={copyDiagnosticsMut.isPending}
+            onClick={() => copyDiagnosticsMut.mutate()}
+          >
+            Copy Diagnostic Report
+          </Button>
           <Button
             variant="secondary"
             size="lg"

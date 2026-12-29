@@ -1453,6 +1453,33 @@ html[data-pd-reduce-motion="true"] .pd-range:hover::-moz-range-thumb,
   transform: none !important;
 }
 
+@keyframes pd-incognito-pulse {
+  0%,
+  100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.pd-incognito-pulse {
+  animation: pd-incognito-pulse 2.6s ease-in-out infinite;
+}
+
+html[data-pd-reduce-motion="true"] .pd-incognito-pulse,
+.pd1-root[data-pd-reduce-motion="true"] .pd-incognito-pulse {
+  animation: none !important;
+  opacity: 0.92 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pd-incognito-pulse {
+    animation: none !important;
+    opacity: 0.92 !important;
+  }
+}
+
 /* Suppress Chromium/Android WebView default grey play button placeholder on muted inline videos */
 video::-webkit-media-controls,
 video::-webkit-media-controls-start-playback-button,

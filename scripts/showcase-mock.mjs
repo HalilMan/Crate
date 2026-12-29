@@ -3970,7 +3970,7 @@ let settings = {
   remote_public_url: 'https://crate.example.com',
   remote_access_enabled: true,
   custom_titlebar: false,
-  app_icon: 'default',
+  app_icon: 'icon1',
   live_media_local_enabled: true,
   live_media_apple_enabled: false,
   live_media_ytdlp_enabled: false,
@@ -4157,6 +4157,27 @@ let remotePlayerState = {
   server_now_ms: nowMs(),
   mobile_connected: true,
 };
+
+// Mutable BYOK provider state (strictly demo hints, zero personal keys)
+const BYOK_DISPLAY_NAMES = {
+  fanart_tv: 'Fanart.tv',
+  lastfm: 'Last.fm',
+  genius: 'Genius',
+  listenbrainz: 'ListenBrainz',
+};
+const byokState = {
+  fanart_tv: { provider: 'fanart_tv', enabled: false, has_key: false, masked_hint: null },
+  lastfm: { provider: 'lastfm', enabled: false, has_key: false, masked_hint: null },
+  genius: { provider: 'genius', enabled: false, has_key: false, masked_hint: null },
+  listenbrainz: { provider: 'listenbrainz', enabled: false, has_key: false, masked_hint: null },
+};
+
+function redactShowcaseKey(rawKey) {
+  const s = String(rawKey || '').trim();
+  if (!s) return null;
+  const tail = s.length >= 4 ? s.slice(-4) : s;
+  return `••••${tail}`;
+}
 
 // Catalog helper builders
 function toCatalogAlbumResult(key) {
@@ -5794,6 +5815,174 @@ const server = http.createServer(async (req, res) => {
     remotePlayerState.updated_at = nowMs();
     remotePlayerState.server_now_ms = nowMs();
     return sendJson(req, res, 200, { ok: true, state: remotePlayerState });
+  }
+
+  // OS-Native BYOK Integrations (Demo / Showcase Mock — zero personal keys)
+  if (path === '/api/v1/integrations/byok' && req.method === 'GET') {
+    return sendJson(req, res, 200, {
+      providers: Object.values(byokState),
+    });
+  }
+  m = path.match(/^\/api\/v1\/integrations\/byok\/([^/]+)\/test$/);
+  if (m && req.method === 'POST') {
+    const provider = decodeURIComponent(m[1]);
+    if (!byokState[provider]) {
+      return sendJson(req, res, 400, { error: 'unsupported_provider' });
+    }
+    const body = await readJsonBody(req);
+    const rawKey = typeof body?.api_key === 'string' ? body.api_key.trim() : '';
+    const hasEffectiveKey = rawKey.length >= 4 || byokState[provider].has_key;
+    const label = BYOK_DISPLAY_NAMES[provider] || provider;
+    if (!hasEffectiveKey) {
+      return sendJson(req, res, 200, {
+        ok: false,
+        message: `Enter a valid ${label} key (at least 4 characters) to test connection.`,
+      });
+    }
+    return sendJson(req, res, 200, {
+      ok: true,
+      message: `${label} connection verified (showcase mock).`,
+    });
+  }
+  m = path.match(/^\/api\/v1\/integrations\/byok\/([^/]+)$/);
+  if (m && req.method === 'POST') {
+    const provider = decodeURIComponent(m[1]);
+    const entry = byokState[provider];
+    if (!entry) {
+      return sendJson(req, res, 400, { error: 'unsupported_provider' });
+    }
+    const body = await readJsonBody(req);
+    if (typeof body?.enabled === 'boolean') {
+      entry.enabled = body.enabled;
+    }
+    if (typeof body?.api_key === 'string' && body.api_key.trim().length > 0) {
+      entry.has_key = true;
+      entry.masked_hint = redactShowcaseKey(body.api_key);
+    }
+    return sendJson(req, res, 200, entry);
+  }
+  if (m && req.method === 'DELETE') {
+    const provider = decodeURIComponent(m[1]);
+    const entry = byokState[provider];
+    if (!entry) {
+      return sendJson(req, res, 400, { error: 'unsupported_provider' });
+    }
+    entry.enabled = false;
+    entry.has_key = false;
+    entry.masked_hint = null;
+    return sendJson(req, res, 200, entry);
+  }
+
+  // System Diagnostics, Onboarding Auto-Detect, Backup Export/Restore & Folder Picker (Zero Personal Data)
+  if (path === '/api/v1/system/diagnostics' && req.method === 'GET') {
+    const activeByok = Object.values(byokState)
+      .filter((p) => p.enabled)
+      .map((p) => p.provider);
+    const data = {
+      generated_at: new Date().toISOString(),
+      os: 'windows',
+      arch: 'x86_64',
+      crate_version: SHOWCASE_VERSION,
+      rust_version: '1.86.0',
+      tauri_version: '2.3.1',
+      tray_backend: 'windows-tray',
+      db: {
+        file_size_bytes: 18_432_000,
+        journal_mode: 'wal',
+        wal_mode: true,
+      },
+      library: {
+        artists: localArtists.length,
+        albums: localAlbums.length,
+        tracks: localTracks.length,
+        corrupted_count: 0,
+        suspect_count: 1,
+      },
+      soulseek: {
+        port: settings.listen_port || 50300,
+        upnp_ok: Boolean(settings.upnp_enabled),
+        share_health_label: 'Open & Sharing',
+      },
+      byok_enabled_providers: activeByok,
+    };
+    const markdown = [
+      '# Crate Diagnostic Report',
+      '',
+      `- **Generated (UTC):** ${data.generated_at}`,
+      `- **Crate Version:** ${data.crate_version}`,
+      `- **Platform:** ${data.os} (${data.arch})`,
+      `- **Paths:** \`<USER_MUSIC_DIR>\` · \`<APP_DATA_DIR>\``,
+      '',
+      '## Database',
+      `- **Size:** 17.58 MiB (${data.db.file_size_bytes} bytes)`,
+      `- **Journal Mode:** ${data.db.journal_mode} (WAL active: ${data.db.wal_mode})`,
+      '',
+      '## Library Totals',
+      `- **Artists:** ${data.library.artists}`,
+      `- **Albums:** ${data.library.albums}`,
+      `- **Tracks:** ${data.library.tracks}`,
+      `- **Corrupted:** ${data.library.corrupted_count}`,
+      `- **Suspect:** ${data.library.suspect_count}`,
+      '',
+      '## Soulseek',
+      `- **Listen Port:** ${data.soulseek.port}`,
+      `- **UPnP Mapped:** ${data.soulseek.upnp_ok}`,
+      `- **Share Health:** ${data.soulseek.share_health_label}`,
+      '',
+      '## Enabled BYOK Providers (Names Only)',
+      `- **Active:** ${activeByok.length > 0 ? activeByok.join(', ') : 'none'}`,
+      '',
+    ].join('\n');
+    return sendJson(req, res, 200, { markdown, data });
+  }
+
+  if (path === '/api/v1/system/onboarding-detect' && req.method === 'GET') {
+    return sendJson(req, res, 200, {
+      detected_music_dir: LIBRARY_ROOT,
+      detected_track_count: localTracks.length,
+      track_count_capped: false,
+      noctis_detected: true,
+      soulseek_port_ok: true,
+      upnp_ok: Boolean(settings.upnp_enabled),
+    });
+  }
+
+  if (path === '/api/v1/system/backup/export' && req.method === 'POST') {
+    const manifest = JSON.stringify(
+      {
+        schema_version: 1,
+        crate_version: SHOWCASE_VERSION,
+        exported_at: new Date().toISOString(),
+        tables: ['config', 'genre_aliases', 'play_events'],
+      },
+      null,
+      2,
+    );
+    const payload = Buffer.from(manifest, 'utf8');
+    res.writeHead(200, {
+      ...corsHeaders(req),
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': 'attachment; filename="crate-backup-showcase.cratebak"',
+      'Content-Length': String(payload.length),
+    });
+    return res.end(payload);
+  }
+
+  if (path === '/api/v1/system/backup/restore' && req.method === 'POST') {
+    req.resume();
+    return sendJson(req, res, 200, {
+      ok: true,
+      restored_tables: ['config', 'genre_aliases', 'play_events'],
+      requires_restart: true,
+    });
+  }
+
+  if (path === '/api/v1/system/pick-folder' && req.method === 'POST') {
+    return sendJson(req, res, 200, { path: LIBRARY_ROOT });
+  }
+
+  if (path === '/api/v1/system/cleanup-staging' && req.method === 'POST') {
+    return sendJson(req, res, 200, { removed_files: 0, freed_bytes: 0 });
   }
 
   // Fallback for minor UI helper endpoints

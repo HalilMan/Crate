@@ -16,6 +16,7 @@ export type SettingsTab =
   | 'sidebar'
   | 'library'
   | 'downloads'
+  | 'integrations'
   | 'soulseek'
   | 'remote'
   | 'audio'
@@ -215,7 +216,7 @@ interface PersistedUiPrefs {
 
 const STORAGE_KEY = 'crate.ui.prefs.v1';
 
-const DEFAULT_PREFS: PersistedUiPrefs = {
+export const DEFAULT_PREFS: PersistedUiPrefs = {
   theme: 'obsidian',
   uiDensity: 'comfortable',
   uiZoom: 100,
@@ -725,6 +726,8 @@ interface UiPrefsStore extends PersistedUiPrefs {
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   commandPaletteOpen: boolean;
+  shortcutsModalOpen: boolean;
+  wizardReplayOpen: boolean;
   tourOpen: boolean;
   tourStep: number;
   whatsNewOpen: boolean;
@@ -754,6 +757,7 @@ interface UiPrefsStore extends PersistedUiPrefs {
   toggleIncognitoListening: () => void;
   setMobileLiveCoversPolicy: (policy: MobileLiveCoversPolicy) => void;
   setNotificationLevel: (level: NotificationLevel) => void;
+  resetAppearancePrefs: () => void;
   setDynamicColorSeed: (seedHex: string | null, source?: 'playing' | 'view') => void;
   setStudioTelemetry: (val: boolean) => void;
   toggleStudioTelemetry: () => void;
@@ -800,6 +804,11 @@ interface UiPrefsStore extends PersistedUiPrefs {
   openCommandPalette: () => void;
   closeCommandPalette: () => void;
   toggleCommandPalette: () => void;
+  openShortcutsModal: () => void;
+  closeShortcutsModal: () => void;
+  toggleShortcutsModal: () => void;
+  openWizardReplay: () => void;
+  closeWizardReplay: () => void;
   startTour: (step?: number) => void;
   closeTour: () => void;
   setTourStep: (step: number) => void;
@@ -884,6 +893,8 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   settingsOpen: false,
   settingsTab: 'appearance',
   commandPaletteOpen: false,
+  shortcutsModalOpen: false,
+  wizardReplayOpen: false,
   tourOpen: false,
   tourStep: 0,
   whatsNewOpen: false,
@@ -926,6 +937,25 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
   setMobileLiveCoversPolicy: (mobileLiveCoversPolicy) =>
     persistUpdate(set, get, { mobileLiveCoversPolicy }),
   setNotificationLevel: (notificationLevel) => persistUpdate(set, get, { notificationLevel }),
+  resetAppearancePrefs: () =>
+    persistUpdate(set, get, {
+      theme: DEFAULT_PREFS.theme,
+      dynamicColorMode: DEFAULT_PREFS.dynamicColorMode,
+      accentSwatch: DEFAULT_PREFS.accentSwatch,
+      displayFont: DEFAULT_PREFS.displayFont,
+      uiFont: DEFAULT_PREFS.uiFont,
+      fontScale: DEFAULT_PREFS.fontScale,
+      contrastBoost: DEFAULT_PREFS.contrastBoost,
+      uiZoom: DEFAULT_PREFS.uiZoom,
+      cardSize: DEFAULT_PREFS.cardSize,
+      defaultShelfView: DEFAULT_PREFS.defaultShelfView,
+      reduceMotion: DEFAULT_PREFS.reduceMotion,
+      liveCoversInPlayer: DEFAULT_PREFS.liveCoversInPlayer,
+      liveCoversOnCards: DEFAULT_PREFS.liveCoversOnCards,
+      animatedArtistBanners: DEFAULT_PREFS.animatedArtistBanners,
+      mobileLiveCoversPolicy: DEFAULT_PREFS.mobileLiveCoversPolicy,
+      notificationLevel: DEFAULT_PREFS.notificationLevel,
+    }),
   setDynamicColorSeed: (seedHex, source = 'playing') => {
     if (source === 'view') {
       viewDynamicSeed = seedHex;
@@ -1077,6 +1107,26 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
       commandPaletteOpen: !s.commandPaletteOpen,
       settingsOpen: false,
     })),
+
+  openShortcutsModal: () =>
+    set({
+      shortcutsModalOpen: true,
+      commandPaletteOpen: false,
+    }),
+  closeShortcutsModal: () => set({ shortcutsModalOpen: false }),
+  toggleShortcutsModal: () =>
+    set((s) => ({
+      shortcutsModalOpen: !s.shortcutsModalOpen,
+      commandPaletteOpen: false,
+    })),
+
+  openWizardReplay: () =>
+    set({
+      wizardReplayOpen: true,
+      settingsOpen: false,
+      commandPaletteOpen: false,
+    }),
+  closeWizardReplay: () => set({ wizardReplayOpen: false }),
 
   startTour: (step = 0) =>
     set({

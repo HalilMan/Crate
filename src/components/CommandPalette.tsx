@@ -12,9 +12,10 @@ import { SearchHighlightText } from './SearchHighlightText';
 
 interface PaletteEntry {
   id: string;
-  section: 'Search' | 'Albums' | 'Artists' | 'Quick Actions';
+  section: 'Search' | 'Albums' | 'Artists' | 'Settings' | 'Quick Actions';
   title: string;
   subtitle: string;
+  keywords?: string[];
   highlightable?: boolean;
   rightBadge?: string;
   thumb?: string | null;
@@ -38,6 +39,9 @@ export function CommandPalette({
     commandPaletteOpen,
     closeCommandPalette,
     openSettings,
+    openShortcutsModal,
+    incognitoListening,
+    toggleIncognitoListening,
     studioTelemetry,
     uiZoom,
     zoomIn,
@@ -242,7 +246,155 @@ export function CommandPalette({
       });
     }
 
+    const settingsJumps: PaletteEntry[] = [
+      {
+        id: 'set-appearance-fonts',
+        section: 'Settings',
+        title: 'Settings · Appearance, Fonts & OLED Contrast',
+        subtitle: 'Display & UI font presets, font scale, theme, dynamic color, OLED boost',
+        keywords: [
+          'font',
+          'fonts',
+          'typography',
+          'cabinet',
+          'clash',
+          'bricolage',
+          'rethink',
+          'aspekta',
+          'oled',
+          'contrast',
+          'scale',
+          'theme',
+          'dark',
+          'light',
+          'paper',
+          'obsidian',
+          'accent',
+          'notification',
+          'live cover',
+        ],
+        rightBadge: 'Appearance',
+        iconName: 'palette',
+        run: () => {
+          closeCommandPalette();
+          openSettings('appearance');
+        },
+      },
+      {
+        id: 'set-integrations-byok',
+        section: 'Settings',
+        title: 'Settings · Integrations, Noctis & BYOK Keys',
+        subtitle: 'Fanart.tv, Last.fm, Genius, ListenBrainz keychain keys & Genre Aliases',
+        keywords: [
+          'key',
+          'keys',
+          'byok',
+          'keychain',
+          'api',
+          'fanart',
+          'lastfm',
+          'last.fm',
+          'genius',
+          'listenbrainz',
+          'noctis',
+          'bridge',
+          'genre',
+          'alias',
+          'integrations',
+        ],
+        rightBadge: 'Integrations',
+        iconName: 'hub',
+        run: () => {
+          closeCommandPalette();
+          openSettings('integrations');
+        },
+      },
+      {
+        id: 'set-downloads-soulseek',
+        section: 'Settings',
+        title: 'Settings · Downloads, Port, UPnP & Shares',
+        subtitle: 'Soulseek connection, listen port, UPnP, excluded shares & peer reputation',
+        keywords: ['port', 'upnp', 'share', 'shares', 'soulseek', 'slskd', 'filename', 'template', 'peer'],
+        rightBadge: 'Soulseek',
+        iconName: 'download',
+        run: () => {
+          closeCommandPalette();
+          openSettings('downloads');
+        },
+      },
+      {
+        id: 'set-audio-incognito',
+        section: 'Settings',
+        title: 'Settings · Audio, Studio & Incognito Listening',
+        subtitle: 'Incognito mode, keyboard shortcuts, 24-bit preference & FFT strictness',
+        keywords: ['incognito', 'private', 'ghost', 'scrobble', 'shortcut', 'shortcuts', 'keyboard', 'audio', 'studio', 'fft', 'hires'],
+        rightBadge: 'Audio',
+        iconName: 'graphic_eq',
+        run: () => {
+          closeCommandPalette();
+          openSettings('audio');
+        },
+      },
+      {
+        id: 'set-about-backup',
+        section: 'Settings',
+        title: 'Settings · Backup (.cratebak) & Diagnostics',
+        subtitle: 'Export/restore portable backup archive, copy sanitized diagnostic report',
+        keywords: ['backup', 'cratebak', 'restore', 'export', 'diagnostic', 'diagnostics', 'report', 'update', 'setup', 'onboarding'],
+        rightBadge: 'About',
+        iconName: 'backup',
+        run: () => {
+          closeCommandPalette();
+          openSettings('updates');
+        },
+      },
+    ];
+
+    if (q) {
+      for (const jump of settingsJumps) {
+        const hay = [jump.title, jump.subtitle, ...(jump.keywords ?? [])].join(' ').toLowerCase();
+        if (hay.includes(q)) {
+          list.push(jump);
+        }
+      }
+    }
+
     const actions: PaletteEntry[] = [
+      {
+        id: 'act-incognito',
+        section: 'Quick Actions',
+        title: incognitoListening ? 'Turn Off Incognito Listening' : 'Enable Incognito Listening',
+        subtitle: incognitoListening
+          ? 'Resume scrobbling and Collector Stats play recording'
+          : 'Pause scrobbling and local Stats play tracking quietly',
+        keywords: ['incognito', 'private', 'ghost', 'scrobble', 'tracking'],
+        rightBadge: incognitoListening ? 'Active' : 'Off',
+        iconName: 'visibility_off',
+        iconTone: incognitoListening ? 'text-slate-400' : undefined,
+        run: () => {
+          toggleIncognitoListening();
+          closeCommandPalette();
+          pushToast({
+            title: incognitoListening ? 'Incognito Listening off' : 'Incognito Listening active',
+            subtitle: incognitoListening
+              ? 'Play tracking and scrobbles resumed'
+              : 'Scrobbling and Stats recording paused',
+          });
+        },
+      },
+      {
+        id: 'act-shortcuts',
+        section: 'Quick Actions',
+        title: 'View Keyboard Shortcuts',
+        subtitle: 'Open Crate shortcut reference overlay',
+        keywords: ['shortcut', 'shortcuts', 'hotkey', 'hotkeys', 'keyboard', 'keys'],
+        rightBadge: '?',
+        iconName: 'keyboard',
+        run: () => {
+          closeCommandPalette();
+          openShortcutsModal();
+        },
+      },
       {
         id: 'act-scan-lib',
         section: 'Quick Actions',
@@ -337,7 +489,8 @@ export function CommandPalette({
     ];
 
     for (const act of actions) {
-      if (!q || act.title.toLowerCase().includes(q) || act.subtitle.toLowerCase().includes(q)) {
+      const hay = [act.title, act.subtitle, ...(act.keywords ?? [])].join(' ').toLowerCase();
+      if (!q || hay.includes(q)) {
         list.push(act);
       }
     }
@@ -348,6 +501,7 @@ export function CommandPalette({
     albums,
     artists,
     slskd?.paused_by_user,
+    incognitoListening,
     studioTelemetry,
     uiZoom,
     closeCommandPalette,
@@ -355,6 +509,9 @@ export function CommandPalette({
     onOpenLocalAlbum,
     onOpenLocalArtist,
     openSettings,
+    openShortcutsModal,
+    toggleIncognitoListening,
+    pushToast,
     setDrawerOpen,
     zoomIn,
     zoomOut,

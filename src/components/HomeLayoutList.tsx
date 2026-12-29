@@ -127,7 +127,7 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
                   aria-label={`Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`}
                   style={{ touchAction: 'none' }}
                   className={`flex shrink-0 cursor-grab items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
-                    compact ? 'h-11 w-10' : 'h-9 w-9'
+                    compact ? 'h-11 w-11' : 'h-9 w-9'
                   }`}
                 onPointerDown={(e) => {
                   if (e.pointerType === 'mouse' && e.button !== 0) return;

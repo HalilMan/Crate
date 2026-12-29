@@ -6,6 +6,7 @@ import { CandidatePickerModal, useCandidatePickerStore } from './components/Cand
 import { CommandPalette } from './components/CommandPalette';
 import { NowPlayingPage } from './pages/NowPlayingPage';
 import { FirstRunWizardModal } from './components/FirstRunWizardModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import {
   MasteringCertificateModal,
   useCertificateModalStore,
@@ -261,6 +262,7 @@ function parseHashToView(rawHash: string): ViewState {
       'sidebar',
       'library',
       'downloads',
+      'integrations',
       'soulseek',
       'remote',
       'audio',
@@ -493,6 +495,7 @@ function Shell() {
     openWhatsNew,
     toggleCommandPalette,
     openCommandPalette,
+    toggleShortcutsModal,
     zoomIn,
     zoomOut,
     resetZoom,
@@ -648,6 +651,13 @@ function Shell() {
     closeSettings();
     pushView({ tab: 'settings', section: settingsTab });
   }, [settingsOpen, settingsTab, closeSettings, pushView]);
+
+  // Sync direct hash navigation (`#/settings/<section>`) into the Settings store tab
+  useEffect(() => {
+    if (view.tab === 'settings' && view.section && view.section !== settingsTab) {
+      setSettingsTab(view.section);
+    }
+  }, [view, settingsTab, setSettingsTab]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -811,6 +821,11 @@ function Shell() {
           ui.closeCommandPalette();
           return;
         }
+        if (ui.shortcutsModalOpen) {
+          e.preventDefault();
+          ui.closeShortcutsModal();
+          return;
+        }
         const picker = useCandidatePickerStore.getState();
         if (picker.job) {
           e.preventDefault();
@@ -835,6 +850,12 @@ function Shell() {
       if (e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         toggleStudioTelemetry();
+        return;
+      }
+
+      if (e.key === '?') {
+        e.preventDefault();
+        toggleShortcutsModal();
         return;
       }
 
@@ -879,6 +900,7 @@ function Shell() {
     openSettingsPage,
     toggleCommandPalette,
     openCommandPalette,
+    toggleShortcutsModal,
     zoomIn,
     zoomOut,
     resetZoom,
@@ -1441,6 +1463,7 @@ function Shell() {
       <CandidatePickerModal />
       <MasteringCertificateModal />
       <FirstRunWizardModal />
+      <KeyboardShortcutsModal />
       <WhatsNewModal />
       <QuickTourOverlay />
       <CommandPalette
