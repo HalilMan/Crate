@@ -7,9 +7,15 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 use regex::Regex;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
+
+thread_local! {
+    static NUCLEO_MATCHER: RefCell<(Matcher, Vec<char>)> =
+        RefCell::new((Matcher::new(Config::DEFAULT), Vec::with_capacity(128)));
+}
 
 fn noise_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -35,24 +41,76 @@ pub fn transliterate_latin(s: &str) -> String {
     out
 }
 
+fn may_contain_noise_marker(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'(' || b == b'[' {
+            return true;
+        }
+        if (b == b'f' || b == b'F') && i > 0 && bytes[i - 1].is_ascii_whitespace() {
+            if let Some(&next) = bytes.get(i + 1) {
+                if matches!(next, b'e' | b'E' | b't' | b'T') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn normalize_title(s: &str) -> String {
-    let stripped = noise_regex().replace_all(s, " ");
-    let translit = transliterate_latin(&stripped);
+    let stripped_cow = if may_contain_noise_marker(s) {
+        noise_regex().replace_all(s, " ")
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    };
+    let stripped = stripped_cow.as_ref();
+
+    // Fast path for pure-ASCII strings: no Latin transliteration or NFKD decomposition needed.
+    if stripped.is_ascii() {
+        let mut out = String::with_capacity(stripped.len());
+        let mut prev_space = true;
+        for b in stripped.bytes() {
+            if b.is_ascii_alphanumeric() {
+                out.push(b.to_ascii_lowercase() as char);
+                prev_space = false;
+            } else if b.is_ascii_whitespace() || matches!(b, b'-' | b'_' | b'&') {
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            }
+        }
+        if out.ends_with(' ') {
+            out.pop();
+        }
+        return out;
+    }
+
+    let translit = transliterate_latin(stripped);
     let nfkd: String = translit
         .nfkd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
         .collect();
     let mut out = String::with_capacity(nfkd.len());
+    let mut prev_space = true;
     for ch in nfkd.chars() {
         if ch.is_alphanumeric() {
             for lc in ch.to_lowercase() {
                 out.push(lc);
             }
+            prev_space = false;
         } else if ch.is_whitespace() || ch == '-' || ch == '_' || ch == '&' {
-            out.push(' ');
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
 }
 
 pub fn fuzzy_similarity(a: &str, b: &str) -> f64 {
@@ -62,25 +120,26 @@ pub fn fuzzy_similarity(a: &str, b: &str) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
-    let mut matcher = Matcher::new(Config::DEFAULT);
-    let pat = Pattern::parse(a, CaseMatching::Ignore, Normalization::Smart);
-    let mut buf = Vec::new();
-    let hay = Utf32Str::new(b, &mut buf);
-    if let Some(score) = pat.score(hay, &mut matcher) {
-        let max_len = a.len().max(b.len()) as f64;
-        (score as f64 / (max_len * 24.0)).min(1.0)
-    } else {
+    NUCLEO_MATCHER.with(|cell| {
+        let (matcher, buf) = &mut *cell.borrow_mut();
+        let pat = Pattern::parse(a, CaseMatching::Ignore, Normalization::Smart);
+        buf.clear();
+        let hay = Utf32Str::new(b, buf);
+        if let Some(score) = pat.score(hay, matcher) {
+            let max_len = a.len().max(b.len()) as f64;
+            return (score as f64 / (max_len * 24.0)).min(1.0);
+        }
         // symmetric check
         let pat2 = Pattern::parse(b, CaseMatching::Ignore, Normalization::Smart);
-        let mut buf2 = Vec::new();
-        let hay2 = Utf32Str::new(a, &mut buf2);
-        if let Some(score) = pat2.score(hay2, &mut matcher) {
+        buf.clear();
+        let hay2 = Utf32Str::new(a, buf);
+        if let Some(score) = pat2.score(hay2, matcher) {
             let max_len = a.len().max(b.len()) as f64;
             (score as f64 / (max_len * 24.0)).min(1.0)
         } else {
             0.0
         }
-    }
+    })
 }
 
 fn paren_bracket_regex() -> &'static Regex {

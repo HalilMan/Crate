@@ -318,20 +318,33 @@ pub fn delete_local_entity_fts(conn: &Connection, entity_type: &str, entity_id: 
 }
 
 fn ensure_fts_populated_if_needed(conn: &Connection) {
-    let fts_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM library_search_fts", [], |r| r.get(0))
-        .unwrap_or(0);
-    if fts_count > 0 {
+    // O(1) existence probe instead of full FTS5 table scan on every search.
+    let has_fts: bool = conn
+        .query_row("SELECT 1 FROM library_search_fts LIMIT 1", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .is_ok();
+    if has_fts {
         return;
     }
-    let has_rows: i64 = conn
+    let has_rows: bool = conn
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM local_artists) + (SELECT COUNT(*) FROM local_albums) + (SELECT COUNT(*) FROM local_tracks)",
+            "SELECT 1 FROM local_artists LIMIT 1",
             [],
-            |r| r.get(0),
+            |r| r.get::<_, i64>(0),
         )
-        .unwrap_or(0);
-    if has_rows > 0 {
+        .is_ok()
+        || conn
+            .query_row("SELECT 1 FROM local_albums LIMIT 1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .is_ok()
+        || conn
+            .query_row("SELECT 1 FROM local_tracks LIMIT 1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .is_ok();
+    if has_rows {
         let _ = rebuild_library_search_fts(conn);
     }
 }

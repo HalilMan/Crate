@@ -32,7 +32,6 @@ pub struct ScanProgressEvent {
 struct ExtractedTrack {
     artist_folder: String,
     album_folder_path: String,
-    album_folder_name: String,
     file_path: String,
     filename: String,
     mtime: i64,
@@ -203,7 +202,6 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
     Some(ExtractedTrack {
         artist_folder,
         album_folder_path,
-        album_folder_name,
         file_path: path.to_string_lossy().to_string(),
         filename,
         mtime,

@@ -241,7 +241,6 @@ pub(crate) fn apply_app_icon(app: &tauri::AppHandle, variant: &str) {
     }
     if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
         if let Ok(img) = tauri::image::Image::from_bytes(app_icon_tray_bytes(variant)) {
-            let _ = tray.set_icon_as_template(false);
             if let Err(err) = tray.set_icon(Some(img)) {
                 tracing::warn!("Failed to update tray icon: {}", err);
             }
@@ -397,20 +396,21 @@ fn main() {
                         .clone()
                 });
 
-            let mut tray_builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
+            let tray_builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
                 .icon(icon)
-                .icon_as_template(false)
                 .tooltip("Crate (Running)")
                 .menu(&menu)
                 .show_menu_on_left_click(cfg!(target_os = "linux"));
 
             #[cfg(target_os = "linux")]
-            {
+            let tray_builder = {
                 let tray_dir = config::app_data_dir().join("tray");
                 if std::fs::create_dir_all(&tray_dir).is_ok() {
-                    tray_builder = tray_builder.temp_dir_path(tray_dir);
+                    tray_builder.temp_dir_path(tray_dir)
+                } else {
+                    tray_builder
                 }
-            }
+            };
 
             tray_builder
                 .on_menu_event(move |app_handle, event| match event.id.as_ref() {

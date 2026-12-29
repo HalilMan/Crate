@@ -73,6 +73,7 @@ struct MbArtistSearch {
 #[derive(Debug, Clone, Deserialize)]
 pub struct MbArtist {
     pub id: String,
+    #[allow(dead_code)]
     pub name: String,
 }
 
@@ -84,12 +85,14 @@ struct MbReleaseGroupList {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MbReleaseGroup {
+    #[allow(dead_code)]
     pub id: String,
     pub title: String,
     #[serde(rename = "primary-type")]
     pub primary_type: Option<String>,
     #[serde(rename = "secondary-types", default)]
     pub secondary_types: Vec<String>,
+    #[allow(dead_code)]
     #[serde(rename = "first-release-date")]
     pub first_release_date: Option<String>,
 }

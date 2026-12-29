@@ -96,6 +96,7 @@ pub fn play_event_weight(duration_ms: i64, track_duration_ms: Option<i64>, sourc
     source_weight * completion
 }
 
+#[cfg(test)]
 pub fn record_play_event(
     conn: &Connection,
     input: &PlayEventInput,

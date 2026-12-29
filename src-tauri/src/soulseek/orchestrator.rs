@@ -27,7 +27,6 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{broadcast, watch, Mutex, Notify, OwnedMutexGuard, Semaphore};
 
-pub const MAX_CONCURRENT_TRANSFERS: usize = 3;
 pub const MAX_CONCURRENT_ALBUM_BATCHES: usize = 2;
 
 pub const ABSOLUTE_TRANSFER_CAP_SECS: u64 = 15 * 60;

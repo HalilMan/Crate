@@ -128,6 +128,7 @@ impl ItunesClient {
         self.guard.has_soft_budget()
     }
 
+    #[allow(dead_code)]
     pub async fn search_albums(&self, q: &str) -> Result<Vec<ItunesItem>> {
         self.guard.acquire().await;
         self.search_albums_without_guard(q).await
@@ -262,6 +263,7 @@ pub struct ItunesItem {
     pub collection_name: Option<String>,
     pub collection_type: Option<String>,
     pub collection_view_url: Option<String>,
+    #[allow(dead_code)]
     pub primary_genre_name: Option<String>,
     pub track_name: Option<String>,
     pub artwork_url100: Option<String>,
@@ -283,6 +285,7 @@ pub fn upscale_itunes_artwork_600(url: Option<&str>) -> Option<String> {
     url.map(|u| u.replace("100x100bb", "600x600bb"))
 }
 
+#[cfg(test)]
 pub fn parse_itunes_artist_lookup(json_body: &str) -> Result<(Option<ItunesItem>, Vec<ItunesItem>)> {
     let parsed: ItunesResponse = serde_json::from_str(json_body)?;
     let mut artist: Option<ItunesItem> = None;

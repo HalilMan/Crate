@@ -3,7 +3,7 @@ pub mod provider_map;
 pub mod telemetry;
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,7 @@ const SCHEMA_SQL: &str = include_str!("schema.sql");
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
 }
 
 fn run_migrations(conn: &Connection) -> Result<()> {
@@ -118,11 +119,31 @@ impl Database {
         conn.execute_batch(SCHEMA_SQL)
             .context("initialize SQLite schema")?;
         run_migrations(&conn).context("apply SQLite migrations")?;
+        let writer = Arc::new(Mutex::new(conn));
+        // Open a dedicated read-only WAL connection so interactive search/cache reads
+        // never block behind background scans or cache writes.
+        let reader = match Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) {
+            Ok(rc) => {
+                let _ = rc.execute_batch(
+                    "PRAGMA busy_timeout = 5000;
+                     PRAGMA mmap_size = 268435456;
+                     PRAGMA cache_size = -64000;
+                     PRAGMA query_only = ON;",
+                );
+                Arc::new(Mutex::new(rc))
+            }
+            Err(_) => Arc::clone(&writer),
+        };
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
+            conn: writer,
+            read_conn: reader,
         })
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(
@@ -133,8 +154,10 @@ impl Database {
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
         run_migrations(&conn)?;
+        let shared = Arc::new(Mutex::new(conn));
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
+            conn: Arc::clone(&shared),
+            read_conn: shared,
         })
     }
 
@@ -149,6 +172,17 @@ impl Database {
         f(&mut guard)
     }
 
+    pub fn with_read_conn<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&mut Connection) -> Result<T>,
+    {
+        let mut guard = self
+            .read_conn
+            .lock()
+            .map_err(|_| anyhow::anyhow!("read database mutex poisoned"))?;
+        f(&mut guard)
+    }
+
     pub async fn run<F, T>(&self, f: F) -> Result<T>
     where
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
@@ -158,6 +192,19 @@ impl Database {
         tokio::task::spawn_blocking(move || db.with_conn(f))
             .await
             .context("blocking DB task panicked")?
+    }
+
+    /// Runs a read-only SQLite closure on the dedicated WAL reader connection so
+    /// interactive queries never stall behind background write transactions.
+    pub async fn run_read<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.with_read_conn(f))
+            .await
+            .context("blocking read DB task panicked")?
     }
 }
 

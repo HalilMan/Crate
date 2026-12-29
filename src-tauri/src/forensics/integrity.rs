@@ -26,6 +26,7 @@ use symphonia::core::probe::Hint;
 pub struct DecodedAudio {
     pub codec: String,
     pub sample_rate: u32,
+    #[allow(dead_code)]
     pub channels: usize,
     pub bit_depth: Option<u32>,
     /// Mono-mixed samples normalized in [-1.0, 1.0] for FFT spectral analysis

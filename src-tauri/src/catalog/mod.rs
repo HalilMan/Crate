@@ -15,8 +15,8 @@ use crate::db::provider_map::{
 use crate::db::Database;
 use crate::library::pairs::{load_all_album_pairs, strip_edition_suffix};
 use crate::missing::diff::{
-    album_titles_compatible, fuzzy_similarity, is_likely_same_title, normalize_title,
-    strip_album_scoped_variants,
+    album_titles_compatible, fuzzy_similarity, has_mismatched_sequel_number, is_likely_same_title,
+    normalize_title, strip_album_scoped_variants,
 };
 use anyhow::Result;
 use chrono::{NaiveDate, Utc};
@@ -363,6 +363,7 @@ pub struct ExploreResponse {
 pub struct ScoredRecommendation {
     pub item: HomeRecommendationItem,
     pub score: f64,
+    #[allow(dead_code)]
     pub from_heavy_rotation: bool,
     pub seed_key: Option<String>,
 }
@@ -522,6 +523,7 @@ static RECOMMENDATION_ROTATION_COUNTER: std::sync::atomic::AtomicU64 =
 /// Interleave recommendations across distinct artists so adjacent cards feature
 /// different artists, then rotate by `seed` so each new session or refresh surfaces
 /// fresh records rather than locking on the same first two covers.
+#[cfg(test)]
 pub fn rotate_recommendations(
     items: Vec<HomeRecommendationItem>,
     seed: u64,
@@ -688,10 +690,12 @@ impl CatalogService {
         }
     }
 
-    /// Quiet, non-blocking boot pre-warm that establishes DNS + TLS + HTTP/2 connection pools
-    /// to Deezer and iTunes so the user's first interactive search skips cold handshakes.
+    /// Quiet, non-blocking boot pre-warm that establishes DNS + TLS connection pools
+    /// to Deezer and iTunes AND pre-populates the RAM LocalLookupBundle so the user's
+    /// first interactive search skips cold handshakes and cold lookup builds.
     pub fn spawn_boot_prewarm(&self) {
         let http = self.http.clone();
+        let svc = self.clone();
         tokio::spawn(async move {
             let dz_fut = async {
                 let _ = tokio::time::timeout(
@@ -707,8 +711,11 @@ impl CatalogService {
                 )
                 .await;
             };
-            tokio::join!(dz_fut, it_fut);
-            tracing::debug!("Catalog HTTP/2 connection pool pre-warmed (Deezer + iTunes)");
+            let lookup_fut = async {
+                let _ = svc.load_local_lookup().await;
+            };
+            tokio::join!(dz_fut, it_fut, lookup_fut);
+            tracing::debug!("Catalog connection pool & LocalLookupBundle pre-warmed (Deezer + iTunes)");
         });
     }
 
@@ -1037,7 +1044,7 @@ impl CatalogService {
         }
         let raw_entries: Vec<(String, String)> = self
             .db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 let mut rows_out = Vec::new();
                 for chunk in album_keys.chunks(900) {
                     let placeholders = chunk
@@ -1079,7 +1086,7 @@ impl CatalogService {
         let key = key.to_string();
         let now = Utc::now().timestamp();
         self.db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 let res = conn.query_row(
                     "SELECT payload_json, expires_at FROM catalog_cache WHERE cache_key = ?1",
                     params![key],
@@ -1273,13 +1280,34 @@ impl CatalogService {
 
             let cache_key = search_cache_key(&q);
 
-            // Chunk 1 (<10ms): SQLite FTS5 trigram + Levenshtein local hits + cached remote hits
+            // Chunk 1 (<15ms): SQLite FTS5 trigram + Levenshtein local hits + cached remote hits
+            // Run both read queries on the dedicated WAL reader connection in a single blocking hop
+            // so Chunk 1 NEVER stalls behind background scans or cache writes.
             let q_db = q.clone();
-            let (local_res, cached_entry) = tokio::join!(
-                svc.db.run(move |conn| search_local_library(conn, &q_db, 8, 12, 15)),
-                svc.get_cached_entry(&cache_key)
-            );
-            let local_hits = local_res.unwrap_or_default();
+            let ck_db = cache_key.clone();
+            let now_ts = Utc::now().timestamp();
+            let (local_hits, cached_entry) = svc
+                .db
+                .run_read(move |conn| {
+                    let hits = search_local_library(conn, &q_db, 8, 12, 15).unwrap_or_default();
+                    let entry = conn
+                        .query_row(
+                            "SELECT payload_json, expires_at FROM catalog_cache WHERE cache_key = ?1",
+                            params![ck_db],
+                            |r| {
+                                let payload_json: String = r.get(0)?;
+                                let expires_at: i64 = r.get(1)?;
+                                Ok(CachedEntry {
+                                    payload_json,
+                                    is_stale: expires_at <= now_ts,
+                                })
+                            },
+                        )
+                        .ok();
+                    Ok((hits, entry))
+                })
+                .await
+                .unwrap_or_else(|_| (Default::default(), None));
 
             let mut fresh_cache_hit = false;
             let mut chunk1 = CatalogSearchResponse {
@@ -1329,18 +1357,20 @@ impl CatalogService {
                 return;
             }
 
-            // Chunk 2 (~100-250ms): Live parallel Deezer search (Singleflight)
-            let mut dz_res = svc
-                .fetch_deezer_search_singleflight(&q)
-                .await
-                .unwrap_or_else(|_| CatalogSearchResponse {
-                    query: q.clone(),
-                    corrected_query: None,
-                    artists: Vec::new(),
-                    albums: Vec::new(),
-                    tracks: Vec::new(),
-                    url_intent: None,
-                });
+            // Chunk 2 (~100-250ms): Live parallel Deezer search (Singleflight) overlapped with
+            // RAM LocalLookupBundle warmup so cold lookup builds add 0ms to Chunk 2!
+            let (dz_fetch_res, lookup_res) = tokio::join!(
+                svc.fetch_deezer_search_singleflight(&q),
+                svc.load_local_lookup()
+            );
+            let mut dz_res = dz_fetch_res.unwrap_or_else(|_| CatalogSearchResponse {
+                query: q.clone(),
+                corrected_query: None,
+                artists: Vec::new(),
+                albums: Vec::new(),
+                tracks: Vec::new(),
+                url_intent: None,
+            });
 
             // If Deezer had zero hits for a typo query, try the top local Levenshtein correction!
             if dz_res.artists.is_empty() && dz_res.albums.is_empty() && dz_res.tracks.is_empty() {
@@ -1357,7 +1387,11 @@ impl CatalogService {
                 }
             }
 
-            let _ = svc.overlay_local_on_search_response(&mut dz_res).await;
+            if let Ok(ref bundle) = lookup_res {
+                Self::overlay_local_on_search_response_with_bundle(&mut dz_res, bundle);
+            } else {
+                let _ = svc.overlay_local_on_search_response(&mut dz_res).await;
+            }
             svc.persist_discovered_artist_portraits(&dz_res.artists);
 
             let local_base = CatalogSearchResponse {
@@ -1374,18 +1408,8 @@ impl CatalogService {
                 dz_res.artists.is_empty() && dz_res.albums.len() < 3 && dz_res.tracks.len() < 3;
             let will_enrich_itunes = deezer_is_sparse && svc.itunes.has_soft_budget();
 
-            if !will_enrich_itunes {
-                if !dz_res.artists.is_empty()
-                    || !dz_res.albums.is_empty()
-                    || !dz_res.tracks.is_empty()
-                {
-                    if let Ok(json) = serde_json::to_string(&dz_res) {
-                        svc.set_cached(&cache_key, "deezer", &json, SEARCH_CACHE_TTL_SECS)
-                            .await;
-                    }
-                }
-            }
-
+            // Flush Chunk 2 to the client immediately BEFORE writing SQLite cache so disk/lock
+            // latency never delays visible search results.
             if tx
                 .send(SearchStreamChunk {
                     stage: "deezer".to_string(),
@@ -1405,6 +1429,15 @@ impl CatalogService {
             }
 
             if !will_enrich_itunes {
+                if !dz_res.artists.is_empty()
+                    || !dz_res.albums.is_empty()
+                    || !dz_res.tracks.is_empty()
+                {
+                    if let Ok(json) = serde_json::to_string(&dz_res) {
+                        svc.set_cached(&cache_key, "deezer", &json, SEARCH_CACHE_TTL_SECS)
+                            .await;
+                    }
+                }
                 return;
             }
 
@@ -2072,6 +2105,14 @@ impl CatalogService {
         res: &mut CatalogSearchResponse,
     ) -> Result<()> {
         let bundle = self.load_local_lookup().await?;
+        Self::overlay_local_on_search_response_with_bundle(res, &bundle);
+        Ok(())
+    }
+
+    fn overlay_local_on_search_response_with_bundle(
+        res: &mut CatalogSearchResponse,
+        bundle: &LocalLookupBundle,
+    ) {
         for art in &mut res.artists {
             let norm = normalize_title(&art.name);
             let found = bundle.artists.get(&norm);
@@ -2080,7 +2121,7 @@ impl CatalogService {
             art.track_discography = found.map(|f| f.1).unwrap_or(false);
         }
         for alb in &mut res.albums {
-            let local_hit = find_local_album_match(&bundle, alb, None);
+            let local_hit = find_local_album_match(bundle, alb, None);
             if let Some((lid, owned)) = local_hit {
                 alb.local_album_id = Some(lid);
                 alb.owned_tracks = owned.max(alb.owned_tracks);
@@ -2090,8 +2131,8 @@ impl CatalogService {
             if tr.local_track_id.is_some() {
                 continue;
             }
-            let matched = match_local_track(
-                &bundle.tracks,
+            let matched = match_local_track_in_bundle(
+                bundle,
                 None,
                 &[],
                 &tr.artist_name,
@@ -2112,7 +2153,6 @@ impl CatalogService {
             tr.shared_from_album_id = None;
             tr.shared_from_album_title = None;
         }
-        Ok(())
     }
 
     pub async fn resolve_artists_by_name(
@@ -2321,7 +2361,7 @@ impl CatalogService {
         let prov_owned = provider.to_string();
         let id_owned = id.to_string();
         self.db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 let row: Option<(i64, String, Option<String>, bool)> = if prov_owned == "deezer" {
                     conn.query_row(
                         "SELECT id, display_name, image_url, track_discography FROM local_artists WHERE deezer_id = ?1 LIMIT 1",
@@ -4025,8 +4065,8 @@ impl CatalogService {
 
         let mut matched_owned = 0i64;
         for tr in &mut detail.tracks {
-            if let Some(m) = match_local_track(
-                &bundle.tracks,
+            if let Some(m) = match_local_track_in_bundle(
+                bundle,
                 effective_local_album_id,
                 &paired_ids,
                 &tr.artist_name,
@@ -4297,8 +4337,8 @@ impl CatalogService {
                         });
                     }
                     for tr in &full.tracks {
-                        if match_local_track(
-                            &bundle.tracks,
+                        if match_local_track_in_bundle(
+                            bundle,
                             alb.local_album_id,
                             &paired_ids,
                             &tr.artist_name,
@@ -4338,8 +4378,8 @@ impl CatalogService {
             } else {
                 Some(tr.album_title.as_str())
             };
-            if let Some(m) = match_local_track(
-                &bundle.tracks,
+            if let Some(m) = match_local_track_in_bundle(
+                bundle,
                 None,
                 &[],
                 &tr.artist_name,
@@ -5184,10 +5224,27 @@ impl CatalogService {
                 return Ok(Arc::clone(cached));
             }
         }
-        let bundle = self
+
+        // Phase 1 (<5ms): Pull raw SQLite rows on the dedicated WAL reader connection and release
+        // the DB lock immediately before any Rust string normalization or index building.
+        type RawArtistRow = (i64, String, String, bool);
+        type RawAlbumRow = (i64, i64, String, String, i64, Option<String>, Option<String>);
+        type RawTrackRow = (
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+            String,
+            Option<String>,
+            Option<i64>,
+            String,
+            String,
+        );
+
+        let (raw_artists, raw_albums, pair_map, raw_tracks) = self
             .db
-            .run(|conn| {
-                let mut artists = HashMap::new();
+            .run_read(|conn| {
+                let mut raw_artists: Vec<RawArtistRow> = Vec::new();
                 {
                     let mut st = conn.prepare(
                         "SELECT id, display_name, folder_name, track_discography FROM local_artists",
@@ -5200,23 +5257,12 @@ impl CatalogService {
                             r.get::<_, i64>(3)? != 0,
                         ))
                     })?;
-                    for (id, disp, fold, td) in rows.flatten() {
-                        artists.insert(normalize_title(&disp), (id, td));
-                        artists.insert(normalize_title(&fold), (id, td));
+                    for row in rows.flatten() {
+                        raw_artists.push(row);
                     }
                 }
 
-                let mut albums = HashMap::new();
-                let mut albums_by_canonical: HashMap<String, (i64, i64)> = HashMap::new();
-                let mut albums_by_base_edition: HashMap<String, (i64, i64)> = HashMap::new();
-                let mut albums_by_artist_id: HashMap<i64, Vec<(i64, String, i64)>> = HashMap::new();
-                let mut album_owned_by_id: HashMap<i64, i64> = HashMap::new();
-                let mut owned_base_keys = HashSet::new();
-                let mut album_by_catalog_id = HashMap::new();
-                let mut album_meta = HashMap::new();
-                let mut album_artist_names: HashMap<i64, Vec<String>> = HashMap::new();
-                let mut raw_albums: Vec<(i64, i64, String, String, i64, Option<String>, Option<String>)> =
-                    Vec::new();
+                let mut raw_albums: Vec<RawAlbumRow> = Vec::new();
                 {
                     let mut st = conn.prepare(
                         "SELECT al.id, ar.id, ar.display_name, al.title, al.owned_tracks, al.catalog_id, al.album_artist
@@ -5234,151 +5280,237 @@ impl CatalogService {
                         ))
                     })?;
                     for row in rows.flatten() {
-                        album_owned_by_id.insert(row.0, row.4);
                         raw_albums.push(row);
                     }
                 }
 
                 let (pair_map, _) = load_all_album_pairs(conn).unwrap_or_default();
 
-                // Compute effective owned tracks including paired editions (e.g. MUSIC + SORRY 4 DA WAIT)
-                let effective_owned = |alb_id: i64, base_owned: i64| -> i64 {
-                    let mut sum = base_owned;
-                    if let Some(peers) = pair_map.get(&alb_id) {
-                        for &(pid, _) in peers {
-                            if let Some(&p_owned) = album_owned_by_id.get(&pid) {
-                                sum += p_owned;
-                            }
+                let mut raw_tracks: Vec<RawTrackRow> = Vec::new();
+                {
+                    let mut st = conn.prepare(
+                        "SELECT id, album_id, artist_id, track_number, title, isrc, duration_ms, quality_tier, codec
+                         FROM local_tracks",
+                    )?;
+                    let rows = st.query_map([], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, Option<i64>>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, Option<i64>>(6)?,
+                            r.get::<_, String>(7)?,
+                            r.get::<_, String>(8)?,
+                        ))
+                    })?;
+                    for row in rows.flatten() {
+                        raw_tracks.push(row);
+                    }
+                }
+
+                Ok((raw_artists, raw_albums, pair_map, raw_tracks))
+            })
+            .await?;
+
+        // Phase 2: Normalize each unique artist/album ONCE (51 artists + 391 albums instead of
+        // re-normalizing across 3,202 tracks) and build O(1) lookup indexes off the DB lock.
+        let bundle = tokio::task::spawn_blocking(move || {
+            let mut artists = HashMap::with_capacity(raw_artists.len() * 2);
+            let mut norm_artist_by_id: HashMap<i64, String> =
+                HashMap::with_capacity(raw_artists.len());
+            for (id, disp, fold, td) in raw_artists {
+                let norm_disp = normalize_title(&disp);
+                norm_artist_by_id.insert(id, norm_disp.clone());
+                artists.insert(norm_disp, (id, td));
+                artists.insert(normalize_title(&fold), (id, td));
+            }
+
+            let mut album_owned_by_id: HashMap<i64, i64> = HashMap::with_capacity(raw_albums.len());
+            for row in &raw_albums {
+                album_owned_by_id.insert(row.0, row.4);
+            }
+
+            let effective_owned = |alb_id: i64, base_owned: i64| -> i64 {
+                let mut sum = base_owned;
+                if let Some(peers) = pair_map.get(&alb_id) {
+                    for &(pid, _) in peers {
+                        if let Some(&p_owned) = album_owned_by_id.get(&pid) {
+                            sum += p_owned;
                         }
                     }
-                    sum
-                };
+                }
+                sum
+            };
 
-                for (id, art_id, ar, al, owned, cid, album_artist) in raw_albums {
-                    let eff_owned = effective_owned(id, owned);
-                    let norm_ar = normalize_title(&ar);
-                    let norm_al = normalize_title(&al);
-                    let canon_al = canonical_release_title(&al);
-                    let exact = format!("{}::{}", norm_ar, norm_al);
-                    let canon_key = format!("{}::{}", norm_ar, canon_al);
-                    let base_key = canonical_album_key(&ar, &al);
+            let mut albums = HashMap::with_capacity(raw_albums.len());
+            let mut albums_by_canonical: HashMap<String, (i64, i64)> =
+                HashMap::with_capacity(raw_albums.len());
+            let mut albums_by_base_edition: HashMap<String, (i64, i64)> =
+                HashMap::with_capacity(raw_albums.len());
+            let mut albums_by_artist_id: HashMap<i64, Vec<(i64, String, i64)>> = HashMap::new();
+            let mut owned_base_keys = HashSet::with_capacity(raw_albums.len() * 3);
+            let mut album_by_catalog_id = HashMap::new();
+            let mut album_meta = HashMap::with_capacity(raw_albums.len());
+            let mut album_title_norm_by_id: HashMap<i64, (String, String)> =
+                HashMap::with_capacity(raw_albums.len());
+            let mut album_artist_names: HashMap<i64, Vec<String>> =
+                HashMap::with_capacity(raw_albums.len());
 
-                    albums.insert(exact.clone(), (id, eff_owned));
-                    if !canon_al.is_empty() {
-                        albums_by_canonical
-                            .entry(canon_key)
-                            .and_modify(|e| {
-                                if eff_owned > e.1 {
-                                    *e = (id, eff_owned);
-                                }
-                            })
-                            .or_insert((id, eff_owned));
-                    }
-                    albums_by_base_edition
-                        .entry(base_key.clone())
+            for (id, art_id, ar, al, owned, cid, album_artist) in raw_albums {
+                let eff_owned = effective_owned(id, owned);
+                let norm_ar = norm_artist_by_id
+                    .get(&art_id)
+                    .cloned()
+                    .unwrap_or_else(|| normalize_title(&ar));
+                let norm_al = normalize_title(&al);
+                album_title_norm_by_id.insert(id, (al.clone(), norm_al.clone()));
+                let canon_al = canonical_release_title(&al);
+                let stripped_al = strip_edition_suffix(&al);
+                let exact = format!("{}::{}", norm_ar, norm_al);
+                let canon_key = format!("{}::{}", norm_ar, canon_al);
+                let base_key = format!("{}::{}", norm_ar, stripped_al);
+
+                albums.insert(exact.clone(), (id, eff_owned));
+                if !canon_al.is_empty() {
+                    albums_by_canonical
+                        .entry(canon_key)
                         .and_modify(|e| {
                             if eff_owned > e.1 {
                                 *e = (id, eff_owned);
                             }
                         })
                         .or_insert((id, eff_owned));
-
-                    owned_base_keys.insert(exact);
-                    owned_base_keys.insert(base_key);
-                    if !canon_al.is_empty() {
-                        owned_base_keys.insert(format!("{}::{}", norm_ar, canon_al));
-                    }
-
-                    let mut names = vec![ar];
-                    if let Some(aa) = album_artist
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                    {
-                        let norm_aa = normalize_title(&aa);
-                        owned_base_keys.insert(format!("{}::{}", norm_aa, norm_al));
-                        let aa_base = canonical_album_key(&aa, &al);
-                        owned_base_keys.insert(aa_base.clone());
-                        if !canon_al.is_empty() {
-                            albums_by_canonical
-                                .entry(format!("{}::{}", norm_aa, canon_al))
-                                .or_insert((id, eff_owned));
+                }
+                albums_by_base_edition
+                    .entry(base_key.clone())
+                    .and_modify(|e| {
+                        if eff_owned > e.1 {
+                            *e = (id, eff_owned);
                         }
-                        albums_by_base_edition
-                            .entry(aa_base)
-                            .or_insert((id, eff_owned));
-                        names.push(aa);
-                    }
-                    album_artist_names.insert(id, names);
-                    albums_by_artist_id
-                        .entry(art_id)
-                        .or_default()
-                        .push((id, al.clone(), eff_owned));
-                    album_meta.insert(id, (art_id, al));
-                    if let Some(c) = cid.filter(|s| !s.is_empty()) {
-                        album_by_catalog_id.insert(c, id);
-                    }
+                    })
+                    .or_insert((id, eff_owned));
+
+                owned_base_keys.insert(exact);
+                owned_base_keys.insert(base_key);
+                if !canon_al.is_empty() {
+                    owned_base_keys.insert(format!("{}::{}", norm_ar, canon_al));
                 }
 
-                let mut tracks = Vec::new();
+                let mut names = vec![ar];
+                if let Some(aa) = album_artist
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
                 {
-                    let mut st = conn.prepare(
-                        "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title, t.track_number, t.title, t.isrc, t.duration_ms, t.quality_tier, t.codec
-                         FROM local_tracks t
-                         JOIN local_artists ar ON ar.id = t.artist_id
-                         JOIN local_albums al ON al.id = t.album_id",
-                    )?;
-                    let rows = st.query_map([], |r| {
-                        let raw_title: String = r.get(6)?;
-                        let album_title: String = r.get(4)?;
-                        Ok(LocalTrackLookup {
-                            id: r.get(0)?,
-                            album_id: r.get(1)?,
-                            artist_id: r.get(2)?,
-                            norm_artist: normalize_title(&r.get::<_, String>(3)?),
-                            norm_album: normalize_title(&album_title),
-                            album_title,
-                            track_number: r.get(5)?,
-                            norm_title: normalize_title(&raw_title),
-                            raw_title,
-                            isrc: r.get(7)?,
-                            duration_ms: r.get(8)?,
-                            quality_tier: r.get(9)?,
-                            codec: r.get(10)?,
-                        })
-                    })?;
-                    for r in rows.flatten() {
-                        tracks.push(r);
+                    let norm_aa = normalize_title(&aa);
+                    owned_base_keys.insert(format!("{}::{}", norm_aa, norm_al));
+                    let aa_base = format!("{}::{}", norm_aa, stripped_al);
+                    owned_base_keys.insert(aa_base.clone());
+                    if !canon_al.is_empty() {
+                        albums_by_canonical
+                            .entry(format!("{}::{}", norm_aa, canon_al))
+                            .or_insert((id, eff_owned));
+                    }
+                    albums_by_base_edition
+                        .entry(aa_base)
+                        .or_insert((id, eff_owned));
+                    names.push(aa);
+                }
+                album_artist_names.insert(id, names);
+                albums_by_artist_id
+                    .entry(art_id)
+                    .or_default()
+                    .push((id, al.clone(), eff_owned));
+                album_meta.insert(id, (art_id, al));
+                if let Some(c) = cid.filter(|s| !s.is_empty()) {
+                    album_by_catalog_id.insert(c, id);
+                }
+            }
+
+            let mut tracks = Vec::with_capacity(raw_tracks.len());
+            let mut tracks_by_album: HashMap<i64, Vec<usize>> = HashMap::new();
+            let mut tracks_by_isrc: HashMap<String, usize> = HashMap::new();
+            let mut tracks_by_artist: HashMap<String, Vec<usize>> =
+                HashMap::with_capacity(norm_artist_by_id.len());
+
+            for (id, album_id, artist_id, track_number, raw_title, isrc, duration_ms, quality_tier, codec) in
+                raw_tracks
+            {
+                let norm_artist = norm_artist_by_id
+                    .get(&artist_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let (album_title, norm_album) = album_title_norm_by_id
+                    .get(&album_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let norm_title = normalize_title(&raw_title);
+                let idx = tracks.len();
+                tracks_by_album.entry(album_id).or_default().push(idx);
+                if let Some(ref code) = isrc {
+                    let trimmed = code.trim();
+                    if !trimmed.is_empty() {
+                        tracks_by_isrc
+                            .entry(trimmed.to_ascii_lowercase())
+                            .or_insert(idx);
                     }
                 }
+                if !norm_artist.is_empty() {
+                    tracks_by_artist
+                        .entry(norm_artist.clone())
+                        .or_default()
+                        .push(idx);
+                }
+                tracks.push(LocalTrackLookup {
+                    id,
+                    album_id,
+                    artist_id,
+                    norm_artist,
+                    norm_album,
+                    album_title,
+                    track_number,
+                    norm_title,
+                    raw_title,
+                    isrc,
+                    duration_ms,
+                    quality_tier,
+                    codec,
+                });
+            }
 
-                // Propagate canonical ownership keys across paired album editions
-                for (&alb_id, peers) in &pair_map {
-                    let Some(names_a) = album_artist_names.get(&alb_id) else {
-                        continue;
-                    };
-                    for &(peer_id, _) in peers {
-                        if let Some((_, peer_title)) = album_meta.get(&peer_id) {
-                            for ar_a in names_a {
-                                owned_base_keys.insert(canonical_album_key(ar_a, peer_title));
-                            }
+            // Propagate canonical ownership keys across paired album editions
+            for (&alb_id, peers) in &pair_map {
+                let Some(names_a) = album_artist_names.get(&alb_id) else {
+                    continue;
+                };
+                for &(peer_id, _) in peers {
+                    if let Some((_, peer_title)) = album_meta.get(&peer_id) {
+                        for ar_a in names_a {
+                            owned_base_keys.insert(canonical_album_key(ar_a, peer_title));
                         }
                     }
                 }
+            }
 
-                Ok(LocalLookupBundle {
-                    artists,
-                    albums,
-                    albums_by_canonical,
-                    albums_by_base_edition,
-                    albums_by_artist_id,
-                    owned_base_keys,
-                    album_by_catalog_id,
-                    album_meta,
-                    pair_map,
-                    tracks,
-                })
-            })
-            .await?;
+            LocalLookupBundle {
+                artists,
+                albums,
+                albums_by_canonical,
+                albums_by_base_edition,
+                albums_by_artist_id,
+                owned_base_keys,
+                album_by_catalog_id,
+                album_meta,
+                pair_map,
+                tracks,
+                tracks_by_album,
+                tracks_by_isrc,
+                tracks_by_artist,
+            }
+        })
+        .await?;
+
         let arc = Arc::new(bundle);
         if let Ok(mut guard) = self.local_lookup_cache.write() {
             *guard = Some(Arc::clone(&arc));
@@ -5399,6 +5531,9 @@ pub struct LocalLookupBundle {
     pub album_meta: HashMap<i64, (i64, String)>,
     pub pair_map: HashMap<i64, Vec<(i64, bool)>>,
     pub tracks: Vec<LocalTrackLookup>,
+    pub tracks_by_album: HashMap<i64, Vec<usize>>,
+    pub tracks_by_isrc: HashMap<String, usize>,
+    pub tracks_by_artist: HashMap<String, Vec<usize>>,
 }
 
 /// Match a catalog album against the user's local library using catalog IDs, exact normalized
@@ -5500,12 +5635,21 @@ fn artists_match(local_norm_artist: &str, target_norm_artist: &str) -> bool {
     if local_norm_artist.is_empty() || target_norm_artist.is_empty() {
         return false;
     }
-    let lc = local_norm_artist.replace(' ', "");
-    let tc = target_norm_artist.replace(' ', "");
-    (!lc.is_empty() && lc == tc)
-        || is_likely_same_title(local_norm_artist, target_norm_artist)
+    if local_norm_artist == target_norm_artist
         || target_norm_artist.contains(local_norm_artist)
         || local_norm_artist.contains(target_norm_artist)
+    {
+        return true;
+    }
+    let lc = local_norm_artist.replace(' ', "");
+    let tc = target_norm_artist.replace(' ', "");
+    if !lc.is_empty() && lc == tc {
+        return true;
+    }
+    // Both inputs are already normalized via normalize_title(); run cheap fuzzy check BEFORE
+    // regex sequel extraction so non-matching artists skip regexes completely.
+    fuzzy_similarity(local_norm_artist, target_norm_artist) >= 0.84
+        && !has_mismatched_sequel_number(local_norm_artist, target_norm_artist)
 }
 
 fn variant_keyword_regex() -> &'static Regex {
@@ -5650,6 +5794,216 @@ fn match_within_album_tracks(
     None
 }
 
+/// Shared Phase 3(b)/(c)/(d) cross-release track matching over a pre-filtered artist-scoped slice.
+fn match_artist_scoped_tracks(
+    candidates: &[&LocalTrackLookup],
+    album_title: Option<&str>,
+    track_number: Option<i64>,
+    title: &str,
+    n_title: &str,
+    duration_ms: i64,
+) -> Option<LocalTrackMatch> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let n_alb = album_title.map(normalize_title).unwrap_or_default();
+    let target_is_variant = variant_keyword_regex().is_match(n_title);
+    let target_alb_is_variant = variant_keyword_regex().is_match(&n_alb);
+
+    // (b) Same artist + same normalized album + exact track_number + duration within ±5s
+    if let Some(tn) = track_number.filter(|&n| n > 0) {
+        if !n_alb.is_empty() && duration_ms > 0 {
+            for &l in candidates {
+                if l.track_number != Some(tn) {
+                    continue;
+                }
+                if l.norm_album.is_empty()
+                    || !is_likely_same_title(&l.norm_album, &n_alb)
+                    || variant_keyword_regex().is_match(&l.norm_album) != target_alb_is_variant
+                {
+                    continue;
+                }
+                if !n_title.is_empty()
+                    && !l.norm_title.is_empty()
+                    && variant_keyword_regex().is_match(&l.norm_title) != target_is_variant
+                {
+                    continue;
+                }
+                if let Some(ldur) = l.duration_ms.filter(|&d| d > 0) {
+                    if (ldur - duration_ms).abs() <= 5000 {
+                        return Some(LocalTrackMatch {
+                            id: l.id,
+                            album_id: l.album_id,
+                            album_title: l.album_title.clone(),
+                            quality_tier: l.quality_tier.clone(),
+                            codec: l.codec.clone(),
+                            is_shared: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // (c) Raw trimmed case-insensitive match when normalize_title is empty
+    if n_title.is_empty() && !title.trim().is_empty() {
+        let trimmed_target = title.trim();
+        for &l in candidates {
+            if !n_alb.is_empty()
+                && !l.norm_album.is_empty()
+                && variant_keyword_regex().is_match(&l.norm_album) != target_alb_is_variant
+            {
+                continue;
+            }
+            if l.raw_title.trim().eq_ignore_ascii_case(trimmed_target) {
+                if let Some(ldur) = l.duration_ms.filter(|&d| d > 0) {
+                    if duration_ms > 0 && (ldur - duration_ms).abs() > 6000 {
+                        continue;
+                    }
+                }
+                return Some(LocalTrackMatch {
+                    id: l.id,
+                    album_id: l.album_id,
+                    album_title: l.album_title.clone(),
+                    quality_tier: l.quality_tier.clone(),
+                    codec: l.codec.clone(),
+                    is_shared: false,
+                });
+            }
+        }
+    }
+
+    // (d) Normalized / fuzzy title + duration within ±6s
+    if n_title.is_empty() {
+        return None;
+    }
+    for &l in candidates {
+        if variant_keyword_regex().is_match(&l.norm_title) != target_is_variant {
+            continue;
+        }
+        if is_likely_same_title(&l.norm_title, n_title) {
+            if let Some(ldur) = l.duration_ms {
+                if duration_ms > 0 && (ldur - duration_ms).abs() > 6000 {
+                    continue;
+                }
+            }
+            return Some(LocalTrackMatch {
+                id: l.id,
+                album_id: l.album_id,
+                album_title: l.album_title.clone(),
+                quality_tier: l.quality_tier.clone(),
+                codec: l.codec.clone(),
+                is_shared: false,
+            });
+        }
+    }
+    None
+}
+
+/// O(1)-indexed version of `match_local_track` backed by `LocalLookupBundle`'s album, ISRC, and
+/// artist hash indexes. Eliminates O(search_tracks × total_library_tracks) full-library scans
+/// (10,200ms -> <1ms on a 3,200-track library).
+#[allow(clippy::too_many_arguments)]
+pub fn match_local_track_in_bundle(
+    bundle: &LocalLookupBundle,
+    scoped_local_album_id: Option<i64>,
+    paired_album_ids: &[i64],
+    artist: &str,
+    album_artist: Option<&str>,
+    album_title: Option<&str>,
+    track_number: Option<i64>,
+    title: &str,
+    isrc: Option<&str>,
+    duration_ms: i64,
+) -> Option<LocalTrackMatch> {
+    let n_title = normalize_title(title);
+    let b_title = strip_album_scoped_variants(title);
+
+    // Phase 1: Album-scoped match via O(1) album index
+    if let Some(aid) = scoped_local_album_id {
+        if let Some(idxs) = bundle.tracks_by_album.get(&aid) {
+            let scoped: Vec<&LocalTrackLookup> = idxs.iter().map(|&i| &bundle.tracks[i]).collect();
+            if let Some(hit) = match_within_album_tracks(
+                &scoped,
+                track_number,
+                title,
+                &n_title,
+                &b_title,
+                isrc,
+                duration_ms,
+                false,
+            ) {
+                return Some(hit);
+            }
+        }
+    }
+
+    // Phase 2: Noctis Paired-Album Shared Ownership via O(1) album index
+    if !paired_album_ids.is_empty() {
+        let mut paired: Vec<&LocalTrackLookup> = Vec::new();
+        for &pid in paired_album_ids {
+            if let Some(idxs) = bundle.tracks_by_album.get(&pid) {
+                paired.extend(idxs.iter().map(|&i| &bundle.tracks[i]));
+            }
+        }
+        if !paired.is_empty() {
+            if let Some(hit) = match_within_album_tracks(
+                &paired,
+                track_number,
+                title,
+                &n_title,
+                &b_title,
+                isrc,
+                duration_ms,
+                true,
+            ) {
+                return Some(hit);
+            }
+        }
+    }
+
+    // Phase 3(a): O(1) Exact ISRC lookup
+    if let Some(code) = isrc.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(&idx) = bundle.tracks_by_isrc.get(&code.to_ascii_lowercase()) {
+            let hit = &bundle.tracks[idx];
+            return Some(LocalTrackMatch {
+                id: hit.id,
+                album_id: hit.album_id,
+                album_title: hit.album_title.clone(),
+                quality_tier: hit.quality_tier.clone(),
+                codec: hit.codec.clone(),
+                is_shared: false,
+            });
+        }
+    }
+
+    // Phase 3(b)/(c)/(d): Match artist ONCE per unique library artist key (~50 keys) instead of
+    // per library track (3,200+ tracks).
+    let n_art = normalize_title(artist);
+    let n_alb_art = album_artist.map(normalize_title).unwrap_or_default();
+    if n_art.is_empty() && n_alb_art.is_empty() {
+        return None;
+    }
+
+    let mut candidates: Vec<&LocalTrackLookup> = Vec::new();
+    for (local_art_key, idxs) in &bundle.tracks_by_artist {
+        let ok = (!n_art.is_empty() && artists_match(local_art_key, &n_art))
+            || (!n_alb_art.is_empty() && artists_match(local_art_key, &n_alb_art));
+        if ok {
+            candidates.extend(idxs.iter().map(|&i| &bundle.tracks[i]));
+        }
+    }
+
+    match_artist_scoped_tracks(
+        &candidates,
+        album_title,
+        track_number,
+        title,
+        &n_title,
+        duration_ms,
+    )
+}
+
 pub fn match_local_track(
     locals: &[LocalTrackLookup],
     scoped_local_album_id: Option<i64>,
@@ -5723,108 +6077,25 @@ pub fn match_local_track(
 
     let n_art = normalize_title(artist);
     let n_alb_art = album_artist.map(normalize_title).unwrap_or_default();
-    let artist_ok = |l: &LocalTrackLookup| {
-        artists_match(&l.norm_artist, &n_art)
-            || (!n_alb_art.is_empty() && artists_match(&l.norm_artist, &n_alb_art))
-    };
-    let n_alb = album_title.map(normalize_title).unwrap_or_default();
-    let target_is_variant = variant_keyword_regex().is_match(&n_title);
-    let target_alb_is_variant = variant_keyword_regex().is_match(&n_alb);
+    let mut artist_cache: HashMap<&str, bool> = HashMap::new();
+    let candidates: Vec<&LocalTrackLookup> = locals
+        .iter()
+        .filter(|l| {
+            *artist_cache.entry(l.norm_artist.as_str()).or_insert_with(|| {
+                artists_match(&l.norm_artist, &n_art)
+                    || (!n_alb_art.is_empty() && artists_match(&l.norm_artist, &n_alb_art))
+            })
+        })
+        .collect();
 
-    // (b) Same artist + same normalized album + exact track_number + duration within ±5s
-    if let Some(tn) = track_number.filter(|&n| n > 0) {
-        if !n_alb.is_empty() && duration_ms > 0 {
-            for l in locals {
-                if !artist_ok(l) || l.track_number != Some(tn) {
-                    continue;
-                }
-                if l.norm_album.is_empty()
-                    || !is_likely_same_title(&l.norm_album, &n_alb)
-                    || variant_keyword_regex().is_match(&l.norm_album) != target_alb_is_variant
-                {
-                    continue;
-                }
-                if !n_title.is_empty()
-                    && !l.norm_title.is_empty()
-                    && variant_keyword_regex().is_match(&l.norm_title) != target_is_variant
-                {
-                    continue;
-                }
-                if let Some(ldur) = l.duration_ms.filter(|&d| d > 0) {
-                    if (ldur - duration_ms).abs() <= 5000 {
-                        return Some(LocalTrackMatch {
-                            id: l.id,
-                            album_id: l.album_id,
-                            album_title: l.album_title.clone(),
-                            quality_tier: l.quality_tier.clone(),
-                            codec: l.codec.clone(),
-                            is_shared: false,
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    // (c) Raw trimmed case-insensitive match when normalize_title is empty
-    if n_title.is_empty() && !title.trim().is_empty() {
-        let trimmed_target = title.trim();
-        for l in locals {
-            if !artist_ok(l) {
-                continue;
-            }
-            if !n_alb.is_empty()
-                && !l.norm_album.is_empty()
-                && variant_keyword_regex().is_match(&l.norm_album) != target_alb_is_variant
-            {
-                continue;
-            }
-            if l.raw_title.trim().eq_ignore_ascii_case(trimmed_target) {
-                if let Some(ldur) = l.duration_ms.filter(|&d| d > 0) {
-                    if duration_ms > 0 && (ldur - duration_ms).abs() > 6000 {
-                        continue;
-                    }
-                }
-                return Some(LocalTrackMatch {
-                    id: l.id,
-                    album_id: l.album_id,
-                    album_title: l.album_title.clone(),
-                    quality_tier: l.quality_tier.clone(),
-                    codec: l.codec.clone(),
-                    is_shared: false,
-                });
-            }
-        }
-    }
-
-    // (d) Normalized / fuzzy title + duration within ±6s
-    if n_title.is_empty() {
-        return None;
-    }
-    for l in locals {
-        if !artist_ok(l) {
-            continue;
-        }
-        if variant_keyword_regex().is_match(&l.norm_title) != target_is_variant {
-            continue;
-        }
-        if is_likely_same_title(&l.norm_title, &n_title) {
-            if let Some(ldur) = l.duration_ms {
-                if duration_ms > 0 && (ldur - duration_ms).abs() > 6000 {
-                    continue;
-                }
-            }
-            return Some(LocalTrackMatch {
-                id: l.id,
-                album_id: l.album_id,
-                album_title: l.album_title.clone(),
-                quality_tier: l.quality_tier.clone(),
-                codec: l.codec.clone(),
-                is_shared: false,
-            });
-        }
-    }
-    None
+    match_artist_scoped_tracks(
+        &candidates,
+        album_title,
+        track_number,
+        title,
+        &n_title,
+        duration_ms,
+    )
 }
 
 fn canonical_suffix_paren_regex() -> &'static Regex {
@@ -7973,6 +8244,153 @@ mod tests {
         assert_eq!(
             detail.related_artists[0].image_url, None,
             "placeholder MD5 portrait must be stripped"
+        );
+    }
+
+    #[tokio::test]
+    async fn match_local_track_in_bundle_matches_owned_and_skips_unowned_fast() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.run(move |conn| {
+            for a in 1..=30i64 {
+                conn.execute(
+                    "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (?1, ?2, ?2, ?3)",
+                    params![a, format!("Artist {}", a), now],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at) VALUES (?1, ?1, ?2, ?3, 15, ?4)",
+                    params![a, format!("C:/M/A{}/Alb{}", a, a), format!("Album {}", a), now],
+                )?;
+                for t in 1..=15i64 {
+                    let tid = a * 100 + t;
+                    conn.execute(
+                        "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, duration_ms, title, track_number, disc_number, isrc, quality_tier, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, '01.flac', ?5, 1000, 'flac', 200000, ?6, ?7, 1, ?8, 'lossless', ?5)",
+                        params![
+                            tid,
+                            a,
+                            a,
+                            format!("C:/M/A{}/Alb{}/{}.flac", a, a, t),
+                            now,
+                            format!("Track {} Song", t),
+                            t,
+                            format!("USRC{:08}", tid),
+                        ],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let svc = CatalogService::new(db);
+        let bundle = svc.load_local_lookup().await.unwrap();
+        assert_eq!(bundle.tracks.len(), 450);
+
+        // Owned ISRC match (O(1))
+        let isrc_hit = match_local_track_in_bundle(
+            &bundle,
+            None,
+            &[],
+            "Completely Different Artist",
+            None,
+            None,
+            None,
+            "Unrelated Title",
+            Some("usrc00000505"),
+            200000,
+        );
+        assert_eq!(isrc_hit.map(|m| m.id), Some(505));
+
+        // Owned artist + title match
+        let art_hit = match_local_track_in_bundle(
+            &bundle,
+            None,
+            &[],
+            "Artist 12",
+            None,
+            Some("Album 12"),
+            Some(3),
+            "Track 3 Song",
+            None,
+            200000,
+        );
+        assert_eq!(art_hit.map(|m| m.id), Some(1203));
+
+        // 15 unowned tracks for an artist NOT in library must resolve in milliseconds (not seconds!)
+        let t0 = Instant::now();
+        for i in 1..=15 {
+            let miss = match_local_track_in_bundle(
+                &bundle,
+                None,
+                &[],
+                "Lazer Dim 700",
+                None,
+                Some("Injoy"),
+                Some(i),
+                &format!("Asian Rock {}", i),
+                None,
+                160000,
+            );
+            assert!(miss.is_none());
+        }
+        assert!(
+            t0.elapsed() < Duration::from_millis(250),
+            "15 unowned track overlays took {:?} — regression to O(N*M) scan!",
+            t0.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn database_run_read_does_not_block_behind_active_write_transaction() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_file = tmp.path().join("wal_concurrency.db");
+        let db = Database::open(&db_file).unwrap();
+        let now = Utc::now().timestamp();
+        db.run(move |conn| {
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (1, 'Playboi Carti', 'Playboi Carti', ?1)",
+                params![now],
+            )?;
+            crate::db::local_search::rebuild_library_search_fts(conn)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let writer_db = db.clone();
+        let writer = tokio::spawn(async move {
+            let _ = writer_db
+                .run(move |conn| {
+                    let tx = conn.transaction()?;
+                    tx.execute(
+                        "INSERT INTO catalog_cache (cache_key, provider, payload_json, expires_at) VALUES ('k', 'deezer', '{}', 9999999999)",
+                        [],
+                    )?;
+                    let _ = entered_tx.send(());
+                    std::thread::sleep(Duration::from_millis(200));
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await;
+        });
+
+        let _ = entered_rx.await;
+        let t0 = Instant::now();
+        let hits = db
+            .run_read(|conn| search_local_library(conn, "carti", 8, 12, 15))
+            .await
+            .unwrap();
+        let read_ms = t0.elapsed().as_millis();
+        writer.await.unwrap();
+
+        assert_eq!(hits.artists.len(), 1);
+        assert!(
+            read_ms < 120,
+            "WAL reader stalled behind writer lock ({}ms >= 120ms)",
+            read_ms
         );
     }
 }

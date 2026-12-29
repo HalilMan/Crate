@@ -720,6 +720,7 @@ fn extract_balanced_json_objects_after_key<'a>(text: &'a str, key: &str) -> Vec<
     out
 }
 
+#[cfg(test)]
 pub fn extract_apple_media_urls_from_html(html: &str) -> AppleHtmlMediaUrls {
     extract_apple_media_urls_from_html_for_kind(html, "album")
 }
@@ -935,6 +936,7 @@ pub fn rank_hls_variants<'a>(variants: &'a [HlsVariant], kind: &str) -> Vec<&'a 
     eligible
 }
 
+#[cfg(test)]
 pub fn select_best_hls_variant<'a>(
     variants: &'a [HlsVariant],
     kind: &str,
@@ -2153,6 +2155,7 @@ async fn fetch_ytdlp_backdrop(
 
 /// Resolve remote live media (Apple Music Animated Artwork, then optional `yt-dlp`),
 /// checking local cache and negative-cache markers first so misses never stall playback.
+#[cfg(test)]
 pub async fn resolve_remote_media(
     cache_root: &Path,
     cfg: &AppConfig,
@@ -2163,6 +2166,7 @@ pub async fn resolve_remote_media(
     resolve_remote_media_with_hint(cache_root, cfg, kind, artist, album_or_title, None).await
 }
 
+#[cfg(test)]
 pub async fn resolve_remote_media_with_hint(
     cache_root: &Path,
     cfg: &AppConfig,

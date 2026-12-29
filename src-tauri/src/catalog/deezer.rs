@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use futures_util::future::join_all;
 use governor::{Quota, RateLimiter};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -127,35 +128,59 @@ impl DeezerClient {
         }
 
         if (expected_total > 0 && albums.len() < expected_total) || has_next {
-            for _ in 1..MAX_PAGES {
-                if !has_next && (expected_total == 0 || albums.len() >= expected_total) {
-                    break;
+            let page_step = offset.max(1);
+            if expected_total > offset {
+                let mut offsets = Vec::new();
+                let mut next_off = offset;
+                while next_off < expected_total && offsets.len() + 1 < MAX_PAGES {
+                    offsets.push(next_off);
+                    next_off += page_step;
                 }
-                let page = match self.artist_albums_page(id, offset, PAGE_LIMIT).await {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::warn!(artist_id = %id, offset, error = %e, "deezer artist albums pagination failed");
+                let page_futs = offsets
+                    .into_iter()
+                    .map(|off| self.artist_albums_page(id, off, PAGE_LIMIT));
+                for res in join_all(page_futs).await {
+                    match res {
+                        Ok(page) => {
+                            for alb in page.data {
+                                if seen_ids.insert(alb.id) {
+                                    albums.push(alb);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(artist_id = %id, error = %e, "deezer artist albums pagination failed");
+                        }
+                    }
+                }
+            } else {
+                for _ in 1..MAX_PAGES {
+                    if !has_next {
                         break;
                     }
-                };
-                if page.data.is_empty() {
-                    break;
-                }
-                let page_len = page.data.len();
-                let mut added = 0usize;
-                for alb in page.data {
-                    if seen_ids.insert(alb.id) {
-                        albums.push(alb);
-                        added += 1;
+                    let page = match self.artist_albums_page(id, offset, PAGE_LIMIT).await {
+                        Ok(p) => p,
+                        Err(e) => {
+                            tracing::warn!(artist_id = %id, offset, error = %e, "deezer artist albums pagination failed");
+                            break;
+                        }
+                    };
+                    if page.data.is_empty() {
+                        break;
                     }
-                }
-                offset += page_len;
-                has_next = page.next.is_some();
-                if added == 0 {
-                    break;
-                }
-                if !has_next && expected_total > 0 && albums.len() >= expected_total {
-                    break;
+                    let page_len = page.data.len();
+                    let mut added = 0usize;
+                    for alb in page.data {
+                        if seen_ids.insert(alb.id) {
+                            albums.push(alb);
+                            added += 1;
+                        }
+                    }
+                    offset += page_len;
+                    has_next = page.next.is_some();
+                    if added == 0 {
+                        break;
+                    }
                 }
             }
         }
@@ -345,6 +370,7 @@ pub struct DeezerTrack {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeezerAlbumFull {
+    #[allow(dead_code)]
     pub id: u64,
     pub title: String,
     pub cover_xl: Option<String>,
