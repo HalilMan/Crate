@@ -431,10 +431,11 @@ shares:
   filters:
     - \.ini$
     - \.db$
-global:
-  upload:
-    slots: {upload_slots}
-    speed_limit: {upload_speed_limit}
+transfers:
+  global:
+    upload:
+      slots: {upload_slots}
+      speed_limit: {upload_speed_limit}
 web:
   port: {web_port}
   ip_address: 127.0.0.1
@@ -723,7 +724,7 @@ impl SlskdManager {
             .arg(&yml)
             .arg("--no-logo")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
         #[cfg(windows)]
@@ -754,6 +755,48 @@ impl SlskdManager {
                 #[cfg(windows)]
                 if let Some(ref job) = self.job_object {
                     job.assign_child(&child);
+                }
+                if let Some(stdout) = child.stdout.take() {
+                    let last_error = Arc::clone(&self.last_error);
+                    let paused = Arc::clone(&self.paused_by_user);
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        let reader = std::io::BufReader::new(stdout);
+                        let mut tail = Vec::new();
+                        let mut saw_config_error = false;
+                        for line in reader.lines().map_while(Result::ok) {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let is_error_line = saw_config_error
+                                || trimmed.contains("Invalid configuration")
+                                || trimmed.contains(" ERR]")
+                                || trimmed.contains(" FTL]");
+                            if trimmed.contains("Invalid configuration") {
+                                saw_config_error = true;
+                            }
+                            if is_error_line {
+                                tracing::warn!("[slskd stdout] {}", trimmed);
+                            }
+                            if tail.len() >= 5 {
+                                tail.remove(0);
+                            }
+                            tail.push(trimmed.to_string());
+                        }
+                        if !tail.is_empty() && !*paused.lock().unwrap() {
+                            let mut err_guard = last_error.lock().unwrap();
+                            if err_guard.is_none() || saw_config_error {
+                                let msg = if saw_config_error {
+                                    format!("slskd config error: {}", tail.join(" | "))
+                                } else {
+                                    format!("slskd exited: {}", tail.join(" | "))
+                                };
+                                tracing::warn!("[slskd exit] {}", msg);
+                                *err_guard = Some(msg);
+                            }
+                        }
+                    });
                 }
                 if let Some(stderr) = child.stderr.take() {
                     let last_error = Arc::clone(&self.last_error);
@@ -887,6 +930,7 @@ mod tests {
         assert_eq!(cfg.upload_slots, 3);
         assert_eq!(cfg.upload_speed_limit_kib, 50);
         let yml = render_slskd_yml(&cfg, Path::new("C:\\dl"), Path::new("C:\\inc"));
-        assert!(yml.contains("global:\n  upload:\n    slots: 3\n    speed_limit: 50"));
+        assert!(yml.contains("transfers:\n  global:\n    upload:\n      slots: 3\n      speed_limit: 50"));
+        assert!(!yml.contains("\nglobal:\n"));
     }
 }

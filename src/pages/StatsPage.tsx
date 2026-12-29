@@ -9,6 +9,7 @@ import type {
   BpmHourStat,
   EraDecadeStat,
   ListeningHourBucket,
+  LocalAlbum,
   StatsExportFormat,
   StatsRange,
 } from '../api/types';
@@ -640,11 +641,51 @@ export function StatsPage({
     };
   };
 
-  const resolveAlbumMeta = (id: number | null, title: string, artistName: string) => {
-    const found = id != null ? albumById.get(id) : undefined;
-    const cover = found?.cover_path ? mediaUrl(found.cover_path) : null;
+  const albumByKey = useMemo(() => {
+    const m = new Map<string, LocalAlbum>();
+    for (const a of localAlbums) {
+      const k = `${a.artist_name.trim().toLowerCase()}::${a.title.trim().toLowerCase()}`;
+      if (!m.has(k)) m.set(k, a);
+    }
+    return m;
+  }, [localAlbums]);
+
+  const formatListeningStyle = (raw?: string | null): string => {
+    switch ((raw ?? '').trim().toLowerCase()) {
+      case 'full_album':
+        return 'Full-Album Listener';
+      case 'track_jumper':
+        return 'Track Jumper';
+      case 'balanced':
+        return 'Balanced';
+      case 'insufficient_data':
+      case '':
+        return 'Not enough sessions yet';
+      default:
+        return raw!
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+  };
+
+  const resolveAlbumMeta = (
+    id: number | null,
+    title: string,
+    artistName: string,
+    coverUrl?: string | null,
+  ) => {
+    const found =
+      (id != null ? albumById.get(id) : undefined) ??
+      albumByKey.get(`${artistName.trim().toLowerCase()}::${title.trim().toLowerCase()}`);
+    const resolvedId = found?.id ?? id;
+    const cover =
+      resolvedId != null
+        ? mediaUrl(`/api/v1/artwork/album/${resolvedId}?size=160`)
+        : coverUrl
+          ? mediaUrl(coverUrl)
+          : null;
     return {
-      id: found?.id ?? id,
+      id: resolvedId,
       cover,
       seed: {
         title: found?.title ?? title,
@@ -934,7 +975,7 @@ export function StatsPage({
                                 src={meta.portrait}
                                 alt={item.artist_name}
                                 radius="pill"
-                                fallbackIcon="person"
+                                fallbackIconName="person"
                                 className="aspect-square h-full w-full rounded-full object-cover"
                               />
                             </div>
@@ -967,7 +1008,12 @@ export function StatsPage({
                 ) : (
                   <div>
                     {stats.listening.top_albums.slice(0, 6).map((item, idx) => {
-                      const meta = resolveAlbumMeta(item.album_id, item.album_title, item.artist_name);
+                      const meta = resolveAlbumMeta(
+                        item.album_id,
+                        item.album_title,
+                        item.artist_name,
+                        item.cover_url,
+                      );
                       const clickable = meta.id != null;
                       return (
                         <div key={item.album_key}>
@@ -1025,7 +1071,12 @@ export function StatsPage({
                 ) : (
                   <div>
                     {stats.listening.top_tracks.slice(0, 6).map((item, idx) => {
-                      const meta = resolveAlbumMeta(item.album_id, item.album_title, item.artist_name);
+                      const meta = resolveAlbumMeta(
+                        item.album_id,
+                        item.album_title,
+                        item.artist_name,
+                        item.cover_url,
+                      );
                       const clickable = meta.id != null;
                       return (
                         <div key={`${item.artist_name}-${item.track_title}-${idx}`}>
@@ -1178,7 +1229,7 @@ export function StatsPage({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
-                          Listening Style · {ratio.classification || 'Balanced'}
+                          Listening Style · {formatListeningStyle(ratio.classification)}
                         </span>
                         <span className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
                           {Math.round(ratio.full_album_ratio_pct)}% Full Album ·{' '}
@@ -1478,7 +1529,7 @@ export function StatsPage({
                                   src={meta.portrait}
                                   alt={c.artist}
                                   radius="pill"
-                                  fallbackIcon="person"
+                                  fallbackIconName="person"
                                   className="aspect-square h-full w-full rounded-full object-cover"
                                 />
                               </div>

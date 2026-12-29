@@ -2194,6 +2194,11 @@ impl CatalogService {
             art.local_artist_id = found.map(|f| f.0);
             art.in_library = found.is_some();
             art.track_discography = found.map(|f| f.1).unwrap_or(false);
+            if let Some(lid) = art.local_artist_id {
+                if bundle.artists_with_banner.contains(&lid) {
+                    art.image_url = Some(format!("/api/v1/artwork/artist/{}?size=320", lid));
+                }
+            }
         }
         for alb in &mut res.albums {
             let local_hit = find_local_album_match(bundle, alb, None);
@@ -2263,6 +2268,12 @@ impl CatalogService {
                         art.local_artist_id = found.map(|f| f.0);
                         art.in_library = found.is_some();
                         art.track_discography = found.map(|f| f.1).unwrap_or(false);
+                        if let Some(lid) = art.local_artist_id {
+                            if bundle.artists_with_banner.contains(&lid) {
+                                art.image_url =
+                                    Some(format!("/api/v1/artwork/artist/{}?size=320", lid));
+                            }
+                        }
                     }
                     return Ok(parsed);
                 }
@@ -2288,6 +2299,11 @@ impl CatalogService {
             art.local_artist_id = found.map(|f| f.0);
             art.in_library = found.is_some();
             art.track_discography = found.map(|f| f.1).unwrap_or(false);
+            if let Some(lid) = art.local_artist_id {
+                if bundle.artists_with_banner.contains(&lid) {
+                    art.image_url = Some(format!("/api/v1/artwork/artist/{}?size=320", lid));
+                }
+            }
         }
         Ok(list)
     }
@@ -5345,7 +5361,7 @@ impl CatalogService {
 
         // Phase 1 (<5ms): Pull raw SQLite rows on the dedicated WAL reader connection and release
         // the DB lock immediately before any Rust string normalization or index building.
-        type RawArtistRow = (i64, String, String, bool);
+        type RawArtistRow = (i64, String, String, bool, Option<String>);
         type RawAlbumRow = (i64, i64, String, String, i64, Option<String>, Option<String>);
         type RawTrackRow = (
             i64,
@@ -5365,7 +5381,7 @@ impl CatalogService {
                 let mut raw_artists: Vec<RawArtistRow> = Vec::new();
                 {
                     let mut st = conn.prepare(
-                        "SELECT id, display_name, folder_name, track_discography FROM local_artists",
+                        "SELECT id, display_name, folder_name, track_discography, banner_path FROM local_artists",
                     )?;
                     let rows = st.query_map([], |r| {
                         Ok((
@@ -5373,6 +5389,7 @@ impl CatalogService {
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, i64>(3)? != 0,
+                            r.get::<_, Option<String>>(4)?,
                         ))
                     })?;
                     for row in rows.flatten() {
@@ -5436,13 +5453,21 @@ impl CatalogService {
         // re-normalizing across 3,202 tracks) and build O(1) lookup indexes off the DB lock.
         let bundle = tokio::task::spawn_blocking(move || {
             let mut artists = HashMap::with_capacity(raw_artists.len() * 2);
+            let mut artists_with_banner = HashSet::new();
             let mut norm_artist_by_id: HashMap<i64, String> =
                 HashMap::with_capacity(raw_artists.len());
-            for (id, disp, fold, td) in raw_artists {
+            for (id, disp, fold, td, banner_path) in raw_artists {
                 let norm_disp = normalize_title(&disp);
                 norm_artist_by_id.insert(id, norm_disp.clone());
                 artists.insert(norm_disp, (id, td));
                 artists.insert(normalize_title(&fold), (id, td));
+                if banner_path
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    artists_with_banner.insert(id);
+                }
             }
 
             let mut album_owned_by_id: HashMap<i64, i64> = HashMap::with_capacity(raw_albums.len());
@@ -5613,6 +5638,7 @@ impl CatalogService {
 
             LocalLookupBundle {
                 artists,
+                artists_with_banner,
                 albums,
                 albums_by_canonical,
                 albums_by_base_edition,
@@ -5640,6 +5666,7 @@ impl CatalogService {
 #[derive(Debug, Clone)]
 pub struct LocalLookupBundle {
     pub artists: HashMap<String, (i64, bool)>,
+    pub artists_with_banner: HashSet<i64>,
     pub albums: HashMap<String, (i64, i64)>,
     pub albums_by_canonical: HashMap<String, (i64, i64)>,
     pub albums_by_base_edition: HashMap<String, (i64, i64)>,
@@ -6586,16 +6613,27 @@ pub fn merge_search_snapshots(
                 artist_map.insert(key, art);
             }
             Some(existing) => {
+                let incoming_local_banner = art
+                    .image_url
+                    .as_deref()
+                    .filter(|u| u.starts_with("/api/v1/artwork/artist/"))
+                    .map(str::to_string);
                 let incoming_remote_portrait = art
                     .image_url
                     .as_deref()
                     .filter(|u| is_valid_artist_portrait_url(u))
                     .map(str::to_string);
-                let existing_has_valid_portrait = existing
+                let existing_has_local_banner = existing
                     .image_url
                     .as_deref()
-                    .map(|u| is_valid_artist_portrait_url(u) || u.starts_with("/api/v1/artwork/artist/"))
+                    .map(|u| u.starts_with("/api/v1/artwork/artist/"))
                     .unwrap_or(false);
+                let existing_has_valid_portrait = existing_has_local_banner
+                    || existing
+                        .image_url
+                        .as_deref()
+                        .map(is_valid_artist_portrait_url)
+                        .unwrap_or(false);
 
                 // Prefer real catalog provider/ID over local placeholder while retaining local linkage
                 if existing.provider == "local" && art.provider != "local" {
@@ -6610,15 +6648,12 @@ pub fn merge_search_snapshots(
                 if existing.nb_fan.is_none() {
                     existing.nb_fan = art.nb_fan;
                 }
-                if let Some(remote_img) = incoming_remote_portrait {
-                    // Always upgrade missing portrait (or replace local non-banner fallback) with real Deezer portrait
-                    if !existing_has_valid_portrait
-                        || existing
-                            .image_url
-                            .as_deref()
-                            .map(|u| u.starts_with("/api/v1/artwork/artist/"))
-                            .unwrap_or(false)
-                    {
+                // Explicit local `artist.jpg` banner (`/api/v1/artwork/artist/...`) always takes
+                // priority over remote Deezer portraits (which can be album covers), matching ArtistDetailPage.
+                if let Some(banner_url) = incoming_local_banner {
+                    existing.image_url = Some(banner_url);
+                } else if !existing_has_local_banner && !existing_has_valid_portrait {
+                    if let Some(remote_img) = incoming_remote_portrait {
                         existing.image_url = Some(remote_img);
                     }
                 }
@@ -8037,6 +8072,48 @@ mod tests {
         assert_eq!(
             merged.artists[0].image_url.as_deref(),
             Some("https://cdn-images.dzcdn.net/images/artist/realhash/1000x1000.jpg")
+        );
+
+        // Explicit local artist.jpg banner must be preserved over remote Deezer portraits
+        let local_banner_snap = CatalogSearchResponse {
+            query: "bleood".to_string(),
+            corrected_query: None,
+            artists: vec![CatalogArtistResult {
+                provider: "local".to_string(),
+                id: "local:4".to_string(),
+                name: "bleood".to_string(),
+                image_url: Some("/api/v1/artwork/artist/4?size=320".to_string()),
+                local_artist_id: Some(4),
+                in_library: true,
+                track_discography: false,
+                nb_fan: None,
+            }],
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
+        };
+        let dz_bleood_snap = CatalogSearchResponse {
+            query: "bleood".to_string(),
+            corrected_query: None,
+            artists: vec![CatalogArtistResult {
+                provider: "deezer".to_string(),
+                id: "243491891".to_string(),
+                name: "Bleood".to_string(),
+                image_url: Some("https://cdn-images.dzcdn.net/images/artist/albumcoverhash/1000x1000.jpg".to_string()),
+                local_artist_id: Some(4),
+                in_library: true,
+                track_discography: false,
+                nb_fan: None,
+            }],
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            url_intent: None,
+        };
+        let merged_bleood = merge_search_snapshots("bleood", local_banner_snap, dz_bleood_snap);
+        assert_eq!(merged_bleood.artists.len(), 1);
+        assert_eq!(
+            merged_bleood.artists[0].image_url.as_deref(),
+            Some("/api/v1/artwork/artist/4?size=320")
         );
 
         // NDJSON chunk serialization produces a single newline-delimited JSON line

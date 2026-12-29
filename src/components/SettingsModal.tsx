@@ -350,7 +350,13 @@ function renderTemplatePreview(tpl: string): string {
   return `${safe}.flac`;
 }
 
-export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
+export function SettingsModal({
+  inline = false,
+  onSelectSection,
+}: {
+  inline?: boolean;
+  onSelectSection?: (section: SettingsTab) => void;
+} = {}) {
   const qc = useQueryClient();
   const effectiveReduceMotion = useEffectiveReduceMotion();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -419,6 +425,10 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
 
   const isOpen = inline || settingsOpen;
   const activeSection = canonicalizeTab(settingsTab);
+  const selectSection = (section: CanonicalSection) => {
+    setSettingsTab(section);
+    onSelectSection?.(section);
+  };
 
   const [settingsSearch, setSettingsSearch] = useState('');
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -949,7 +959,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchMatches.length > 0) {
                   e.preventDefault();
-                  setSettingsTab(searchMatches[0]!.section);
+                  selectSection(searchMatches[0]!.section);
                   setSettingsSearch('');
                 }
               }}
@@ -975,7 +985,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                       <button
                         type="button"
                         onClick={() => {
-                          setSettingsTab(match.section);
+                          selectSection(match.section);
                           setSettingsSearch('');
                         }}
                         style={{ borderRadius: 'var(--r-sm)' }}
@@ -1030,7 +1040,7 @@ export function SettingsModal({ inline = false }: { inline?: boolean } = {}) {
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => setSettingsTab(cat.id)}
+                  onClick={() => selectSection(cat.id)}
                   style={{
                     height: 'var(--pd-h-md)',
                     borderRadius: 'var(--r-pill)',

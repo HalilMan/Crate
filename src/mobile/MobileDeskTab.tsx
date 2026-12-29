@@ -1420,12 +1420,6 @@ export function MobileDeskTab({
                                     radius="md"
                                     className="h-full w-full"
                                   />
-                                  <span
-                                    style={{ borderRadius: 'var(--r-sm)' }}
-                                    className="pd-micro pd-tabular absolute bottom-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 text-[var(--pd-accent)]"
-                                  >
-                                    {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d`}
-                                  </span>
                                 </div>
                               </button>
                               <button
@@ -1452,8 +1446,8 @@ export function MobileDeskTab({
                               <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
                                 {rel.title}
                               </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {rel.artist_name}
+                              <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                                {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
                               </p>
                             </button>
                           </div>

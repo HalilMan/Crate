@@ -959,6 +959,7 @@ export interface TopAlbumStat {
   artist_name: string;
   artist: string;
   album_id: number | null;
+  cover_url?: string | null;
   play_count: number;
   recorded_plays: number;
   external_plays: number;
@@ -973,6 +974,7 @@ export interface TopTrackStat {
   album_title: string;
   track_id: number | null;
   album_id: number | null;
+  cover_url?: string | null;
   play_count: number;
   recorded_plays: number;
   external_plays: number;

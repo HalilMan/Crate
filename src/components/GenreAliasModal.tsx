@@ -221,41 +221,43 @@ export function GenreAliasModal({
               style={{ borderRadius: 'var(--r-lg)' }}
               className="bg-[var(--pd-surface-1)] p-2"
             >
-              {aliases.map((entry, idx) => (
-                <div key={entry.raw_genre}>
-                  {idx > 0 && (
-                    <div
-                      aria-hidden="true"
-                      className="mx-2 h-px bg-[var(--pd-hairline)]"
-                    />
-                  )}
-                  <div
-                    style={{ borderRadius: 'var(--r-sm)' }}
-                    className="flex min-h-[44px] items-center justify-between gap-3 px-2.5 py-2 transition-colors hover:bg-[var(--pd-surface-2)]"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="pd-body-sm selectable truncate font-medium text-[var(--pd-ink-1)]">
-                        {entry.raw_genre}
-                      </span>
-                      <Icon
-                        name="arrow_forward"
-                        size={16}
-                        className="shrink-0 text-[var(--pd-ink-3)]"
+              <div className="max-h-[260px] overflow-y-auto pr-2">
+                {aliases.map((entry, idx) => (
+                  <div key={entry.raw_genre}>
+                    {idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="mx-2 h-px bg-[var(--pd-hairline)]"
                       />
-                      <Badge tone="accent">{entry.canonical_genre}</Badge>
+                    )}
+                    <div
+                      style={{ borderRadius: 'var(--r-sm)' }}
+                      className="flex min-h-[44px] items-center justify-between gap-3 px-2.5 py-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="pd-body-sm selectable truncate font-medium text-[var(--pd-ink-1)]">
+                          {entry.raw_genre}
+                        </span>
+                        <Icon
+                          name="arrow_forward"
+                          size={16}
+                          className="shrink-0 text-[var(--pd-ink-3)]"
+                        />
+                        <Badge tone="accent">{entry.canonical_genre}</Badge>
+                      </div>
+                      <IconButton
+                        icon="delete"
+                        size="sm"
+                        variant="ghost"
+                        pill
+                        label={`Remove alias ${entry.raw_genre}`}
+                        disabled={deleteMut.isPending}
+                        onClick={() => deleteMut.mutate(entry.raw_genre)}
+                      />
                     </div>
-                    <IconButton
-                      icon="delete"
-                      size="sm"
-                      variant="ghost"
-                      pill
-                      label={`Remove alias ${entry.raw_genre}`}
-                      disabled={deleteMut.isPending}
-                      onClick={() => deleteMut.mutate(entry.raw_genre)}
-                    />
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>

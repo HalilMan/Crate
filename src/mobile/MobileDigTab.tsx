@@ -170,14 +170,30 @@ const QUICK_DIG_SUGGESTIONS = [
 const RECENT_SEARCHES_KEY = 'crate.recentSearches.v1';
 const MAX_RECENT_SEARCHES = 10;
 
+function isRawUrlSearchTerm(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  return (
+    /^https?:\/\//i.test(s) ||
+    /^spotify:(?:artist|album|track|playlist):/i.test(s) ||
+    /(?:^https?:\/\/)?(?:www\.)?(?:open\.spotify\.com|music\.apple\.com|deezer\.com)\//i.test(s)
+  );
+}
+
 function loadRecentSearches(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, MAX_RECENT_SEARCHES)
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (x): x is string =>
+        typeof x === 'string' && x.trim().length > 0 && !isRawUrlSearchTerm(x),
+    );
+    if (valid.length !== parsed.length) {
+      saveRecentSearches(valid);
+    }
+    return valid.slice(0, MAX_RECENT_SEARCHES);
   } catch {
     return [];
   }
@@ -454,7 +470,6 @@ export function MobileDigTab({
   const setPeerResponse = useMobileSearchStore((s) => s.setPeerResponse);
   const savedScrollTop = useMobileSearchStore((s) => s.scrollTop);
   const setSavedScrollTop = useMobileSearchStore((s) => s.setScrollTop);
-  const [searchFocused, setSearchFocused] = useState(false);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -488,7 +503,7 @@ export function MobileDigTab({
 
   const recordRecentSearch = (term: string) => {
     const clean = term.trim();
-    if (!clean) return;
+    if (!clean || isRawUrlSearchTerm(clean)) return;
     setRecentSearches((prev) => {
       const next = [clean, ...prev.filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(
         0,
@@ -974,8 +989,6 @@ export function MobileDigTab({
               setInput(v);
               if (!v) setSubmitted('');
             }}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
             placeholder={
               effectiveMode === 'peers'
                 ? 'Direct Soulseek file query…'
@@ -987,24 +1000,6 @@ export function MobileDigTab({
             Go
           </Button>
         </div>
-        {effectiveMode === 'catalog' &&
-          searchFocused &&
-          activeQueryTrimmed.length < 2 &&
-          typeof navigator !== 'undefined' &&
-          Boolean(navigator.clipboard?.readText) && (
-            <div className="flex items-center justify-end">
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void handlePasteLink()}
-                style={{ borderRadius: 'var(--r-pill)' }}
-                className="pd-press pd-caption inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 font-medium text-[var(--pd-ink-1)]"
-              >
-                <Icon name="content_paste" size={16} className="text-[var(--pd-accent)]" />
-                <span>Paste link</span>
-              </button>
-            </div>
-          )}
 
         {/* Row 2: Catalog|Soulseek left, clean 2-button [Playlist | View] pill right */}
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
@@ -1351,18 +1346,12 @@ export function MobileDigTab({
                           radius="md"
                           className="aspect-square w-full"
                         />
-                        <span
-                          style={{ borderRadius: 'var(--r-pill)' }}
-                          className="pd-micro pd-tabular absolute left-2 top-2 bg-black/75 px-2 py-0.5 text-white"
-                        >
-                          {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                        </span>
                       </div>
                       <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
                         {rel.title}
                       </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {rel.artist_name}
+                      <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                        {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
                       </p>
                     </button>
                   ),
@@ -1719,9 +1708,10 @@ export function MobileDigTab({
                   <button
                     type="button"
                     onClick={() => setCatalogSection('tracks')}
-                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-1 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
                   >
-                    <span>See all -&gt;</span>
+                    <span>See all</span>
+                    <Icon name="arrow_forward" size={16} />
                   </button>
                 )}
               </div>
@@ -1900,9 +1890,10 @@ export function MobileDigTab({
                   <button
                     type="button"
                     onClick={() => setCatalogSection('albums')}
-                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-1 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
                   >
-                    <span>See all -&gt;</span>
+                    <span>See all</span>
+                    <Icon name="arrow_forward" size={16} />
                   </button>
                 )}
               </div>
@@ -1956,9 +1947,10 @@ export function MobileDigTab({
                     <button
                       type="button"
                       onClick={() => setCatalogSection('artists')}
-                      className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                      className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-1 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
                     >
-                      <span>See all -&gt;</span>
+                      <span>See all</span>
+                      <Icon name="arrow_forward" size={16} />
                     </button>
                   )}
                 </div>

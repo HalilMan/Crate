@@ -249,6 +249,7 @@ pub struct TopAlbumStat {
     pub artist_name: String,
     pub artist: String,
     pub album_id: Option<i64>,
+    pub cover_url: Option<String>,
     pub play_count: i64,
     pub recorded_plays: i64,
     pub external_plays: i64,
@@ -264,6 +265,7 @@ pub struct TopTrackStat {
     pub album_title: String,
     pub track_id: Option<i64>,
     pub album_id: Option<i64>,
+    pub cover_url: Option<String>,
     pub play_count: i64,
     pub recorded_plays: i64,
     pub external_plays: i64,
@@ -740,6 +742,7 @@ fn compute_stats_overview_db(
         })?;
         for (album_key, album_title, artist_name, lid, plays, dur_ms) in rows.flatten() {
             let album_id = lid.or_else(|| local_album_lookup.get(&album_key).map(|(id, _, _)| *id));
+            let cover_url = album_id.map(|id| format!("/api/v1/artwork/album/{}?size=320", id));
             album_map.insert(
                 album_key.clone(),
                 TopAlbumStat {
@@ -748,6 +751,7 @@ fn compute_stats_overview_db(
                     artist: artist_name.clone(),
                     artist_name,
                     album_id,
+                    cover_url,
                     play_count: plays,
                     recorded_plays: plays,
                     external_plays: 0,
@@ -790,6 +794,7 @@ fn compute_stats_overview_db(
                 artist: ar_name.clone(),
                 artist_name: ar_name,
                 album_id: Some(alb_id),
+                cover_url: Some(format!("/api/v1/artwork/album/{}?size=320", alb_id)),
                 play_count: 0,
                 recorded_plays: 0,
                 external_plays: 0,
@@ -798,6 +803,9 @@ fn compute_stats_overview_db(
             });
             if entry.album_id.is_none() {
                 entry.album_id = Some(alb_id);
+            }
+            if entry.cover_url.is_none() {
+                entry.cover_url = Some(format!("/api/v1/artwork/album/{}?size=320", alb_id));
             }
             entry.external_plays += ext_plays;
             entry.play_count += ext_plays;
@@ -847,6 +855,11 @@ fn compute_stats_overview_db(
         })?;
         for (akey, tnorm, title, artist_name, album_title, tid, aid, plays, dur_ms) in rows.flatten()
         {
+            let resolved_aid = aid.or_else(|| {
+                let alb_key = format!("{}::{}", akey, normalize_affinity_key(&album_title));
+                local_album_lookup.get(&alb_key).map(|(id, _, _)| *id)
+            });
+            let cover_url = resolved_aid.map(|id| format!("/api/v1/artwork/album/{}?size=320", id));
             let key = format!("{}::{}", akey, tnorm);
             track_map.insert(
                 key,
@@ -856,7 +869,8 @@ fn compute_stats_overview_db(
                     artist_name,
                     album_title,
                     track_id: tid,
-                    album_id: aid,
+                    album_id: resolved_aid,
+                    cover_url,
                     play_count: plays,
                     recorded_plays: plays,
                     external_plays: 0,
@@ -898,6 +912,7 @@ fn compute_stats_overview_db(
                 album_title: alb_title,
                 track_id: Some(tid),
                 album_id: Some(aid),
+                cover_url: Some(format!("/api/v1/artwork/album/{}?size=320", aid)),
                 play_count: 0,
                 recorded_plays: 0,
                 external_plays: 0,
@@ -909,6 +924,9 @@ fn compute_stats_overview_db(
             }
             if entry.album_id.is_none() {
                 entry.album_id = Some(aid);
+            }
+            if entry.cover_url.is_none() {
+                entry.cover_url = Some(format!("/api/v1/artwork/album/{}?size=320", aid));
             }
             entry.external_plays += ext_plays;
             entry.play_count += ext_plays;
@@ -1352,9 +1370,9 @@ fn compute_stats_overview_db(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap_or((0, 0, 0));
-        let total_fakes_blocked = rejected_hashes_count
-            .max(peer_fake_strikes_total)
-            .max(peer_fake_count_total);
+        // Count only actual verified fake blocks (rejected file hashes & peer fake strikes),
+        // excluding legacy pre-v2.5.0 `peer_reputation.fake_count` noise.
+        let total_fakes_blocked = rejected_hashes_count.max(peer_fake_strikes_total);
         FakesBlockedStats {
             total_fakes_blocked,
             rejected_hashes_count,

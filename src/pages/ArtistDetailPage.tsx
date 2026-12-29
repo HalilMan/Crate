@@ -1485,7 +1485,7 @@ export function ArtistDetailPage({
             <section className="space-y-3">
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Latest Release</h2>
               <Card radius="lg" padding="none" className="overflow-hidden">
-                <div className="flex items-center gap-4 p-3 transition-colors hover:bg-[var(--pd-surface-2)]/70">
+                <div className="group flex items-center gap-4 p-3 transition-colors hover:bg-[var(--pd-surface-3)]/70">
                   <button
                     type="button"
                     {...getAlbumPrefetchHandlers({
@@ -1505,14 +1505,14 @@ export function ArtistDetailPage({
                   >
                     <div
                       style={{ borderRadius: 'var(--r-sm)' }}
-                      className="relative h-20 w-20 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                      className="relative isolate h-20 w-20 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]"
                     >
                       <CoverImage
                         src={latestRelease.coverPrimary}
                         fallbackSrc={latestRelease.coverFallback}
                         alt={latestRelease.title}
                         radius="sm"
-                        className="h-20 w-20 object-cover"
+                        className="pd-cover-zoom h-full w-full object-cover"
                       />
                       {latestRelease.inLibrary && latestRelease.isComplete && (
                         <OwnedCoverBadge size="sm" />

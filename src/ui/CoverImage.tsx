@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
 export type CoverRadius = 'none' | 'sm' | 'md' | 'lg' | 'pill';
@@ -47,7 +47,7 @@ export function CoverImage({
   className = 'h-full w-full object-cover',
   fallbackClassName = 'flex h-full w-full items-center justify-center bg-[var(--pd-surface-3)] text-[var(--pd-ink-3)]',
   style,
-  loading = 'lazy',
+  loading = 'eager',
   onPrimaryErrorChange,
 }: CoverImageProps) {
   const primary = src && src.trim() ? src.trim() : null;
@@ -58,8 +58,6 @@ export function CoverImage({
 
   const [stage, setStage] = useState<0 | 1 | 2 | 3>(primary ? 0 : secondary ? 2 : 3);
   const [retryTick, setRetryTick] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const onPrimaryErrorRef = useRef(onPrimaryErrorChange);
   onPrimaryErrorRef.current = onPrimaryErrorChange;
   const retryTimerRef = useRef<number | null>(null);
@@ -96,49 +94,22 @@ export function CoverImage({
           ? secondary
           : null;
 
-  // Reset opacity fade when activeUrl changes, skipping fade if already cached/complete
-  useLayoutEffect(() => {
-    if (!activeUrl) {
-      setLoaded(false);
-      return;
-    }
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      setLoaded(true);
-    } else {
-      setLoaded(false);
-    }
-  }, [activeUrl]);
-
-  // Guard against cached images that finish decoding right after mount without re-firing onLoad
-  useEffect(() => {
-    if (!activeUrl || loaded) return;
-    let cancelled = false;
-    const raf = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      const img = imgRef.current;
-      if (img && img.complete && img.naturalWidth > 0) {
-        setLoaded(true);
-      }
-    });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf);
-    };
-  }, [activeUrl, loaded]);
-
   const handleError = () => {
     if (stage === 0 && primary) {
       const isLocalArtwork = primary.includes('/api/v1/artwork/');
-      if (isLocalArtwork) {
+      const isHttpRemote = /^https?:\/\//i.test(primary);
+      if (isLocalArtwork || isHttpRemote) {
         if (retryTimerRef.current !== null) {
           window.clearTimeout(retryTimerRef.current);
         }
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null;
-          setRetryTick((t) => t + 1);
-          setStage(1);
-        }, 350);
+        retryTimerRef.current = window.setTimeout(
+          () => {
+            retryTimerRef.current = null;
+            setRetryTick((t) => t + 1);
+            setStage(1);
+          },
+          isLocalArtwork ? 350 : 450,
+        );
         return;
       }
       onPrimaryErrorRef.current?.(true);
@@ -179,21 +150,18 @@ export function CoverImage({
     );
   }
 
+  const isExternalUrl = /^https?:\/\//i.test(activeUrl);
+
   return (
     <img
       key={activeUrl}
-      ref={imgRef}
       src={activeUrl}
       alt={alt}
       loading={loading}
       decoding="async"
-      style={{
-        ...radiusStyle,
-        opacity: loaded ? 1 : 0,
-        transition: 'opacity 200ms var(--pd-ease-decel)',
-      }}
+      referrerPolicy={isExternalUrl ? 'no-referrer' : undefined}
+      style={radiusStyle}
       onLoad={() => {
-        setLoaded(true);
         if (stage === 0 || stage === 1) {
           onPrimaryErrorRef.current?.(false);
         }

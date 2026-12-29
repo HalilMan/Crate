@@ -652,12 +652,16 @@ function Shell() {
     pushView({ tab: 'settings', section: settingsTab });
   }, [settingsOpen, settingsTab, closeSettings, pushView]);
 
-  // Sync direct hash navigation (`#/settings/<section>`) into the Settings store tab
+  // Sync direct hash navigation (`#/settings/<section>`) into the Settings store tab.
+  // Only react to `view` changes (not `settingsTab`) so clicking categories in SettingsModal is never reverted.
   useEffect(() => {
-    if (view.tab === 'settings' && view.section && view.section !== settingsTab) {
-      setSettingsTab(view.section);
+    if (view.tab === 'settings' && view.section) {
+      const currentTab = useUiPrefsStore.getState().settingsTab;
+      if (view.section !== currentTab) {
+        setSettingsTab(view.section);
+      }
     }
-  }, [view, settingsTab, setSettingsTab]);
+  }, [view, setSettingsTab]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -1285,7 +1289,14 @@ function Shell() {
                   }}
                 />
               )}
-              {view.tab === 'settings' && <SettingsModal inline />}
+              {view.tab === 'settings' && (
+                <SettingsModal
+                  inline
+                  onSelectSection={(section) =>
+                    patchCurrentView((v) => (v.tab === 'settings' ? { ...v, section } : v))
+                  }
+                />
+              )}
               {view.tab === 'artist_local' && (
                 <ArtistDetailPage
                   mode="local"

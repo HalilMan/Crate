@@ -1746,17 +1746,13 @@ export function DeskPage({
                         radius="sm"
                         className="pd-cover-zoom h-full w-full object-cover"
                       />
-                      <span
-                        style={{ borderRadius: 'var(--r-pill)' }}
-                        className="pd-micro pd-tabular absolute left-2 top-2 bg-black/70 px-2 py-0.5 text-white"
-                      >
-                        {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                      </span>
                     </div>
                     <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                       {rel.title}
                     </p>
-                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">{rel.artist_name}</p>
+                    <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                      {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
+                    </p>
                   </button>
                   <Button
                     size="sm"

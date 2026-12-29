@@ -102,14 +102,30 @@ const QUICK_DIG_SUGGESTIONS = [
 const RECENT_SEARCHES_KEY = 'crate.recentSearches.v1';
 const MAX_RECENT_SEARCHES = 10;
 
+function isRawUrlSearchTerm(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  return (
+    /^https?:\/\//i.test(s) ||
+    /^spotify:(?:artist|album|track|playlist):/i.test(s) ||
+    /(?:^https?:\/\/)?(?:www\.)?(?:open\.spotify\.com|music\.apple\.com|deezer\.com)\//i.test(s)
+  );
+}
+
 function loadRecentSearches(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, MAX_RECENT_SEARCHES)
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (x): x is string =>
+        typeof x === 'string' && x.trim().length > 0 && !isRawUrlSearchTerm(x),
+    );
+    if (valid.length !== parsed.length) {
+      saveRecentSearches(valid);
+    }
+    return valid.slice(0, MAX_RECENT_SEARCHES);
   } catch {
     return [];
   }
@@ -168,7 +184,7 @@ export function DigPage({
 
   const recordRecentSearch = (term: string) => {
     const clean = term.trim();
-    if (clean.length < 2) return;
+    if (clean.length < 2 || isRawUrlSearchTerm(clean)) return;
     setRecentSearches((prev) => {
       const next = [clean, ...prev.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(
         0,
@@ -191,7 +207,6 @@ export function DigPage({
   const setCatalogSort = useDesktopSearchStore((s) => s.setCatalogSort);
   const savedScrollTop = useDesktopSearchStore((s) => s.scrollTop);
   const setSavedScrollTop = useDesktopSearchStore((s) => s.setScrollTop);
-  const [searchFocused, setSearchFocused] = useState(false);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -470,6 +485,9 @@ export function DigPage({
   };
 
   const openUrlIntent = (intent: UrlIntentResolution) => {
+    if (intent.title?.trim()) {
+      recordRecentSearch(intent.title);
+    }
     if (intent.kind === 'artist') {
       onOpenCatalogArtist(intent.provider, intent.id, {
         name: intent.title,
@@ -757,8 +775,6 @@ export function DigPage({
               data-crate-search="true"
               value={input}
               onValueChange={setInput}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
               placeholder={
                 sourceMode === 'catalog'
                   ? 'Search artists, albums, tracks, or paste Apple Music / Deezer / Spotify URL…'
@@ -802,18 +818,6 @@ export function DigPage({
             <p className="pd-caption text-[var(--pd-ink-3)]">
               Type 2+ characters, or try <span className="text-[var(--pd-ink-2)]">in:library</span>, <span className="text-[var(--pd-ink-2)]">artist:</span>, <span className="text-[var(--pd-ink-2)]">year:</span>
             </p>
-            {sourceMode === 'catalog' && searchFocused && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void handlePasteLink()}
-                style={{ borderRadius: 'var(--r-pill)' }}
-                className="pd-press pd-caption inline-flex h-7 cursor-pointer items-center gap-1.5 bg-[var(--pd-surface-2)] px-3 font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
-              >
-                <Icon name="content_paste" size={14} className="text-[var(--pd-accent)]" />
-                <span>Paste link</span>
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -1051,18 +1055,12 @@ export function DigPage({
                             radius="sm"
                             className="pd-cover-zoom h-full w-full object-cover"
                           />
-                          <span
-                            style={{ borderRadius: 'var(--r-pill)' }}
-                            className="pd-micro pd-tabular absolute left-2 top-2 bg-black/75 px-2 py-0.5 text-white"
-                          >
-                            {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                          </span>
                         </div>
                         <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                           {rel.title}
                         </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {rel.artist_name}
+                        <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                          {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
                         </p>
                       </button>
                     ))}
@@ -1514,16 +1512,17 @@ export function DigPage({
                         <div className="flex items-center justify-between gap-2">
                           <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
                           {filteredCatalogTracks.length > topHeroTracks.length && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              iconRight="arrow_forward"
                               onClick={() => setCatalogSection('tracks')}
-                              className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
                             >
-                              See all -&gt;
-                            </button>
+                              See all
+                            </Button>
                           )}
                         </div>
-                        <Card radius="lg" padding="none" className="flex-1 overflow-hidden py-1">
+                        <Card radius="lg" padding="none" className="overflow-hidden py-1">
                           {topHeroTracks.map((tr: CatalogTrackResult, idx: number) => {
                             const job = findJobForTrack(jobs, {
                               catalogTrackId: tr.id,
@@ -1654,13 +1653,14 @@ export function DigPage({
                       {catalogSection === 'singles_eps' ? 'Singles & EPs' : 'Albums & Releases'}
                     </h2>
                     {catalogSection === 'all' && filteredCatalogAlbums.length > 4 && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconRight="arrow_forward"
                         onClick={() => setCatalogSection('albums')}
-                        className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
                       >
-                        See all -&gt;
-                      </button>
+                        See all
+                      </Button>
                     )}
                   </div>
                   <div
@@ -1676,6 +1676,8 @@ export function DigPage({
                     ).map((alb: CatalogAlbumResult) => {
                       const total = alb.track_count ?? 0;
                       const complete = total > 0 && alb.owned_tracks >= total;
+                      const isOwnedComplete =
+                        complete || (Boolean(alb.local_album_id) && alb.owned_tracks >= total);
                       const albumJobs = findJobsForAlbum(jobs, {
                         catalogAlbumId: alb.id,
                         artist: alb.artist_name,
@@ -1686,6 +1688,21 @@ export function DigPage({
                         artist: alb.artist_name,
                         album: alb.title,
                       });
+                      const rt = (alb.release_type ?? '').trim().toLowerCase();
+                      const releaseTypeLabel =
+                        rt === 'ep'
+                          ? 'EP'
+                          : rt === 'album'
+                            ? 'Album'
+                            : rt === 'single'
+                              ? 'Single'
+                              : rt === 'compilation'
+                                ? 'Compilation'
+                                : '';
+                      const yearLabel = alb.release_date ? alb.release_date.slice(0, 4) : '';
+                      const metaSubtitle = [releaseTypeLabel, yearLabel].filter(Boolean).join(' · ');
+                      const showBottomAction =
+                        !isOwnedComplete || albumJobs.length > 0 || Boolean(optimisticKeys[albKey]);
 
                       return (
                         <div
@@ -1770,52 +1787,34 @@ export function DigPage({
                                 radius="sm"
                                 className="pd-cover-zoom h-full w-full object-cover"
                               />
-                              {(complete || (Boolean(alb.local_album_id) && alb.owned_tracks >= total)) && (
-                                <OwnedCoverBadge />
-                              )}
-                              {(() => {
-                                const rt = (alb.release_type ?? '').trim().toLowerCase();
-                                const label =
-                                  rt === 'ep'
-                                    ? 'EP'
-                                    : rt === 'album'
-                                      ? 'Album'
-                                      : rt === 'single'
-                                        ? 'Single'
-                                        : rt === 'compilation'
-                                          ? 'Compilation'
-                                          : '';
-                                if (!label) return null;
-                                return (
-                                  <span
-                                    style={{ borderRadius: 'var(--r-pill)' }}
-                                    className="pd-micro absolute left-2 top-2 bg-black/75 px-2 py-0.5 text-white"
-                                  >
-                                    {label}
-                                  </span>
-                                );
-                              })()}
+                              {isOwnedComplete && <OwnedCoverBadge />}
                             </div>
                             <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
                               <SearchHighlightText text={alb.title} query={input} />
                             </p>
-                            <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">
                               {alb.artist_name}
-                              {alb.release_date ? ` · ${alb.release_date.slice(0, 4)}` : ''}
                             </p>
+                            {metaSubtitle && (
+                              <p className="pd-micro pd-tabular mt-0.5 truncate text-[var(--pd-ink-3)]">
+                                {metaSubtitle}
+                              </p>
+                            )}
                           </button>
 
-                          <div className="mt-auto pt-2.5">
-                            <InlineAlbumAction
-                              complete={complete}
-                              ownedTracks={alb.owned_tracks}
-                              totalTracks={total}
-                              albumJobs={albumJobs}
-                              optimisticQueued={!!optimisticKeys[albKey]}
-                              variant="card"
-                              onGrabMissing={() => grabAlbumMissing(alb)}
-                            />
-                          </div>
+                          {showBottomAction && (
+                            <div className="mt-auto pt-2.5">
+                              <InlineAlbumAction
+                                complete={complete}
+                                ownedTracks={alb.owned_tracks}
+                                totalTracks={total}
+                                albumJobs={albumJobs}
+                                optimisticQueued={!!optimisticKeys[albKey]}
+                                variant="card"
+                                onGrabMissing={() => grabAlbumMissing(alb)}
+                              />
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1830,13 +1829,14 @@ export function DigPage({
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h2>
                     {catalogSection === 'all' && rankedArtists.length > 4 && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconRight="arrow_forward"
                         onClick={() => setCatalogSection('artists')}
-                        className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
                       >
-                        See all -&gt;
-                      </button>
+                        See all
+                      </Button>
                     )}
                   </div>
                   <div
