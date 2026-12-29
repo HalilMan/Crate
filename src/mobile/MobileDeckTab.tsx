@@ -7,6 +7,7 @@ import {
   UnifiedAlbumGroup,
   type UnifiedAlbumGroupRowItem,
 } from '../components/UnifiedAlbumGroup';
+import { ShareHealthBar } from '../components/ShareHealthBar';
 import { useConnectionStore } from '../state/connection';
 import { formatSpeed, useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
@@ -863,6 +864,9 @@ export function MobileDeckTab({
           </div>
         </Card>
       )}
+
+      {/* Calm collapsible Share Health & Port Status Bar */}
+      <ShareHealthBar compact />
 
       {/* Clean 2-Row Toolbar (fits 328px cleanly with zero right-edge cutoff or tab truncation) */}
       <div className="space-y-2.5">

@@ -5,6 +5,7 @@ import type { DownloadJob, ForensicsReport } from '../api/types';
 import { humanizeJobError } from '../lib/jobError';
 import { useCandidatePickerStore } from '../components/CandidatePickerModal';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
+import { ShareHealthBar } from '../components/ShareHealthBar';
 import {
   UnifiedAlbumGroup,
   type UnifiedAlbumGroupRowItem,
@@ -837,6 +838,9 @@ export function DownloadsPage() {
           </div>
         </Card>
       )}
+
+      {/* Calm collapsible Share Health & Port Status Bar */}
+      <ShareHealthBar />
 
       {/* Row 2: Uniform Filter, Search & Group Controls (all md = 38px on one row) */}
       <div className="flex items-center gap-2">

@@ -42,6 +42,7 @@ import type {
   RadarResponse,
   RemotePairingInfo,
   SearchStreamChunk,
+  ShareHealthResponse,
   SlskdStatus,
   SoulseekSearchResponse,
   UpdaterCheckResponse,
@@ -640,6 +641,7 @@ export const api = {
   searchSoulseekDirect: (q: string) =>
     apiFetch<SoulseekSearchResponse>(`/api/v1/soulseek/search?q=${encodeURIComponent(q)}`, { method: 'POST' }),
   getSlskdStatus: () => apiFetch<SlskdStatus>('/api/v1/slskd/status'),
+  getSoulseekHealth: () => apiFetch<ShareHealthResponse>('/api/v1/soulseek/health'),
   pauseSlskd: () => apiFetch<SlskdStatus>('/api/v1/slskd/pause', { method: 'POST' }),
   resumeSlskd: () => apiFetch<SlskdStatus>('/api/v1/slskd/resume', { method: 'POST' }),
 
@@ -671,6 +673,22 @@ export const api = {
     apiFetch<{ cancelling: boolean; status: IntegritySweepStatus }>(
       '/api/v1/audit/integrity-sweep/cancel',
       { method: 'POST' },
+    ),
+  lockTrackBestAvailable: (
+    trackId: number,
+    ceiling: 'confirmed_best' | 'lossy_best' | 'cd_16' = 'confirmed_best',
+  ) =>
+    apiFetch<{ track: LocalTrack; master_ceiling: string; master_ceiling_source: string }>(
+      `/api/v1/audit/track/${trackId}/best-available`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ceiling }),
+      },
+    ),
+  unlockTrackBestAvailable: (trackId: number) =>
+    apiFetch<{ track: LocalTrack; master_ceiling: null; master_ceiling_source: null }>(
+      `/api/v1/audit/track/${trackId}/best-available`,
+      { method: 'DELETE' },
     ),
 
   // Settings, Remote Pairing & UI

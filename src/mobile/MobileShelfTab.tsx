@@ -20,6 +20,7 @@ import {
 } from '../state/offlineShelfCache';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
+import { IntegritySweepProgressBar, useIntegritySweep } from '../components/IntegritySweepBar';
 import {
   UnifiedAlbumGroup,
   type UnifiedAlbumGroupRowItem,
@@ -177,6 +178,27 @@ export function MobileShelfTab({
   const [albumFilter, setAlbumFilter] = useState<AlbumFilter>('all');
   const [artistFilter, setArtistFilter] = useState<ArtistFilter>('all');
   const [labActionTarget, setLabActionTarget] = useState<MasteringIssueItem | null>(null);
+  const [bestAvailableSheetOpen, setBestAvailableSheetOpen] = useState(false);
+  const integritySweep = useIntegritySweep(isOnline && sub === 'lab');
+  const unlockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Unlocked upgrade checks',
+        subtitle: 'Track can be upgraded again in Mastering',
+        tone: 'default',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not unlock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
   const [albumLimit, setAlbumLimit] = useState(60);
   const [artistLimit, setArtistLimit] = useState(60);
   const [offlineSnap, setOfflineSnap] = useState<OfflineShelfSnapshot | null>(null);
@@ -435,9 +457,12 @@ export function MobileShelfTab({
     try {
       const res = await api.auditLocalTrack(t.id);
       onOpenCert({
+        localTrackId: t.id,
         title: t.title,
         artist: t.artist_name,
         album: t.album_title,
+        masterCeiling: res.track?.master_ceiling ?? t.master_ceiling,
+        masterCeilingSource: res.track?.master_ceiling_source ?? t.master_ceiling_source,
         onPickSource: () => {
           hapticMedium();
           enqueueMut.mutate({
@@ -1110,6 +1135,27 @@ export function MobileShelfTab({
             onSelectFilter={setLabFilter}
           />
 
+          {/* Live Integrity Sweep Progress */}
+          <IntegritySweepProgressBar
+            compact
+            onCancel={integritySweep.cancel}
+            isCancelling={integritySweep.isCancelling}
+          />
+
+          {/* Subtle Best Available count chip */}
+          {(audit?.best_available_count ?? 0) > 0 && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setBestAvailableSheetOpen(true)}
+                className="pd-press pd-caption pd-tabular inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)] hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name="lock" size={14} />
+                Best Available ({audit?.best_available_count})
+              </button>
+            </div>
+          )}
+
           {/* 2. Standard Filter Segmented */}
           <Segmented<MasteringFilter>
             size="lg"
@@ -1167,8 +1213,21 @@ export function MobileShelfTab({
               )}
             </div>
 
-            {(unverifiedFlacCount > 0 || masteringData.activeLossyCount > 0) && (
-              <div className="flex min-w-[196px] flex-1 items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <Button
+                size="lg"
+                variant="secondary"
+                icon="verified_user"
+                disabled={integritySweep.isRunning}
+                loading={integritySweep.isStarting}
+                onClick={() => integritySweep.start()}
+                style={{ paddingLeft: '12px', paddingRight: '12px' }}
+                className="whitespace-nowrap"
+              >
+                Verify Integrity
+              </Button>
+              {(unverifiedFlacCount > 0 || masteringData.activeLossyCount > 0) && (
+                <>
                 {unverifiedFlacCount > 0 && (
                   <Button
                     size="lg"
@@ -1223,8 +1282,9 @@ export function MobileShelfTab({
                     {unverifiedFlacCount > 0 ? 'Upgrade' : `Upgrade (${masteringData.activeLossyCount})`}
                   </Button>
                 )}
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </div>
 
           {/* 4. Issue List: Grouped By Album */}
@@ -1596,6 +1656,62 @@ export function MobileShelfTab({
       </MobileSheet>
 
       {/* Long-Press Mastering Action Sheet (Zero ⋮ buttons) */}
+      <MobileSheet
+        open={bestAvailableSheetOpen}
+        onClose={() => setBestAvailableSheetOpen(false)}
+        title="Best Available Tracks"
+        subtitle="Locked tracks stay quiet during upgrade checks."
+      >
+        {(audit?.best_available_tracks ?? []).length === 0 ? (
+          <EmptyState
+            icon="lock_open"
+            title="No locked tracks"
+            description="Mark a track as Best Available from its Mastering Certificate."
+          />
+        ) : (
+          <div>
+            {(audit?.best_available_tracks ?? []).map((tr, idx) => (
+              <div key={tr.id}>
+                {idx > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{ backgroundColor: 'var(--pd-hairline)' }}
+                    className="mx-1 h-px"
+                  />
+                )}
+                <div className="flex min-h-[56px] items-center justify-between gap-2 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBestAvailableSheetOpen(false);
+                      void openMasteringCert(tr);
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer text-left"
+                  >
+                    <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                      {tr.title}
+                    </p>
+                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                      {tr.artist_name} · {tr.album_title}
+                    </p>
+                  </button>
+                  <Button
+                    size="lg"
+                    variant="ghost"
+                    icon="lock_open"
+                    loading={unlockBestMut.isPending && unlockBestMut.variables === tr.id}
+                    onClick={() => unlockBestMut.mutate(tr.id)}
+                    className="shrink-0"
+                  >
+                    Unlock
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </MobileSheet>
+
       <MobileActionSheet
         open={labActionTarget !== null}
         onClose={() => setLabActionTarget(null)}

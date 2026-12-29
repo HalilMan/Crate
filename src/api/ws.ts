@@ -3,11 +3,13 @@ import { create } from 'zustand';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { isNativeMobile, useConnectionStore, wsUrl } from '../state/connection';
+import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useRemotePlayerStore } from '../state/remotePlayer';
 import { useUpdaterStore, type UpdaterProgressEvent } from '../state/updater';
 import type {
   AppSettings,
   DownloadJob,
+  IntegritySweepStatus,
   RemotePlayerCommandEvent,
   RemotePlayerState,
 } from './types';
@@ -27,10 +29,12 @@ interface RealtimeState {
   connected: boolean;
   scanning: boolean;
   scanProgress: WsScanProgress | null;
+  integritySweep: IntegritySweepStatus | null;
   lastEvent: WsEventPayload | null;
   windowMaximized: boolean;
   setConnected: (v: boolean) => void;
   setScanning: (v: boolean, progress?: WsScanProgress | null) => void;
+  setIntegritySweep: (s: IntegritySweepStatus | null) => void;
   setLastEvent: (e: WsEventPayload) => void;
   setWindowMaximized: (v: boolean) => void;
 }
@@ -39,10 +43,12 @@ export const useRealtimeStore = create<RealtimeState>((set) => ({
   connected: false,
   scanning: false,
   scanProgress: null,
+  integritySweep: null,
   lastEvent: null,
   windowMaximized: false,
   setConnected: (connected) => set({ connected }),
   setScanning: (scanning, scanProgress = null) => set({ scanning, scanProgress }),
+  setIntegritySweep: (integritySweep) => set({ integritySweep }),
   setLastEvent: (lastEvent) => set({ lastEvent }),
   setWindowMaximized: (windowMaximized) => set({ windowMaximized }),
 }));
@@ -178,6 +184,63 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             queryClient.invalidateQueries({ queryKey: ['audit'] });
           } else if (msg.type === 'slskd_status') {
             queryClient.invalidateQueries({ queryKey: ['slskd'] });
+            queryClient.invalidateQueries({ queryKey: ['soulseek-health'] });
+          } else if (msg.type === 'integrity_sweep_progress') {
+            const sweep = msg.data as IntegritySweepStatus | undefined;
+            if (sweep) {
+              const prev = useRealtimeStore.getState().integritySweep;
+              useRealtimeStore.getState().setIntegritySweep(sweep);
+              if (!sweep.running && (prev?.running || sweep.finished_at != null)) {
+                queryClient.invalidateQueries({ queryKey: ['audit'] });
+                queryClient.invalidateQueries({ queryKey: ['library'] });
+                const bad =
+                  (sweep.corrupt_count ?? 0) +
+                  (sweep.md5_mismatch_count ?? 0) +
+                  (sweep.truncated_count ?? 0);
+                if (sweep.cancelled) {
+                  useDownloadsUiStore.getState().pushToast({
+                    title: 'Integrity sweep cancelled',
+                    subtitle: `Checked ${sweep.processed.toLocaleString()} of ${sweep.total.toLocaleString()} tracks`,
+                    tone: 'default',
+                  });
+                } else if (bad > 0) {
+                  useDownloadsUiStore.getState().pushToast({
+                    title: `Found ${bad.toLocaleString()} corrupted track${bad === 1 ? '' : 's'}`,
+                    subtitle: `Verified ${sweep.processed.toLocaleString()} lossless tracks`,
+                    tone: 'error',
+                  });
+                } else {
+                  useDownloadsUiStore.getState().pushToast({
+                    title: `Verified ${sweep.processed.toLocaleString()} lossless tracks · 0 corrupt`,
+                    subtitle: 'All checked files passed integrity verification',
+                    tone: 'success',
+                  });
+                }
+              }
+            }
+          } else if (msg.type === 'swap_rolled_back') {
+            const d = msg.data as
+              | {
+                  reason?: string;
+                  filename?: string;
+                  shadow_banned?: boolean;
+                }
+              | undefined;
+            const detail = d?.reason
+              ? `${d.reason}. Moved to .trash/ — original track and lyrics kept safe.`
+              : 'Candidate failed verification and was moved to .trash/. Original track and lyrics kept safe.';
+            useDownloadsUiStore.getState().pushToast({
+              title: 'Downloaded candidate rejected & rolled back',
+              subtitle: detail,
+              tone: 'default',
+            });
+            queryClient.invalidateQueries({ queryKey: ['downloads'] });
+            queryClient.invalidateQueries({ queryKey: ['audit'] });
+            queryClient.invalidateQueries({ queryKey: ['library'] });
+            queryClient.invalidateQueries({ queryKey: ['peers'] });
+          } else if (msg.type === 'master_ceiling_updated') {
+            queryClient.invalidateQueries({ queryKey: ['audit'] });
+            queryClient.invalidateQueries({ queryKey: ['library'] });
           } else if (msg.type === 'radar_new_drops') {
             queryClient.invalidateQueries({ queryKey: ['radar'] });
           } else if (msg.type === 'catalog_artist_refreshed') {

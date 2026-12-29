@@ -7,11 +7,14 @@ import { useDownloadsUiStore } from '../state/downloadsUi';
 import { Badge, Button, Card, Modal, Segmented, type BadgeTone } from '../ui';
 
 export interface CertificateTarget {
+  localTrackId?: number | null;
   title: string;
   artist?: string;
   album?: string;
   peerSource?: string | null;
   approveJobId?: string | null;
+  masterCeiling?: string | null;
+  masterCeilingSource?: string | null;
   onPickSource?: () => void;
   onDismiss?: () => void;
   report: ForensicsReport;
@@ -29,6 +32,8 @@ interface CertModalState {
     album?: string;
     existingAuditJson?: string | null;
     peerSource?: string | null;
+    masterCeiling?: string | null;
+    masterCeilingSource?: string | null;
     onPickSource?: () => void;
     onDismiss?: () => void;
   }) => Promise<void>;
@@ -47,6 +52,8 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
     album,
     existingAuditJson,
     peerSource,
+    masterCeiling,
+    masterCeilingSource,
     onPickSource,
     onDismiss,
   }) => {
@@ -54,7 +61,18 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
       try {
         const parsed = JSON.parse(existingAuditJson) as ForensicsReport;
         set({
-          target: { title, artist, album, peerSource, onPickSource, onDismiss, report: parsed },
+          target: {
+            localTrackId,
+            title,
+            artist,
+            album,
+            peerSource,
+            masterCeiling,
+            masterCeilingSource,
+            onPickSource,
+            onDismiss,
+            report: parsed,
+          },
           loading: false,
           error: null,
         });
@@ -65,10 +83,13 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
     }
     set({
       target: {
+        localTrackId,
         title,
         artist,
         album,
         peerSource,
+        masterCeiling,
+        masterCeilingSource,
         onPickSource,
         onDismiss,
         report: {
@@ -92,7 +113,18 @@ export const useCertificateModalStore = create<CertModalState>((set) => ({
     try {
       const res = await api.auditLocalTrack(localTrackId);
       set({
-        target: { title, artist, album, peerSource, onPickSource, onDismiss, report: res.report },
+        target: {
+          localTrackId,
+          title,
+          artist,
+          album,
+          peerSource,
+          masterCeiling: res.track?.master_ceiling ?? masterCeiling,
+          masterCeilingSource: res.track?.master_ceiling_source ?? masterCeilingSource,
+          onPickSource,
+          onDismiss,
+          report: res.report,
+        },
         loading: false,
         error: null,
       });
@@ -133,7 +165,74 @@ export function MasteringCertificateModal() {
     },
   });
 
+  const lockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.lockTrackBestAvailable(trackId, 'confirmed_best'),
+    onSuccess: (res) => {
+      useCertificateModalStore.setState((s) =>
+        s.target
+          ? {
+              target: {
+                ...s.target,
+                masterCeiling: res.master_ceiling,
+                masterCeilingSource: res.master_ceiling_source,
+              },
+            }
+          : s,
+      );
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Marked as Best Available',
+        subtitle: target ? `${target.title} will stay quiet in upgrade checks` : undefined,
+        tone: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not lock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
+
+  const unlockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
+    onSuccess: () => {
+      useCertificateModalStore.setState((s) =>
+        s.target
+          ? {
+              target: {
+                ...s.target,
+                masterCeiling: null,
+                masterCeilingSource: null,
+              },
+            }
+          : s,
+      );
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Unlocked upgrade checks',
+        subtitle: target ? `${target.title} can be upgraded again` : undefined,
+        tone: 'default',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not unlock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
+
   if (!target) return null;
+
+  const isCeilingLocked =
+    target.masterCeiling === 'confirmed_best' || target.masterCeiling === 'lossy_best';
+  const ceilingBadgeLabel =
+    target.masterCeiling === 'lossy_best' ? 'Swarm Ceiling' : 'Best Available';
 
   const { report } = target;
   const bins = report.spectrum_bins_db.length ? report.spectrum_bins_db : [-110];
@@ -242,10 +341,40 @@ export function MasteringCertificateModal() {
       maxWidth="lg"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <Badge tone={verdictTone} icon="verified">
-            {verdictLabel}
-          </Badge>
           <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={verdictTone} icon="verified">
+              {verdictLabel}
+            </Badge>
+            {isCeilingLocked && (
+              <Badge tone="neutral" icon="lock">
+                {ceilingBadgeLabel}
+              </Badge>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {target.localTrackId != null && !loading && (
+              isCeilingLocked ? (
+                <Button
+                  size="md"
+                  variant="ghost"
+                  icon="lock_open"
+                  loading={unlockBestMut.isPending}
+                  onClick={() => unlockBestMut.mutate(target.localTrackId!)}
+                >
+                  Unlock Upgrade Checks
+                </Button>
+              ) : (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  icon="lock"
+                  loading={lockBestMut.isPending}
+                  onClick={() => lockBestMut.mutate(target.localTrackId!)}
+                >
+                  Mark as Best Available
+                </Button>
+              )
+            )}
             {target.onDismiss && !loading && (
               <Button
                 size="md"

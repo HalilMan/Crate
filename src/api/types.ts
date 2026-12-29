@@ -121,6 +121,8 @@ export interface LocalTrack {
   isrc: string | null;
   quality_tier: QualityTier;
   audit_json: string | null;
+  master_ceiling?: 'confirmed_best' | 'lossy_best' | 'cd_16' | string | null;
+  master_ceiling_source?: string | null;
 }
 
 export type IntegrityStatus =
@@ -544,12 +546,30 @@ export interface PeerReputationItem {
   username: string;
   avg_speed_bps: number;
   completed_count: number;
+  failed_count?: number;
   stall_count: number;
   fake_count: number;
+  fake_strikes?: number;
   reject_count: number;
+  shadow_banned?: boolean;
   cooldown_until: number;
   is_cooled_down: boolean;
   last_seen: number;
+}
+
+export interface ShareHealthResponse {
+  uploading_slots: number;
+  upload_slots_limit: number;
+  upload_speed_bps: number;
+  upload_speed_limit_kib: number;
+  shared_dirs_count: number;
+  shared_files_count: number;
+  files_uploaded_session: number;
+  listen_port: number;
+  upnp_ok: boolean;
+  port_status: 'open' | 'closed' | 'manual' | 'offline' | string;
+  status_label: string;
+  hint: string | null;
 }
 
 export interface PlaylistTrackDiff {
@@ -604,6 +624,8 @@ export interface AuditSummary {
   verified_hires_count: number;
   verified_cd_count: number;
   unverified_flac_count: number;
+  best_available_count?: number;
+  best_available_tracks?: LocalTrack[];
 }
 
 export interface RadarRelease {

@@ -10,6 +10,7 @@ import { LiveCardCover } from '../components/LiveCardCover';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { MasteringHealthStrip } from '../components/MasteringHealthStrip';
+import { IntegritySweepProgressBar, useIntegritySweep } from '../components/IntegritySweepBar';
 import {
   UnifiedAlbumGroup,
   type UnifiedAlbumGroupRowItem,
@@ -48,6 +49,7 @@ import {
   Icon,
   IconButton,
   MissingCoverBadge,
+  Modal,
   SearchInput,
   Segmented,
   Select,
@@ -209,6 +211,27 @@ export function ShelfPage({
   const expandedLabSet = useMemo(() => new Set(masteringExpandedGroups), [masteringExpandedGroups]);
   const [diagCopied, setDiagCopied] = useState(false);
   const [confirmApproveSuspectOpen, setConfirmApproveSuspectOpen] = useState(false);
+  const [bestAvailableModalOpen, setBestAvailableModalOpen] = useState(false);
+  const integritySweep = useIntegritySweep(subTab === 'lab');
+  const unlockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Unlocked upgrade checks',
+        subtitle: 'Track can be upgraded again in Mastering',
+        tone: 'default',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not unlock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
   const dismissedMasteringIds = useMasteringUiStore((s) => s.dismissedIds);
   const dismissMasteringTrack = useMasteringUiStore((s) => s.dismissTrack);
   const restoreAllMastering = useMasteringUiStore((s) => s.restoreAll);
@@ -441,6 +464,8 @@ export function ShelfPage({
       artist: tr.artist_name,
       album: tr.album_title,
       existingAuditJson: tr.audit_json,
+      masterCeiling: tr.master_ceiling,
+      masterCeilingSource: tr.master_ceiling_source,
       onPickSource: () =>
         enqueueMut.mutate({
           items: [toUpgradeInput(tr, true)],
@@ -602,6 +627,16 @@ export function ShelfPage({
                 Restore ({masteringData.dismissedCount})
               </Button>
             )}
+            <Button
+              size="md"
+              variant="secondary"
+              icon="verified_user"
+              disabled={integritySweep.isRunning}
+              loading={integritySweep.isStarting}
+              onClick={() => integritySweep.start()}
+            >
+              Verify Integrity
+            </Button>
             {masteringData.activeLossyCount > 0 && (
               <Button
                 size="md"
@@ -1548,6 +1583,26 @@ export function ShelfPage({
                 onSelectFilter={setLabFilter}
               />
 
+              {/* Live Integrity Sweep Progress */}
+              <IntegritySweepProgressBar
+                onCancel={integritySweep.cancel}
+                isCancelling={integritySweep.isCancelling}
+              />
+
+              {/* Subtle Best Available count chip */}
+              {(auditData.best_available_count ?? 0) > 0 && (
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setBestAvailableModalOpen(true)}
+                    className="pd-press pd-caption pd-tabular inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)] hover:text-[var(--pd-ink-1)]"
+                  >
+                    <Icon name="lock" size={14} />
+                    Best Available ({auditData.best_available_count})
+                  </button>
+                </div>
+              )}
+
               {/* 2. Integrated Compact Toolbar: Filter Pills + Search + Compact Grouped + Collapse All */}
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented<MasteringFilter>
@@ -1891,6 +1946,82 @@ export function ShelfPage({
           )}
         </div>
       )}
+
+      <Modal
+        open={bestAvailableModalOpen}
+        onClose={() => setBestAvailableModalOpen(false)}
+        title="Best Available Tracks"
+        subtitle="Locked tracks are kept quiet during upgrade checks until unlocked."
+        maxWidth="md"
+        footer={
+          <div className="flex w-full justify-end">
+            <Button size="md" variant="secondary" onClick={() => setBestAvailableModalOpen(false)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        {(auditData?.best_available_tracks ?? []).length === 0 ? (
+          <EmptyState
+            icon="lock_open"
+            title="No locked tracks"
+            description="Mark a track as Best Available from its Mastering Certificate to hide upgrade prompts."
+          />
+        ) : (
+          <div>
+            {(auditData?.best_available_tracks ?? []).map((tr, idx) => (
+              <div key={tr.id}>
+                {idx > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{ backgroundColor: 'var(--pd-hairline)' }}
+                    className="mx-1 h-px"
+                  />
+                )}
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBestAvailableModalOpen(false);
+                      void openForLocalTrack({
+                        localTrackId: tr.id,
+                        title: tr.title,
+                        artist: tr.artist_name,
+                        album: tr.album_title,
+                        existingAuditJson: tr.audit_json,
+                        masterCeiling: tr.master_ceiling,
+                        masterCeilingSource: tr.master_ceiling_source,
+                      });
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer text-left"
+                  >
+                    <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                      {tr.title}
+                    </p>
+                    <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                      {tr.artist_name} · {tr.album_title}
+                    </p>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone="neutral" icon="lock">
+                      {tr.master_ceiling === 'lossy_best' ? 'Swarm Ceiling' : 'Best Available'}
+                    </Badge>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="lock_open"
+                      loading={unlockBestMut.isPending && unlockBestMut.variables === tr.id}
+                      onClick={() => unlockBestMut.mutate(tr.id)}
+                    >
+                      Unlock
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
 
       <ConfirmModal
         open={confirmApproveSuspectOpen}

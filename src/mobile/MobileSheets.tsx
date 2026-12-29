@@ -48,10 +48,13 @@ import { MobileSheet } from './MobileSheet';
 import { PairingScreen } from './PairingScreen';
 
 export interface MobileCertPayload {
+  localTrackId?: number | null;
   title: string;
   artist?: string;
   album?: string;
   peerSource?: string | null;
+  masterCeiling?: string | null;
+  masterCeilingSource?: string | null;
   onPickSource?: () => void;
   onDismiss?: () => void;
   report: ForensicsReport;
@@ -285,8 +288,86 @@ export function MobileCertSheet({
   cert: MobileCertPayload | null;
   onClose: () => void;
 }) {
+  const qc = useQueryClient();
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const [ceilingOverride, setCeilingOverride] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    setCeilingOverride(undefined);
+  }, [cert]);
+
+  const lockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.lockTrackBestAvailable(trackId, 'confirmed_best'),
+    onSuccess: (res) => {
+      setCeilingOverride(res.master_ceiling);
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Marked as Best Available',
+        subtitle: cert ? `${cert.title} will stay quiet in upgrade checks` : undefined,
+        tone: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not lock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
+
+  const unlockBestMut = useMutation({
+    mutationFn: (trackId: number) => api.unlockTrackBestAvailable(trackId),
+    onSuccess: () => {
+      setCeilingOverride(null);
+      qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['library'] });
+      pushToast({
+        title: 'Unlocked upgrade checks',
+        subtitle: cert ? `${cert.title} can be upgraded again` : undefined,
+        tone: 'default',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not unlock track',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    },
+  });
+
   if (!cert) return null;
   const { report } = cert;
+  const effectiveCeiling = ceilingOverride !== undefined ? ceilingOverride : cert.masterCeiling;
+  const isCeilingLocked =
+    effectiveCeiling === 'confirmed_best' || effectiveCeiling === 'lossy_best';
+  const ceilingBadgeLabel =
+    effectiveCeiling === 'lossy_best' ? 'Swarm Ceiling' : 'Best Available';
+  const integrityText =
+    report.integrity_status === 'md5_mismatch'
+      ? 'MD5 Mismatch'
+      : report.integrity_status === 'corrupt'
+        ? 'Corrupt CRC'
+        : report.integrity_status === 'truncated'
+          ? 'Truncated'
+          : report.integrity_status === 'no_md5_crc_ok'
+            ? 'CRC OK (No MD5)'
+            : report.md5_valid === false
+              ? 'MD5 Fail'
+              : report.md5_valid
+                ? 'MD5 OK'
+                : report.integrity_status === 'ok'
+                  ? 'Decode OK'
+                  : 'Checked';
+  const hasM1Metrics =
+    report.lufs != null ||
+    report.true_peak_db != null ||
+    report.dr_score != null ||
+    report.fake_24bit ||
+    report.upsampled ||
+    report.soft_high_end;
   const bins = report.spectrum_bins_db.length ? report.spectrum_bins_db : [-110];
   const w = 360;
   const h = 150;
@@ -322,14 +403,21 @@ export function MobileCertSheet({
               {report.sample_rate ? ` / ${(report.sample_rate / 1000).toFixed(1)} kHz` : ''}
             </p>
           </div>
-          <Badge
-            tone={
-              report.verdict === 'Pass' ? 'ok' : report.verdict === 'Suspect' ? 'warn' : 'err'
-            }
-            icon="verified"
-          >
-            {report.verdict}
-          </Badge>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <Badge
+              tone={
+                report.verdict === 'Pass' ? 'ok' : report.verdict === 'Suspect' ? 'warn' : 'err'
+              }
+              icon="verified"
+            >
+              {report.verdict}
+            </Badge>
+            {isCeilingLocked && (
+              <Badge tone="neutral" icon="lock">
+                {ceilingBadgeLabel}
+              </Badge>
+            )}
+          </div>
         </Card>
 
         <div
@@ -366,16 +454,58 @@ export function MobileCertSheet({
             </p>
           </Card>
           <Card surface="surface-1" padding="sm">
-            <p className="pd-caption text-[var(--pd-ink-3)]">FLAC MD5 / LSB</p>
-            <p className="pd-body-md mt-0.5 font-medium text-[var(--pd-ink-1)]">
-              {report.md5_valid === false
-                ? 'Mismatch'
-                : report.md5_valid
-                  ? 'Verified OK'
-                  : 'Checked'}
+            <p className="pd-caption text-[var(--pd-ink-3)]">Integrity / LSB</p>
+            <p className="pd-body-md pd-tabular mt-0.5 font-medium text-[var(--pd-ink-1)]">
+              {integrityText}
+              {report.zero_padded_ratio !== null
+                ? ` · ${(report.zero_padded_ratio * 100).toFixed(1)}% Z`
+                : ''}
             </p>
           </Card>
         </div>
+
+        {hasM1Metrics && (
+          <div className="grid grid-cols-2 gap-2.5">
+            <Card surface="surface-1" padding="sm">
+              <p className="pd-caption text-[var(--pd-ink-3)]">Loudness</p>
+              <p className="pd-body-md pd-tabular mt-0.5 font-medium text-[var(--pd-ink-1)]">
+                {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '—'}
+              </p>
+            </Card>
+            <Card surface="surface-1" padding="sm">
+              <p className="pd-caption text-[var(--pd-ink-3)]">True Peak</p>
+              <p
+                className={`pd-body-md pd-tabular mt-0.5 font-medium ${
+                  report.clipping_detected ? 'text-[var(--pd-warn)]' : 'text-[var(--pd-ink-1)]'
+                }`}
+              >
+                {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '—'}
+                {report.clipping_detected ? ' · Clip' : ''}
+              </p>
+            </Card>
+            <Card surface="surface-1" padding="sm">
+              <p className="pd-caption text-[var(--pd-ink-3)]">Dynamic Range</p>
+              <p className="pd-body-md pd-tabular mt-0.5 font-medium text-[var(--pd-ink-1)]">
+                {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '—'}
+                {report.lra != null ? ` · LRA ${report.lra.toFixed(1)}` : ''}
+              </p>
+            </Card>
+            <Card surface="surface-1" padding="sm">
+              <p className="pd-caption text-[var(--pd-ink-3)]">Audit Notes</p>
+              <p className="pd-body-md mt-0.5 font-medium text-[var(--pd-ink-1)]">
+                {report.fake_24bit
+                  ? 'Fake 24-bit'
+                  : report.upsampled
+                    ? 'Upsampled'
+                    : report.soft_high_end
+                      ? 'Soft High End'
+                      : report.clipping_detected
+                        ? 'Intersample Clip'
+                        : 'Clean Master'}
+              </p>
+            </Card>
+          </div>
+        )}
 
         {cert.peerSource && (
           <p className="pd-caption text-[var(--pd-ink-3)]">
@@ -383,39 +513,68 @@ export function MobileCertSheet({
           </p>
         )}
 
-        {(cert.onPickSource || cert.onDismiss) && (
+        {(cert.localTrackId != null || cert.onPickSource || cert.onDismiss) && (
           <div
             style={{ borderTop: '1px solid var(--pd-hairline)' }}
-            className="flex flex-wrap items-center gap-2 pt-3"
+            className="flex flex-col gap-2 pt-3"
           >
-            {cert.onPickSource && (
-              <Button
-                size="lg"
-                variant="secondary"
-                icon="tune"
-                className="min-w-0 flex-1"
-                onClick={() => {
-                  const pick = cert.onPickSource;
-                  onClose();
-                  pick?.();
-                }}
-              >
-                Pick Source
-              </Button>
+            {cert.localTrackId != null && (
+              isCeilingLocked ? (
+                <Button
+                  size="lg"
+                  variant="ghost"
+                  icon="lock_open"
+                  loading={unlockBestMut.isPending}
+                  className="w-full"
+                  onClick={() => unlockBestMut.mutate(cert.localTrackId!)}
+                >
+                  Unlock Upgrade Checks
+                </Button>
+              ) : (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  icon="lock"
+                  loading={lockBestMut.isPending}
+                  className="w-full"
+                  onClick={() => lockBestMut.mutate(cert.localTrackId!)}
+                >
+                  Mark as Best Available
+                </Button>
+              )
             )}
-            {cert.onDismiss && (
-              <Button
-                size="lg"
-                variant="ghost"
-                icon="check_circle"
-                className="min-w-0 flex-1"
-                onClick={() => {
-                  cert.onDismiss?.();
-                  onClose();
-                }}
-              >
-                Mark Verified
-              </Button>
+            {(cert.onPickSource || cert.onDismiss) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {cert.onPickSource && (
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    icon="tune"
+                    className="min-w-0 flex-1"
+                    onClick={() => {
+                      const pick = cert.onPickSource;
+                      onClose();
+                      pick?.();
+                    }}
+                  >
+                    Pick Source
+                  </Button>
+                )}
+                {cert.onDismiss && (
+                  <Button
+                    size="lg"
+                    variant="ghost"
+                    icon="check_circle"
+                    className="min-w-0 flex-1"
+                    onClick={() => {
+                      cert.onDismiss?.();
+                      onClose();
+                    }}
+                  >
+                    Mark Verified
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         )}
