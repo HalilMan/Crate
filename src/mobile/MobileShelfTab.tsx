@@ -138,6 +138,8 @@ function FilterChip({
 export function MobileShelfTab({
   scrollRef,
   sub,
+  decadeFilter = null,
+  onClearDecadeFilter,
   onChangeSub,
   onOpenLocalAlbum,
   onOpenCatalogAlbum,
@@ -146,6 +148,8 @@ export function MobileShelfTab({
 }: {
   scrollRef?: RefObject<HTMLElement | null>;
   sub: MobileShelfSub;
+  decadeFilter?: number | null;
+  onClearDecadeFilter?: () => void;
   onChangeSub: (sub: MobileShelfSub) => void;
   onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
   onOpenCatalogAlbum?: (
@@ -348,6 +352,10 @@ export function MobileShelfTab({
 
   const filteredAlbums = useMemo(() => {
     const base = effectiveAlbums.filter((a) => {
+      if (decadeFilter != null) {
+        const y = a.release_year;
+        if (!y || y < decadeFilter || y >= decadeFilter + 10) return false;
+      }
       if (
         q &&
         !(a.title ?? '').toLowerCase().includes(q) &&
@@ -389,7 +397,7 @@ export function MobileShelfTab({
       return (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
     });
     return sorted;
-  }, [effectiveAlbums, q, albumFilter, albumSort, missingCoverOnly, missingCoverIdSet]);
+  }, [effectiveAlbums, q, albumFilter, albumSort, missingCoverOnly, missingCoverIdSet, decadeFilter]);
 
   const stackedAlbums = useMemo(
     () => buildStackedAlbums(filteredAlbums, stackEditions),
@@ -727,6 +735,26 @@ export function MobileShelfTab({
             { value: 'lab', label: 'Mastering' },
           ]}
         />
+
+        {sub === 'albums' && decadeFilter != null && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onClearDecadeFilter?.()}
+              style={{
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'var(--pd-accent-soft)',
+                color: 'var(--pd-accent)',
+                border: '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)',
+              }}
+              className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 px-3.5 font-medium"
+            >
+              <Icon name="history" size={16} />
+              <span className="pd-tabular">Era: {decadeFilter}s</span>
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        )}
 
         {sub !== 'lab' && (
           <div className="flex w-full min-w-0 items-center gap-2">

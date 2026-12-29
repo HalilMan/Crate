@@ -26,6 +26,7 @@ import type {
   DuplicatesResponse,
   ExploreResponse,
   ForensicsReport,
+  GenreAliasEntry,
   HomeRecommendationsResponse,
   IntegritySweepStatus,
   JobCandidatesResponse,
@@ -41,6 +42,7 @@ import type {
   MissingScanResponse,
   PeerReputationItem,
   PlayEventPayload,
+  QuickDigResponse,
   RemotePlayerCommandPayload,
   RemotePlayerReportPayload,
   RemotePlayerState,
@@ -54,6 +56,9 @@ import type {
   SlskdStatus,
   SortDirection,
   SoulseekSearchResponse,
+  StatsExportFormat,
+  StatsOverviewResponse,
+  StatsRange,
   TrackPageResponse,
   UndoResult,
   UpdaterCheckResponse,
@@ -813,4 +818,51 @@ export const api = {
   checkDesktopUpdate: () => apiFetch<UpdaterCheckResponse>('/api/v1/updater/check'),
   installDesktopUpdate: () =>
     apiFetch<{ started: boolean }>('/api/v1/updater/install', { method: 'POST' }),
+
+  // Collector's Stats, Quick Dig, Genre Aliases & Export
+  getStatsOverview: (range: StatsRange = 'all') =>
+    apiFetch<StatsOverviewResponse>(`/api/v1/stats/overview?range=${encodeURIComponent(range)}`),
+  getStatsQuickDig: (hour?: number) => {
+    const qs = typeof hour === 'number' && Number.isFinite(hour) ? `?hour=${Math.floor(hour) % 24}` : '';
+    return apiFetch<QuickDigResponse>(`/api/v1/stats/quick-dig${qs}`);
+  },
+  getGenreAliases: () => apiFetch<GenreAliasEntry[]>('/api/v1/stats/genre-aliases'),
+  saveGenreAlias: (raw: string, canonical: string) =>
+    apiFetch<{ ok: boolean; raw_genre: string; canonical_genre: string }>(
+      '/api/v1/stats/genre-aliases',
+      {
+        method: 'POST',
+        body: JSON.stringify({ raw_genre: raw, canonical_genre: canonical }),
+      },
+    ),
+  deleteGenreAlias: (raw: string) =>
+    apiFetch<{ ok: boolean; deleted: boolean; raw_genre: string }>(
+      `/api/v1/stats/genre-aliases/${encodeURIComponent(raw)}`,
+      { method: 'DELETE' },
+    ),
+  exportStats: async (
+    format: StatsExportFormat,
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> => {
+    const res = await fetch(
+      apiUrl(`/api/v1/stats/export?format=${encodeURIComponent(format)}`),
+      { headers: { ...getAuthHeaders() } },
+    );
+    if (res.status === 401) {
+      useConnectionStore.getState().setAuthError(true);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    const contentType =
+      res.headers.get('content-type') ||
+      (format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8');
+    const disposition = res.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename =
+      match?.[1] ||
+      (format === 'csv' ? 'crate-listening-history.csv' : 'crate-listenbrainz-export.json');
+    const blob = await res.blob();
+    return { blob, filename, contentType };
+  },
 };

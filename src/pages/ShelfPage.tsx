@@ -117,6 +117,8 @@ export function ShelfPage({
   albumSort: controlledAlbumSort,
   collectionScope: controlledCollectionScope,
   searchText: controlledSearchText,
+  decadeFilter = null,
+  onClearDecadeFilter,
   onChangeCollectionView,
   onPatchCollectionState,
   onOpenLocalAlbum,
@@ -129,6 +131,8 @@ export function ShelfPage({
   albumSort?: AlbumSortMode;
   collectionScope?: CollectionFilter;
   searchText?: string;
+  decadeFilter?: number | null;
+  onClearDecadeFilter?: () => void;
   onChangeSubTab?: (t: 'collection' | 'wanted' | 'lab') => void;
   onChangeCollectionView?: (v: ShelfViewMode) => void;
   onPatchCollectionState?: (patch: {
@@ -480,6 +484,10 @@ export function ShelfPage({
   const filteredAlbums = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return albums.filter((al) => {
+      if (decadeFilter != null) {
+        const y = al.release_year;
+        if (!y || y < decadeFilter || y >= decadeFilter + 10) return false;
+      }
       if (q && !al.title.toLowerCase().includes(q) && !al.artist_name.toLowerCase().includes(q)) {
         return false;
       }
@@ -501,7 +509,7 @@ export function ShelfPage({
       }
       return true;
     });
-  }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverOnly, missingCoverIdSet]);
+  }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverOnly, missingCoverIdSet, decadeFilter]);
 
   const stackedAlbums = useMemo(
     () => buildStackedAlbums(filteredAlbums, stackEditions),
@@ -960,6 +968,24 @@ export function ShelfPage({
 
           {/* Quiet Filter, Selection, Duplicates & Stacking Chips Row */}
           <div className="flex flex-wrap items-center gap-2">
+            {collectionView === 'albums' && decadeFilter != null && (
+              <button
+                type="button"
+                onClick={() => onClearDecadeFilter?.()}
+                style={{
+                  height: 'var(--pd-h-sm)',
+                  borderRadius: 'var(--r-pill)',
+                  backgroundColor: 'var(--pd-accent-soft)',
+                  color: 'var(--pd-accent)',
+                  border: '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)',
+                }}
+                className="pd-press pd-body-sm inline-flex cursor-pointer items-center gap-1.5 px-3 font-medium"
+              >
+                <Icon name="history" size={16} />
+                <span className="pd-tabular">Era: {decadeFilter}s</span>
+                <Icon name="close" size={15} />
+              </button>
+            )}
             {collectionView === 'albums' && (
               <button
                 type="button"

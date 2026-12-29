@@ -33,6 +33,7 @@ import { DeskPage } from './pages/DeskPage';
 import { DigPage } from './pages/DigPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { ShelfPage } from './pages/ShelfPage';
+import { StatsPage } from './pages/StatsPage';
 import { MobileShell } from './mobile/MobileShell';
 import { isNativeMobile } from './state/connection';
 import type { AlbumDetailSeed, ArtistDetailSeed } from './lib/detailSeed';
@@ -79,7 +80,9 @@ type ViewState =
       albumSort?: ShelfAlbumSort;
       collectionScope?: ShelfCollectionFilter;
       searchText?: string;
+      decade?: number | null;
     }
+  | { tab: 'stats' }
   | { tab: 'downloads' }
   | { tab: 'now_playing' }
   | { tab: 'settings'; section?: SettingsTab }
@@ -136,6 +139,7 @@ function normalizeView(view: ViewState): ViewState {
         albumSort: view.albumSort ?? useUiPrefsStore.getState().libraryAlbumSort,
         collectionScope: view.collectionScope ?? 'all',
         searchText: view.searchText ?? '',
+        decade: view.decade ?? null,
       };
     case 'settings':
       return {
@@ -177,6 +181,8 @@ function hashForView(view: ViewState): string {
       }
       return base;
     }
+    case 'stats':
+      return '#/stats';
     case 'downloads':
       return '#/downloads';
     case 'now_playing':
@@ -206,6 +212,8 @@ function viewKeyForAnimation(view: ViewState): string {
       return 'dig';
     case 'shelf':
       return `shelf:${view.sub}`;
+    case 'stats':
+      return 'stats';
     case 'downloads':
       return 'downloads';
     case 'now_playing':
@@ -236,6 +244,9 @@ function parseHashToView(rawHash: string): ViewState {
   }
   if (segments[0] === 'explore') {
     return { tab: 'explore' };
+  }
+  if (segments[0] === 'stats') {
+    return { tab: 'stats' };
   }
   if (segments[0] === 'downloads') {
     return { tab: 'downloads' };
@@ -342,6 +353,7 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
   switch (a.tab) {
     case 'desk':
     case 'explore':
+    case 'stats':
     case 'downloads':
     case 'now_playing':
       return true;
@@ -360,7 +372,8 @@ function viewsEqual(a: ViewState, b: ViewState): boolean {
       const rhs = b as Extract<ViewState, { tab: 'shelf' }>;
       return (
         a.sub === rhs.sub &&
-        (a.collectionView ?? 'albums') === (rhs.collectionView ?? 'albums')
+        (a.collectionView ?? 'albums') === (rhs.collectionView ?? 'albums') &&
+        (a.decade ?? null) === (rhs.decade ?? null)
       );
     }
     case 'artist_local':
@@ -394,6 +407,8 @@ function rootViewForSidebarNav(id: SidebarNavId): ViewState {
       return { tab: 'shelf', sub: 'wanted' };
     case 'mastering':
       return { tab: 'shelf', sub: 'lab' };
+    case 'stats':
+      return { tab: 'stats' };
     case 'downloads':
       return { tab: 'downloads' };
   }
@@ -418,6 +433,8 @@ function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
     case 'artist_local':
     case 'album_local':
       return 'library';
+    case 'stats':
+      return 'stats';
     case 'downloads':
       return 'downloads';
     case 'now_playing':
@@ -1140,6 +1157,12 @@ function Shell() {
                   albumSort={view.albumSort}
                   collectionScope={view.collectionScope}
                   searchText={view.searchText}
+                  decadeFilter={view.decade ?? null}
+                  onClearDecadeFilter={() =>
+                    patchCurrentView((cur) =>
+                      cur.tab === 'shelf' ? { ...cur, decade: null } : cur,
+                    )
+                  }
                   onChangeSubTab={(sub) =>
                     pushView({
                       tab: 'shelf',
@@ -1166,6 +1189,26 @@ function Shell() {
                     pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }
                   onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                />
+              )}
+              {view.tab === 'stats' && (
+                <StatsPage
+                  onOpenLocalArtist={(id, seed) =>
+                    pushView({ tab: 'artist_local', id, seed, tabOrigin: 'stats' })
+                  }
+                  onOpenLocalAlbum={(id, seed) =>
+                    pushView({ tab: 'album_local', id, seed, tabOrigin: 'stats' })
+                  }
+                  onOpenLibraryDecade={(decade) =>
+                    pushView({
+                      tab: 'shelf',
+                      sub: 'collection',
+                      collectionView: 'albums',
+                      albumSort: 'year',
+                      decade,
+                    })
+                  }
+                  onOpenMastering={() => pushView({ tab: 'shelf', sub: 'lab' })}
                 />
               )}
               {view.tab === 'downloads' && <DownloadsPage />}

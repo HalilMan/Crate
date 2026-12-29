@@ -55,6 +55,7 @@ export const DEFAULT_SIDEBAR_ORDER = [
   'library',
   'wanted',
   'mastering',
+  'stats',
   'downloads',
 ] as const;
 export type SidebarNavId = (typeof DEFAULT_SIDEBAR_ORDER)[number];

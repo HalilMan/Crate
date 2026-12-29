@@ -16,6 +16,7 @@ export const SIDEBAR_NAV_META: Record<SidebarNavId, SidebarNavMeta> = {
   library: { id: 'library', label: 'Library', icon: 'library_music', tourId: 'shelf' },
   wanted: { id: 'wanted', label: 'Wanted', icon: 'playlist_add' },
   mastering: { id: 'mastering', label: 'Mastering', icon: 'graphic_eq' },
+  stats: { id: 'stats', label: 'Stats', icon: 'monitoring' },
   downloads: { id: 'downloads', label: 'Downloads', icon: 'download', tourId: 'deck' },
 };
 

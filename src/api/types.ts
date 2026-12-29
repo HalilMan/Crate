@@ -935,3 +935,267 @@ export interface RemotePlayerCommandPayload {
 export interface RemotePlayerCommandEvent extends RemotePlayerCommandPayload {
   issued_at: number;
 }
+
+// --- Collector's Stats & Telemetry (v2.4.9 / v2.5.0) ---
+
+export type StatsRange = '7d' | '30d' | 'year' | 'all';
+
+export interface TopArtistStat {
+  artist_key: string;
+  artist_name: string;
+  artist: string;
+  local_artist_id: number | null;
+  play_count: number;
+  recorded_plays: number;
+  external_plays: number;
+  total_duration_ms: number;
+  total_minutes: number;
+}
+
+export interface TopAlbumStat {
+  album_key: string;
+  album_title: string;
+  artist_name: string;
+  artist: string;
+  album_id: number | null;
+  play_count: number;
+  recorded_plays: number;
+  external_plays: number;
+  total_duration_ms: number;
+  total_minutes: number;
+}
+
+export interface TopTrackStat {
+  track_title: string;
+  artist_name: string;
+  artist: string;
+  album_title: string;
+  track_id: number | null;
+  album_id: number | null;
+  play_count: number;
+  recorded_plays: number;
+  external_plays: number;
+  total_duration_ms: number;
+  total_minutes: number;
+}
+
+export interface ListeningHourBucket {
+  hour: number;
+  plays: number;
+  total_duration_ms: number;
+  total_minutes: number;
+}
+
+export interface ListeningDowBucket {
+  dow: number;
+  label: string;
+  plays: number;
+  total_duration_ms: number;
+  total_minutes: number;
+}
+
+export interface RisingObsessionStat {
+  artist_key: string;
+  artist_name: string;
+  artist: string;
+  local_artist_id: number | null;
+  plays_14d: number;
+  plays_90d: number;
+  baseline_14d_avg: number;
+  velocity_pct: number;
+}
+
+export interface RecentlyForgottenStat {
+  artist_key: string;
+  artist_name: string;
+  artist: string;
+  local_artist_id: number | null;
+  total_plays: number;
+  last_played_at: number;
+  days_since_last_play: number;
+}
+
+export interface AlbumVsTrackRatio {
+  full_album_sessions: number;
+  track_jumper_sessions: number;
+  total_sessions: number;
+  full_album_ratio_pct: number;
+  track_jumper_ratio_pct: number;
+  classification: string;
+}
+
+export interface MonthlyTopArtistStat {
+  month: string;
+  artist_key: string;
+  artist_name: string;
+  artist: string;
+  local_artist_id: number | null;
+  play_count: number;
+  total_duration_ms: number;
+}
+
+export interface ListeningStats {
+  total_plays: number;
+  recorded_plays: number;
+  external_plays: number;
+  all_time_external_plays: number;
+  total_duration_ms: number;
+  total_listening_minutes: number;
+  unique_artists: number;
+  unique_albums: number;
+  unique_tracks: number;
+  top_artists: TopArtistStat[];
+  top_albums: TopAlbumStat[];
+  top_tracks: TopTrackStat[];
+  hours: ListeningHourBucket[];
+  dow: ListeningDowBucket[];
+  rising_obsessions: RisingObsessionStat[];
+  recently_forgotten: RecentlyForgottenStat[];
+  album_vs_track_ratio: AlbumVsTrackRatio;
+  monthly_top_artists: MonthlyTopArtistStat[];
+}
+
+export interface MonthlyGrowthPoint {
+  month: string;
+  tracks_added: number;
+  cumulative_tracks: number;
+  bytes_added: number;
+}
+
+export interface LibraryGrowthStats {
+  total_artists: number;
+  total_albums: number;
+  total_tracks: number;
+  total_size_bytes: number;
+  monthly_additions: MonthlyGrowthPoint[];
+}
+
+export interface MonthlyCountPoint {
+  month: string;
+  count: number;
+}
+
+export interface UpgradeLedgerEntry {
+  job_id: string;
+  artist: string;
+  album: string;
+  title: string;
+  imported_path: string | null;
+  imported_at: number;
+  codec: string | null;
+  quality_tier: string | null;
+  bit_depth: number | null;
+  sample_rate: number | null;
+  album_id: number | null;
+}
+
+export interface UpgradesCompletedStats {
+  total_upgrades: number;
+  timeline: MonthlyCountPoint[];
+  recent_ledger: UpgradeLedgerEntry[];
+}
+
+export interface FakesBlockedStats {
+  total_fakes_blocked: number;
+  rejected_hashes_count: number;
+  peer_fake_strikes_total: number;
+  peer_fake_count_total: number;
+  shadow_banned_peers: number;
+}
+
+export interface CorruptedHealedStats {
+  healed_count: number;
+  currently_corrupted_count: number;
+  verified_ok_count: number;
+}
+
+export interface SonicAveragesStats {
+  avg_dr14: number | null;
+  avg_lufs: number | null;
+  avg_true_peak_db: number | null;
+  hires_pct: number;
+  lossless_pct: number;
+  hires_tracks: number;
+  lossless_tracks: number;
+  measured_dr_tracks: number;
+  measured_lufs_tracks: number;
+}
+
+export interface EraDecadeStat {
+  decade: number;
+  label: string;
+  album_count: number;
+  track_count: number;
+  play_count: number;
+}
+
+export interface GenreStat {
+  genre: string;
+  track_count: number;
+  album_count: number;
+  play_count: number;
+  raw_variants: string[];
+}
+
+export interface CollaboratorMvpStat {
+  artist: string;
+  artist_key: string;
+  local_artist_id: number | null;
+  collaboration_tracks: number;
+  total_plays: number;
+  co_credited_with: string[];
+}
+
+export interface BpmHourStat {
+  hour: number;
+  avg_bpm: number | null;
+  min_bpm: number | null;
+  max_bpm: number | null;
+  sample_count: number;
+  dominant_key: string | null;
+}
+
+export interface CollectorStats {
+  library_growth: LibraryGrowthStats;
+  upgrades_completed: UpgradesCompletedStats;
+  fakes_blocked: FakesBlockedStats;
+  corrupted_files_healed: CorruptedHealedStats;
+  sonic_averages: SonicAveragesStats;
+  era_curve: EraDecadeStat[];
+  top_genres: GenreStat[];
+  collaborator_mvp: CollaboratorMvpStat[];
+  bpm_energy_by_hour: BpmHourStat[];
+  has_bpm_data: boolean;
+}
+
+export interface StatsOverviewResponse {
+  range: StatsRange | string;
+  generated_at: number;
+  listening: ListeningStats;
+  collector: CollectorStats;
+}
+
+export interface QuickDigSuggestion {
+  title: string;
+  subtitle: string;
+  kind: 'time_of_day' | 'rising_obsession' | 'top_artist' | 'library_vault' | string;
+  vibe_label: string;
+  query: string;
+  artist: string | null;
+  artist_id: number | null;
+  album_id: number | null;
+  genre: string | null;
+}
+
+export interface QuickDigResponse {
+  hour: number;
+  vibe_label: string;
+  suggestions: QuickDigSuggestion[];
+}
+
+export interface GenreAliasEntry {
+  raw_genre: string;
+  canonical_genre: string;
+}
+
+export type StatsExportFormat = 'listenbrainz_json' | 'csv';

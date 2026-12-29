@@ -271,6 +271,35 @@ export function DigPage({
     queryFn: () => api.getAlbums({ sort: 'recent', limit: 8 }),
     staleTime: 1000 * 60 * 2,
   });
+  const localHour = useMemo(() => new Date().getHours(), []);
+  const { data: quickDig } = useQuery({
+    queryKey: ['stats', 'quick-dig', localHour],
+    queryFn: () => api.getStatsQuickDig(localHour),
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+  });
+  const quickDigItems = useMemo(() => {
+    const dynamic = quickDig?.suggestions ?? [];
+    if (dynamic.length > 0) {
+      return dynamic.slice(0, 6).map((s) => ({
+        key: `${s.kind}-${s.query}`,
+        label: s.title,
+        query: s.query,
+        icon:
+          s.kind === 'rising_obsession'
+            ? 'trending_up'
+            : s.kind === 'time_of_day'
+              ? 'schedule'
+              : 'search',
+      }));
+    }
+    return QUICK_DIG_SUGGESTIONS.map((term) => ({
+      key: term,
+      label: term,
+      query: term,
+      icon: 'search',
+    }));
+  }, [quickDig]);
 
   const radarReleases = radar?.releases ?? [];
   const topActiveArtists = useMemo(
@@ -950,14 +979,18 @@ export function DigPage({
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h2>
-                  <span className="pd-caption text-[var(--pd-ink-3)]">One-click catalog lookup</span>
+                  <span className="pd-caption text-[var(--pd-ink-3)]">
+                    {quickDig?.suggestions?.length
+                      ? quickDig.vibe_label
+                      : 'One-click catalog lookup'}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {QUICK_DIG_SUGGESTIONS.map((term) => (
+                  {quickDigItems.map((item) => (
                     <button
-                      key={term}
+                      key={item.key}
                       type="button"
-                      onClick={() => runQuery(term, 'catalog')}
+                      onClick={() => runQuery(item.query, 'catalog')}
                       style={{
                         height: 'var(--pd-h-sm)',
                         borderRadius: 'var(--r-pill)',
@@ -965,8 +998,8 @@ export function DigPage({
                       }}
                       className="pd-press pd-body-sm inline-flex items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 cursor-pointer transition-colors hover:bg-[var(--pd-surface-3)]"
                     >
-                      <Icon name="search" size={15} className="text-[var(--pd-accent)]" />
-                      <span>{term}</span>
+                      <Icon name={item.icon} size={15} className="text-[var(--pd-accent)]" />
+                      <span>{item.label}</span>
                     </button>
                   ))}
                   {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (

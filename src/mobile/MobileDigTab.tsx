@@ -517,6 +517,36 @@ export function MobileDigTab({
     enabled: isOnline,
     staleTime: 1000 * 60 * 5,
   });
+  const localHour = useMemo(() => new Date().getHours(), []);
+  const { data: quickDig } = useQuery({
+    queryKey: ['stats', 'quick-dig', localHour],
+    queryFn: () => api.getStatsQuickDig(localHour),
+    enabled: isOnline,
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+  });
+  const quickDigItems = useMemo(() => {
+    const dynamic = quickDig?.suggestions ?? [];
+    if (dynamic.length > 0) {
+      return dynamic.slice(0, 6).map((s) => ({
+        key: `${s.kind}-${s.query}`,
+        label: s.title,
+        query: s.query,
+        icon:
+          s.kind === 'rising_obsession'
+            ? 'trending_up'
+            : s.kind === 'time_of_day'
+              ? 'schedule'
+              : 'search',
+      }));
+    }
+    return QUICK_DIG_SUGGESTIONS.map((term) => ({
+      key: term,
+      label: term,
+      query: term,
+      icon: 'search',
+    }));
+  }, [quickDig]);
 
   const topActiveArtists = useMemo(
     () =>
@@ -1221,21 +1251,26 @@ export function MobileDigTab({
           )}
 
           <section className="space-y-3">
-            <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h3>
+              {quickDig?.suggestions?.length ? (
+                <span className="pd-caption text-[var(--pd-ink-3)]">{quickDig.vibe_label}</span>
+              ) : null}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
-              {QUICK_DIG_SUGGESTIONS.map((term) => (
+              {quickDigItems.map((item) => (
                 <button
-                  key={term}
+                  key={item.key}
                   type="button"
-                  onClick={() => runSearchTerm(term, 'catalog')}
+                  onClick={() => runSearchTerm(item.query, 'catalog')}
                   style={{
                     borderRadius: 'var(--r-pill)',
                     color: 'var(--pd-ink-1)',
                   }}
                   className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-4 transition-colors active:bg-[var(--pd-surface-3)]"
                 >
-                  <Icon name="search" size={16} className="text-[var(--pd-accent)]" />
-                  <span>{term}</span>
+                  <Icon name={item.icon} size={16} className="text-[var(--pd-accent)]" />
+                  <span>{item.label}</span>
                 </button>
               ))}
               {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (

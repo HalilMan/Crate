@@ -4560,6 +4560,11 @@ function getCatalogAlbumDetail(deezerId, localAlbumIdParam) {
   };
 }
 
+let mockGenreAliases = [
+  { raw_genre: 'Alt-Rock', canonical_genre: 'Alternative Rock' },
+  { raw_genre: 'Hip-Hop/Rap', canonical_genre: 'Hip-Hop' },
+];
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, corsHeaders(req));
@@ -5213,6 +5218,367 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/api/v1/telemetry/play' && req.method === 'POST') {
     return sendJson(req, res, 200, { ok: true, id: 1 });
+  }
+
+  // Collector's Stats, Quick Dig, Genre Aliases & Export (v2.4.9 / v2.5.0)
+  if (path === '/api/v1/stats/overview' && req.method === 'GET') {
+    const range = (parsed.searchParams.get('range') || 'all').toLowerCase();
+    const scale = range === '7d' ? 0.08 : range === '30d' ? 0.25 : range === 'year' ? 0.72 : 1;
+    const topArtists = localArtists.slice(0, 8).map((a, idx) => {
+      const basePlays = Math.max(8, Math.round((168 - idx * 18) * scale));
+      const extPlays = range === 'all' ? Math.round(basePlays * 0.35) : 0;
+      const recordedPlays = Math.max(1, basePlays - extPlays);
+      const mins = Math.round(basePlays * 3.8 * 10) / 10;
+      return {
+        artist_key: a.display_name.toLowerCase(),
+        artist_name: a.display_name,
+        artist: a.display_name,
+        local_artist_id: a.id,
+        play_count: recordedPlays + extPlays,
+        recorded_plays: recordedPlays,
+        external_plays: extPlays,
+        total_duration_ms: Math.round(mins * 60_000),
+        total_minutes: mins,
+      };
+    });
+    const topAlbums = localAlbums.slice(0, 8).map((al, idx) => {
+      const basePlays = Math.max(5, Math.round((112 - idx * 11) * scale));
+      const extPlays = range === 'all' ? Math.round(basePlays * 0.3) : 0;
+      const recordedPlays = Math.max(1, basePlays - extPlays);
+      const mins = Math.round(basePlays * 4.1 * 10) / 10;
+      return {
+        album_key: `${al.artist_name.toLowerCase()}::${al.title.toLowerCase()}`,
+        album_title: al.title,
+        artist_name: al.artist_name,
+        artist: al.artist_name,
+        album_id: al.id,
+        play_count: recordedPlays + extPlays,
+        recorded_plays: recordedPlays,
+        external_plays: extPlays,
+        total_duration_ms: Math.round(mins * 60_000),
+        total_minutes: mins,
+      };
+    });
+    const topTracks = localAlbums.slice(0, 6).map((al, idx) => {
+      const basePlays = Math.max(4, Math.round((54 - idx * 6) * scale));
+      const mins = Math.round(basePlays * 3.9 * 10) / 10;
+      return {
+        track_title: `${al.title} (Track ${idx + 1})`,
+        artist_name: al.artist_name,
+        artist: al.artist_name,
+        album_title: al.title,
+        track_id: idx + 1,
+        album_id: al.id,
+        play_count: basePlays,
+        recorded_plays: basePlays,
+        external_plays: 0,
+        total_duration_ms: Math.round(mins * 60_000),
+        total_minutes: mins,
+      };
+    });
+    const hourWeights = [
+      18, 12, 6, 3, 2, 4, 9, 16, 22, 28, 31, 36, 40, 34, 38, 44, 48, 52, 58, 64, 72, 86, 94, 46,
+    ];
+    const hours = hourWeights.map((w, hour) => {
+      const plays = Math.max(1, Math.round(w * scale));
+      const mins = Math.round(plays * 3.7 * 10) / 10;
+      return { hour, plays, total_duration_ms: Math.round(mins * 60_000), total_minutes: mins };
+    });
+    const dowLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const dow = dowLabels.map((label, idx) => {
+      const plays = Math.max(4, Math.round((68 + (idx === 5 || idx === 6 ? 34 : idx * 6)) * scale));
+      const mins = Math.round(plays * 3.7 * 10) / 10;
+      return { dow: idx, label, plays, total_duration_ms: Math.round(mins * 60_000), total_minutes: mins };
+    });
+    const decadeMap = new Map();
+    for (const al of localAlbums) {
+      const y = al.release_year || 2020;
+      const decade = Math.floor(y / 10) * 10;
+      const cur = decadeMap.get(decade) || {
+        decade,
+        label: `${decade}s`,
+        album_count: 0,
+        track_count: 0,
+        play_count: 0,
+      };
+      cur.album_count += 1;
+      cur.track_count += al.owned_tracks || 10;
+      cur.play_count += Math.max(3, Math.round(((al.owned_tracks || 10) * 3.2) * scale));
+      decadeMap.set(decade, cur);
+    }
+    const era_curve = Array.from(decadeMap.values()).sort((a, b) => a.decade - b.decade);
+
+    const aliasMap = new Map(
+      mockGenreAliases.map((a) => [a.raw_genre.trim().toLowerCase(), a.canonical_genre.trim()]),
+    );
+    const rawGenres = [
+      { raw: 'Alternative Rock', tracks: 142, albums: 12, plays: 310 },
+      { raw: 'Alt-Rock', tracks: 46, albums: 4, plays: 92 },
+      { raw: 'Electronic', tracks: 118, albums: 9, plays: 274 },
+      { raw: 'Hip-Hop/Rap', tracks: 84, albums: 7, plays: 245 },
+      { raw: 'Indie Pop', tracks: 68, albums: 6, plays: 158 },
+      { raw: 'Ambient', tracks: 54, albums: 5, plays: 132 },
+    ];
+    const genreAgg = new Map();
+    for (const g of rawGenres) {
+      const canon = aliasMap.get(g.raw.toLowerCase()) || g.raw;
+      const cur = genreAgg.get(canon) || {
+        genre: canon,
+        track_count: 0,
+        album_count: 0,
+        play_count: 0,
+        raw_variants: [],
+      };
+      cur.track_count += g.tracks;
+      cur.album_count += g.albums;
+      cur.play_count += Math.round(g.plays * scale);
+      if (!cur.raw_variants.includes(g.raw)) cur.raw_variants.push(g.raw);
+      genreAgg.set(canon, cur);
+    }
+    const top_genres = Array.from(genreAgg.values()).sort((a, b) => b.track_count - a.track_count);
+
+    const totalRecorded = hours.reduce((s, h) => s + h.plays, 0);
+    const totalExternal = range === 'all' ? 312 : 0;
+    const totalMinutes = Math.round((totalRecorded + totalExternal) * 3.8 * 10) / 10;
+
+    return sendJson(req, res, 200, {
+      range,
+      generated_at: nowSec(),
+      listening: {
+        total_plays: totalRecorded + totalExternal,
+        recorded_plays: totalRecorded,
+        external_plays: totalExternal,
+        all_time_external_plays: 312,
+        total_duration_ms: Math.round(totalMinutes * 60_000),
+        total_listening_minutes: totalMinutes,
+        unique_artists: localArtists.length,
+        unique_albums: localAlbums.length,
+        unique_tracks: localAlbums.reduce((s, al) => s + (al.owned_tracks || 0), 0),
+        top_artists: topArtists,
+        top_albums: topAlbums,
+        top_tracks: topTracks,
+        hours,
+        dow,
+        rising_obsessions: topArtists.slice(1, 4).map((a, i) => ({
+          artist_key: a.artist_key,
+          artist_name: a.artist_name,
+          artist: a.artist_name,
+          local_artist_id: a.local_artist_id,
+          plays_14d: 26 - i * 4,
+          plays_90d: 44 - i * 6,
+          baseline_14d_avg: 6.8,
+          velocity_pct: 382 - i * 54,
+        })),
+        recently_forgotten: topArtists.slice(4, 7).map((a, i) => ({
+          artist_key: a.artist_key,
+          artist_name: a.artist_name,
+          artist: a.artist_name,
+          local_artist_id: a.local_artist_id,
+          total_plays: 64 - i * 9,
+          last_played_at: nowSec() - (68 + i * 21) * 86_400,
+          days_since_last_play: 68 + i * 21,
+        })),
+        album_vs_track_ratio: {
+          full_album_sessions: Math.max(2, Math.round(42 * scale)),
+          track_jumper_sessions: Math.max(1, Math.round(24 * scale)),
+          total_sessions: Math.max(3, Math.round(66 * scale)),
+          full_album_ratio_pct: 63.6,
+          track_jumper_ratio_pct: 36.4,
+          classification: 'Full-Album Listener',
+        },
+        monthly_top_artists: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map(
+          (month, i) => {
+            const a = topArtists[i % Math.max(1, topArtists.length)] || {
+              artist_key: 'radiohead',
+              artist_name: 'Radiohead',
+              local_artist_id: 1,
+            };
+            return {
+              month,
+              artist_key: a.artist_key,
+              artist_name: a.artist_name,
+              artist: a.artist_name,
+              local_artist_id: a.local_artist_id,
+              play_count: 52 + i * 7,
+              total_duration_ms: (52 + i * 7) * 228_000,
+            };
+          },
+        ),
+      },
+      collector: {
+        library_growth: {
+          total_artists: localArtists.length,
+          total_albums: localAlbums.length,
+          total_tracks: localAlbums.reduce((s, al) => s + (al.owned_tracks || 0), 0),
+          total_size_bytes: 28_400_000_000,
+          monthly_additions: [
+            { month: '2026-09', tracks_added: 64, cumulative_tracks: 310, bytes_added: 2_100_000_000 },
+            { month: '2026-10', tracks_added: 82, cumulative_tracks: 392, bytes_added: 2_800_000_000 },
+            { month: '2026-11', tracks_added: 58, cumulative_tracks: 450, bytes_added: 1_950_000_000 },
+            { month: '2026-12', tracks_added: 74, cumulative_tracks: 524, bytes_added: 2_540_000_000 },
+          ],
+        },
+        upgrades_completed: {
+          total_upgrades: Math.max(3, Math.round(38 * scale)),
+          timeline: [
+            { month: '2026-10', count: 11 },
+            { month: '2026-11', count: 14 },
+            { month: '2026-12', count: 13 },
+          ],
+          recent_ledger: localAlbums.slice(0, 5).map((al, i) => ({
+            job_id: `upg-${i + 1}`,
+            artist: al.artist_name,
+            album: al.title,
+            title: `${al.title} · Master Track ${i + 1}`,
+            imported_path: `/Music/${al.artist_name}/${al.title}/0${i + 1}.flac`,
+            imported_at: nowSec() - (i + 1) * 86_400 * 2,
+            codec: 'FLAC',
+            quality_tier: i % 2 === 0 ? 'hi_res' : 'lossless_cd',
+            bit_depth: i % 2 === 0 ? 24 : 16,
+            sample_rate: i % 2 === 0 ? 96000 : 44100,
+            album_id: al.id,
+          })),
+        },
+        fakes_blocked: {
+          total_fakes_blocked: Math.max(2, Math.round(14 * scale)),
+          rejected_hashes_count: 9,
+          peer_fake_strikes_total: 14,
+          peer_fake_count_total: 14,
+          shadow_banned_peers: 3,
+        },
+        corrupted_files_healed: {
+          healed_count: Math.max(1, Math.round(6 * scale)),
+          currently_corrupted_count: 0,
+          verified_ok_count: 486,
+        },
+        sonic_averages: {
+          avg_dr14: 11.2,
+          avg_lufs: -12.4,
+          avg_true_peak_db: -0.8,
+          hires_pct: 34.5,
+          lossless_pct: 91.2,
+          hires_tracks: 168,
+          lossless_tracks: 444,
+          measured_dr_tracks: 412,
+          measured_lufs_tracks: 412,
+        },
+        era_curve,
+        top_genres,
+        collaborator_mvp: topArtists.slice(2, 6).map((a, i) => ({
+          artist: a.artist_name,
+          artist_key: a.artist_key,
+          local_artist_id: a.local_artist_id,
+          collaboration_tracks: 7 - i,
+          total_plays: 42 - i * 8,
+          co_credited_with: topArtists
+            .filter((o) => o.artist_key !== a.artist_key)
+            .slice(0, 2)
+            .map((o) => o.artist_name),
+        })),
+        bpm_energy_by_hour: [
+          { hour: 7, avg_bpm: 108, min_bpm: 96, max_bpm: 120, sample_count: 6, dominant_key: 'C maj' },
+          { hour: 10, avg_bpm: 118, min_bpm: 104, max_bpm: 132, sample_count: 10, dominant_key: 'G maj' },
+          { hour: 14, avg_bpm: 124, min_bpm: 112, max_bpm: 136, sample_count: 14, dominant_key: 'A min' },
+          { hour: 18, avg_bpm: 116, min_bpm: 100, max_bpm: 128, sample_count: 16, dominant_key: 'D min' },
+          { hour: 21, avg_bpm: 98, min_bpm: 84, max_bpm: 112, sample_count: 22, dominant_key: 'F min' },
+          { hour: 23, avg_bpm: 86, min_bpm: 74, max_bpm: 96, sample_count: 18, dominant_key: 'E min' },
+        ],
+        has_bpm_data: true,
+      },
+    });
+  }
+
+  if (path === '/api/v1/stats/quick-dig' && req.method === 'GET') {
+    const rawHour = Number(parsed.searchParams.get('hour'));
+    const hour = Number.isFinite(rawHour) ? ((Math.floor(rawHour) % 24) + 24) % 24 : new Date().getHours();
+    const vibeLabel =
+      hour >= 23 || hour <= 4
+        ? 'Late Night Rotation'
+        : hour <= 11
+          ? 'Morning Energy'
+          : hour <= 16
+            ? 'Afternoon Focus'
+            : 'Evening Wind-Down';
+    const suggestions = localArtists.slice(0, 5).map((a, i) => ({
+      title: a.display_name,
+      subtitle: i === 2 ? `Rising obsession · 340% velocity` : `${vibeLabel} · ${38 - i * 6} plays`,
+      kind: i === 2 ? 'rising_obsession' : 'time_of_day',
+      vibe_label: vibeLabel,
+      query: a.display_name,
+      artist: a.display_name,
+      artist_id: a.id,
+      album_id: null,
+      genre: null,
+    }));
+    return sendJson(req, res, 200, { hour, vibe_label: vibeLabel, suggestions });
+  }
+
+  if (path === '/api/v1/stats/genre-aliases' && req.method === 'GET') {
+    return sendJson(req, res, 200, mockGenreAliases);
+  }
+  if (path === '/api/v1/stats/genre-aliases' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const raw_genre = String(body?.raw_genre || '').trim();
+    const canonical_genre = String(body?.canonical_genre || '').trim();
+    if (!raw_genre || !canonical_genre) {
+      return sendJson(req, res, 400, { error: 'raw_genre and canonical_genre are required' });
+    }
+    const existingIdx = mockGenreAliases.findIndex(
+      (a) => a.raw_genre.toLowerCase() === raw_genre.toLowerCase(),
+    );
+    if (existingIdx >= 0) {
+      mockGenreAliases[existingIdx] = { raw_genre, canonical_genre };
+    } else {
+      mockGenreAliases.push({ raw_genre, canonical_genre });
+    }
+    return sendJson(req, res, 200, { ok: true, raw_genre, canonical_genre });
+  }
+  if (path.startsWith('/api/v1/stats/genre-aliases/') && req.method === 'DELETE') {
+    const raw = decodeURIComponent(path.slice('/api/v1/stats/genre-aliases/'.length)).trim();
+    const before = mockGenreAliases.length;
+    mockGenreAliases = mockGenreAliases.filter((a) => a.raw_genre.toLowerCase() !== raw.toLowerCase());
+    return sendJson(req, res, 200, { ok: true, deleted: mockGenreAliases.length < before, raw_genre: raw });
+  }
+  if (path === '/api/v1/stats/export' && req.method === 'GET') {
+    const fmt = (parsed.searchParams.get('format') || 'listenbrainz_json').toLowerCase();
+    if (fmt === 'csv') {
+      const csv = [
+        'played_at_iso,artist_name,album_title,track_title,listen_duration_ms,source',
+        ...localAlbums.slice(0, 5).map(
+          (al, i) =>
+            `"2026-12-2${i}T21:15:00Z","${al.artist_name}","${al.title}","Track ${i + 1}",224000,"local"`,
+        ),
+      ].join('\n');
+      res.writeHead(200, {
+        ...corsHeaders(req),
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="crate-listening-history.csv"',
+      });
+      return res.end(csv);
+    }
+    const lbJson = JSON.stringify(
+      {
+        payload: {
+          count: 5,
+          listens: localAlbums.slice(0, 5).map((al, i) => ({
+            listened_at: nowSec() - (i + 1) * 3600,
+            track_metadata: {
+              artist_name: al.artist_name,
+              release_name: al.title,
+              track_name: `Track ${i + 1}`,
+            },
+          })),
+        },
+      },
+      null,
+      2,
+    );
+    res.writeHead(200, {
+      ...corsHeaders(req),
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="crate-listenbrainz-export.json"',
+    });
+    return res.end(lbJson);
   }
 
   // Radar & Missing

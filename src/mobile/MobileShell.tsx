@@ -49,6 +49,7 @@ import {
   type MobileSettingsSection,
 } from './MobileSheets';
 import { MobileShelfTab, type MobileShelfSub } from './MobileShelfTab';
+import { StatsPage } from '../pages/StatsPage';
 import { PairingScreen } from './PairingScreen';
 
 class MobileViewErrorBoundary extends Component<
@@ -98,7 +99,8 @@ type MobileView =
   | { tab: 'desk' }
   | { tab: 'explore' }
   | { tab: 'dig' }
-  | { tab: 'shelf'; sub: MobileShelfSub }
+  | { tab: 'shelf'; sub: MobileShelfSub; decade?: number | null }
+  | { tab: 'stats' }
   | { tab: 'deck' }
   | { tab: 'settings'; section?: MobileSettingsSection }
   | { tab: 'album_local'; id: number; seed?: AlbumDetailSeed }
@@ -141,6 +143,8 @@ function viewHeaderTitle(view: MobileView): string {
       return 'Search';
     case 'shelf':
       return 'Library';
+    case 'stats':
+      return 'Stats';
     case 'deck':
       return 'Downloads';
     case 'settings':
@@ -695,6 +699,29 @@ export function MobileShell() {
                 </span>
               </button>
             )}
+            {!isSettings &&
+              !isDetailView &&
+              (currentView.tab === 'desk' || currentView.tab === 'shelf') && (
+                <button
+                  type="button"
+                  onClick={() => pushView({ tab: 'stats' })}
+                  className="pd-press inline-flex min-h-[44px] items-center px-1"
+                  aria-label="Open Stats"
+                >
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      backgroundColor: 'var(--pd-surface-2)',
+                      border: '1px solid var(--pd-hairline)',
+                      color: 'var(--pd-ink-1)',
+                    }}
+                    className="pd-caption inline-flex h-8 items-center gap-1.5 px-3 font-medium"
+                  >
+                    <Icon name="monitoring" size={16} className="text-[var(--pd-accent)]" />
+                    <span>Stats</span>
+                  </span>
+                </button>
+              )}
             {isDetailView && headerAction ? (
               <IconButton
                 icon="more_vert"
@@ -822,6 +849,18 @@ export function MobileShell() {
               <MobileShelfTab
                 scrollRef={mainScrollRef}
                 sub={currentView.sub}
+                decadeFilter={currentView.decade ?? null}
+                onClearDecadeFilter={() => {
+                  setTabStacks((prev) => {
+                    const s = prev[activeTab];
+                    const top = s[s.length - 1];
+                    if (!top || top.tab !== 'shelf') return prev;
+                    return {
+                      ...prev,
+                      [activeTab]: [...s.slice(0, -1), { ...top, decade: null }],
+                    };
+                  });
+                }}
                 onChangeSub={(sub) => {
                   saveCurrentScroll();
                   const nextView: MobileView = { tab: 'shelf', sub };
@@ -834,6 +873,21 @@ export function MobileShell() {
                 }
                 onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 onOpenCert={setCertTarget}
+              />
+            )}
+            {currentView.tab === 'stats' && (
+              <StatsPage
+                isMobile
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenLibraryDecade={(decade) => {
+                  saveCurrentScroll();
+                  const nextView: MobileView = { tab: 'shelf', sub: 'albums', decade };
+                  scheduleScrollRestore('shelf', nextView, 1, true);
+                  setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
+                  setActiveTab('shelf');
+                }}
+                onOpenMastering={() => switchRootTab('shelf', 'lab')}
               />
             )}
             {currentView.tab === 'deck' && (

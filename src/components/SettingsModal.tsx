@@ -64,6 +64,7 @@ const SIDEBAR_LABELS: Record<SidebarNavId, { label: string; icon: string; desc: 
   library: { label: 'Library', icon: 'library_music', desc: 'Your local albums and artists' },
   wanted: { label: 'Wanted', icon: 'playlist_add', desc: 'Missing tracks and new drops from followed artists' },
   mastering: { label: 'Mastering', icon: 'graphic_eq', desc: 'FFT forensics and lossless upgrade hunt' },
+  stats: { label: 'Stats', icon: 'monitoring', desc: 'Listening clock, mastering profile, and Crate Wrapped' },
   downloads: { label: 'Downloads', icon: 'download', desc: 'Live transfer queue and completed imports' },
 };
 
