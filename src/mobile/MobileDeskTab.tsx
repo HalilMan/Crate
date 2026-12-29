@@ -1,9 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { buildHighlightCardGradient, useAmbientArtworkColor } from '../lib/artworkColor';
-import type { AlbumDetailSeed } from '../lib/detailSeed';
+import { HomeHeroCard } from '../components/HomeHeroCard';
+import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
+import {
+  computeZeroOrphanCount,
+  getAdaptiveHomeSectionOrder,
+  mixHeroHighlights,
+  type HeroCandidatePools,
+  type HeroCardData,
+} from '../lib/homeHero';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
+import { useGridColumns } from '../lib/useGridColumns';
 import type {
   ForensicsReport,
   HomeRecommendationItem,
@@ -47,135 +55,12 @@ function getSessionRotationSeed(): number {
   return sessionRotationSeed;
 }
 
-function rotateArray<T>(items: readonly T[], seed: number): T[] {
-  if (items.length <= 1) return [...items];
-  const shift = ((seed % items.length) + items.length) % items.length;
-  return [...items.slice(shift), ...items.slice(0, shift)];
-}
-
-function MobileHighlightCard({
-  card,
-  isLight,
-}: {
-  card: {
-    key: string;
-    eyebrow: string;
-    title: string;
-    subtitle: string;
-    gradient: string;
-    accentDot: string;
-    coverUrl: string | null;
-    coverFallback?: string | null;
-    onOpen: () => void;
-  };
-  isLight: boolean;
-}) {
-  const artworkRgb = useAmbientArtworkColor(card.coverUrl);
-  const bgGradient = buildHighlightCardGradient(artworkRgb, isLight, card.accentDot);
-  const dotColor = artworkRgb ? `rgb(${artworkRgb})` : card.accentDot;
-
-  return (
-    <button
-      type="button"
-      onClick={card.onOpen}
-      style={{
-        borderRadius: 'var(--r-lg)',
-        background: bgGradient,
-        border: 'none',
-      }}
-      className={`pd-highlight-card pd-press relative flex min-h-[168px] w-[86%] max-w-[320px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden p-4 text-left ${
-        isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
-      }`}
-    >
-      {/* Full-bleed subtly blurred + cover-tinted editorial backdrop */}
-      {card.coverUrl && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 z-0 ${
-            isLight ? 'opacity-[0.24]' : 'opacity-[0.38]'
-          }`}
-        >
-          <CoverImage
-            src={card.coverUrl}
-            fallbackSrc={card.coverFallback}
-            alt=""
-            radius="none"
-            ratio="none"
-            className="h-full w-full scale-115 object-cover blur-[22px] saturate-150"
-          />
-        </div>
-      )}
-      <div
-        aria-hidden="true"
-        style={{
-          background: isLight
-            ? 'linear-gradient(168deg, rgba(244,242,237,0.34) 0%, rgba(244,242,237,0.72) 52%, rgba(244,242,237,0.90) 100%)'
-            : 'linear-gradient(168deg, rgba(14,14,20,0.20) 0%, rgba(14,14,20,0.62) 54%, rgba(14,14,20,0.88) 100%)',
-        }}
-        className="pointer-events-none absolute inset-0 z-[1]"
-      />
-
-      {/* Top-left category badge */}
-      <div className="relative z-10 flex items-center gap-1.5">
-        <span
-          style={{
-            borderRadius: 'var(--r-pill)',
-            backgroundColor: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(12, 12, 16, 0.48)',
-          }}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 backdrop-blur-xs"
-        >
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: dotColor }}
-          />
-          <span className={`pd-micro ${isLight ? 'text-[var(--pd-ink-1)]' : 'text-white/90'}`}>
-            {card.eyebrow}
-          </span>
-        </span>
-      </div>
-
-      {/* Editorial body: bold title + subtitle beside clean cover art (whole card tappable, no inner CTA button) */}
-      <div className="relative z-10 mt-auto flex items-end justify-between gap-3 pt-4">
-        <div className="min-w-0 flex-1">
-          <h3
-            className={`pd-display-md line-clamp-2 text-[20px] leading-[1.15] ${
-              isLight ? 'text-[var(--pd-ink-1)]' : 'text-white'
-            }`}
-          >
-            {card.title}
-          </h3>
-          <p
-            className={`pd-caption mt-1 truncate ${
-              isLight ? 'text-[var(--pd-ink-2)]' : 'text-white/80'
-            }`}
-          >
-            {card.subtitle}
-          </p>
-        </div>
-        {card.coverUrl && (
-          <div
-            style={{ borderRadius: 'var(--r-md)' }}
-            className="h-[80px] w-[80px] shrink-0 overflow-hidden shadow-lg"
-          >
-            <CoverImage
-              src={card.coverUrl}
-              fallbackSrc={card.coverFallback}
-              alt={card.title}
-              radius="md"
-              className="h-full w-full object-cover"
-            />
-          </div>
-        )}
-      </div>
-    </button>
-  );
-}
-
 export function MobileDeskTab({
   scrollRef,
   onSwitchTab,
   onOpenExplore,
   onOpenLocalAlbum,
+  onOpenLocalArtist,
   onOpenCatalogAlbum,
   onOpenCert,
   onOpenSettings,
@@ -187,6 +72,7 @@ export function MobileDeskTab({
   ) => void;
   onOpenExplore?: () => void;
   onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
+  onOpenLocalArtist?: (id: number, seed?: ArtistDetailSeed) => void;
   onOpenCatalogAlbum: (
     provider: string,
     id: string,
@@ -204,6 +90,7 @@ export function MobileDeskTab({
   const homeSectionOrder = useUiPrefsStore((s) => s.homeSectionOrder);
   const homeSectionHidden = useUiPrefsStore((s) => s.homeSectionHidden);
   const homeRecentCols = useUiPrefsStore((s) => s.homeRecentCols);
+  const adaptiveHomeOrder = useUiPrefsStore((s) => s.adaptiveHomeOrder);
   const isLight = theme === 'linen';
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -218,6 +105,16 @@ export function MobileDeskTab({
   const [refreshingRecs, setRefreshingRecs] = useState(false);
   const [finishMode, setFinishMode] = useState<'incomplete' | 'discographies'>('incomplete');
   const [rotationSeed, setRotationSeed] = useState<number>(() => getSessionRotationSeed());
+  const [currentHour, setCurrentHour] = useState<number>(() => new Date().getHours());
+  const recentGridRef = useRef<HTMLDivElement | null>(null);
+  const isThreeCol = homeRecentCols !== 'standard';
+  const measuredRecentCols = useGridColumns(recentGridRef, isThreeCol ? 3 : 2, homeRecentCols);
+
+  useEffect(() => {
+    const syncHour = () => setCurrentHour(new Date().getHours());
+    const id = window.setInterval(syncHour, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const qc = useQueryClient();
   const handleRefreshRecs = async () => {
@@ -257,7 +154,7 @@ export function MobileDeskTab({
 
   const enqueueMut = useEnqueueDownloads();
 
-  const { data: stats, refetch: refetchStats } = useQuery({
+  const { refetch: refetchStats } = useQuery({
     queryKey: ['library', 'stats'],
     queryFn: api.getLibraryStats,
     enabled: isOnline,
@@ -271,8 +168,8 @@ export function MobileDeskTab({
   });
 
   const { data: recentAlbums = [], refetch: refetchRecent } = useQuery({
-    queryKey: ['library', 'albums', 'recent', 12],
-    queryFn: () => api.getAlbums({ sort: 'recent', limit: 12 }),
+    queryKey: ['library', 'albums', 'recent', 18],
+    queryFn: () => api.getAlbums({ sort: 'recent', limit: 18 }),
     enabled: isOnline,
   });
 
@@ -280,13 +177,6 @@ export function MobileDeskTab({
     queryKey: ['missing', 'summary'],
     queryFn: api.getMissingSummary,
     enabled: isOnline,
-  });
-
-  const { data: audit, refetch: refetchAudit } = useQuery({
-    queryKey: ['audit', 'summary'],
-    queryFn: api.getAuditSummary,
-    enabled: isOnline,
-    staleTime: 1000 * 60 * 2,
   });
 
   const { data: radar, isLoading: radarLoading, refetch: refetchRadar } = useQuery({
@@ -302,6 +192,14 @@ export function MobileDeskTab({
     staleTime: 1000 * 60 * 5,
   });
 
+  const { data: statsOverview } = useQuery({
+    queryKey: ['stats', 'overview', '30d'],
+    queryFn: () => api.getStatsOverview('30d'),
+    enabled: isOnline,
+    staleTime: 1000 * 60 * 10,
+    retry: false,
+  });
+
   const {
     data: recommendations,
     isLoading: recsLoading,
@@ -311,6 +209,19 @@ export function MobileDeskTab({
     queryKey: ['catalog', 'recommendations'],
     queryFn: () => api.getHomeRecommendations(false),
     enabled: isOnline,
+    staleTime: 1000 * 60 * 15,
+    retry: false,
+  });
+
+  const needsExploreBackfill =
+    isOnline &&
+    !recsLoading &&
+    (recommendations?.recommended?.length ?? 0) + (recommendations?.discography_gaps?.length ?? 0) <
+      14;
+  const { data: exploreBackfill } = useQuery({
+    queryKey: ['catalog', 'explore'],
+    queryFn: () => api.getCatalogExplore(false),
+    enabled: needsExploreBackfill,
     staleTime: 1000 * 60 * 15,
     retry: false,
   });
@@ -342,7 +253,6 @@ export function MobileDeskTab({
         refetchSlskd(),
         refetchRecent(),
         refetchMissing(),
-        refetchAudit(),
         refetchRadar(),
         refetchRecs(),
       ]);
@@ -494,210 +404,168 @@ export function MobileDeskTab({
     }
   };
 
-  const highlights = useMemo(() => {
-    const cards: Array<{
-      key: string;
-      eyebrow: string;
-      title: string;
-      subtitle: string;
-      gradient: string;
-      accentDot: string;
-      coverUrl: string | null;
-      coverFallback?: string | null;
-      onOpen: () => void;
-    }> = [];
+  const heroCards = useMemo<HeroCardData[]>(() => {
+    const newDrops: HeroCardData[] = (radar?.releases ?? []).slice(0, 6).map((rel) => ({
+      id: `drop-${rel.id}`,
+      template: 'new_drop',
+      eyebrow:
+        rel.days_ago === 0
+          ? 'OUT TODAY'
+          : `${rel.days_ago} ${rel.days_ago === 1 ? 'day' : 'days'} ago`,
+      title: rel.title,
+      subtitle: `${rel.artist_name} · ${rel.release_type}`,
+      coverUrl: rel.cover_url,
+      toneVar: 'var(--pd-accent)',
+      newDrop: {
+        provider: rel.provider,
+        releaseId: rel.id,
+        releaseType: rel.release_type,
+        daysAgo: rel.days_ago,
+      },
+    }));
 
-    const usedLocalIds = new Set<number>();
-
-    const topDrops = (radar?.releases ?? []).slice(0, 4);
-    const leadDrop = topDrops.length > 0 ? topDrops[rotationSeed % topDrops.length] : null;
-    if (leadDrop) {
-      cards.push({
-        key: `drop-${leadDrop.id}`,
-        eyebrow: leadDrop.days_ago === 0 ? 'New Drop · Today' : `New Drop · ${leadDrop.days_ago}d ago`,
-        title: leadDrop.title,
-        subtitle: `${leadDrop.artist_name} · ${leadDrop.release_type}`,
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-accent) 44%, #18181f) 0%, #14141a 100%)',
-        accentDot: 'var(--pd-accent)',
-        coverUrl: leadDrop.cover_url,
-        onOpen: () => onOpenCatalogAlbum(leadDrop.provider, leadDrop.id),
-      });
-    }
-
-    // Cycle among top Almost Complete candidates (fewest tracks left first)
-    const almostCandidates = [...(missing?.groups ?? [])]
+    const actionable: HeroCardData[] = [...(missing?.groups ?? [])]
       .sort((a, b) => a.tracks.length - b.tracks.length)
-      .slice(0, 5);
-    const leadMissing =
-      almostCandidates.length > 0
-        ? almostCandidates[rotationSeed % almostCandidates.length]
-        : null;
-    if (leadMissing) {
-      if (leadMissing.local_album_id) usedLocalIds.add(leadMissing.local_album_id);
-      cards.push({
-        key: `missing-${leadMissing.catalog_album_id}`,
-        eyebrow: 'Almost Complete',
-        title: leadMissing.album_title,
-        subtitle: `${leadMissing.tracks.length} track${leadMissing.tracks.length === 1 ? '' : 's'} missing · ${leadMissing.artist_name}`,
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 36%, #18181f) 0%, #14141a 100%)',
-        accentDot: 'var(--pd-hires)',
-        coverUrl: leadMissing.local_album_id
-          ? mediaUrl(`/api/v1/artwork/album/${leadMissing.local_album_id}?size=320`)
-          : leadMissing.cover_url,
-        coverFallback: leadMissing.cover_url,
-        onOpen: () =>
-          onOpenCatalogAlbum('deezer', leadMissing.catalog_album_id, leadMissing.local_album_id),
-      });
-    }
+      .slice(0, 5)
+      .map((group) => ({
+        id: `actionable-${group.catalog_album_id}`,
+        template: 'actionable',
+        eyebrow: `${group.tracks.length} track${group.tracks.length === 1 ? '' : 's'} left`,
+        title: group.album_title,
+        subtitle: `${group.artist_name} · ${group.owned_count}/${group.total_count} owned`,
+        coverUrl: group.local_album_id
+          ? mediaUrl(`/api/v1/artwork/album/${group.local_album_id}?size=320`)
+          : group.cover_url,
+        coverFallback: group.cover_url,
+        toneVar: 'var(--pd-ok)',
+        actionable: {
+          catalogAlbumId: group.catalog_album_id,
+          localAlbumId: group.local_album_id,
+          ownedCount: group.owned_count,
+          totalCount: group.total_count,
+          missingCount: group.tracks.length,
+        },
+      }));
 
-    let usedUpgradeAlbumId: number | null = null;
-    const upgradeTracks = audit?.lossy_tracks ?? audit?.mp3_tracks ?? [];
-    const upgradeTrackPool = upgradeTracks.slice(0, 8);
-    const topUpgradeTrack =
-      upgradeTrackPool.length > 0
-        ? upgradeTrackPool[rotationSeed % upgradeTrackPool.length]
-        : null;
-    if (topUpgradeTrack) {
-      const matchedAlbum = recentAlbums.find(
-        (a) =>
-          a.title.toLowerCase() === topUpgradeTrack.album_title.toLowerCase() ||
-          a.id === topUpgradeTrack.album_id,
-      );
-      usedUpgradeAlbumId = matchedAlbum?.id ?? topUpgradeTrack.album_id ?? null;
-      if (usedUpgradeAlbumId) usedLocalIds.add(usedUpgradeAlbumId);
-      cards.push({
-        key: `mastering-upgrades-${topUpgradeTrack.id}`,
-        eyebrow: `Lossless Upgrade · ${upgradeTracks.length}`,
-        title: topUpgradeTrack.title,
-        subtitle: `${topUpgradeTrack.artist_name} · ${topUpgradeTrack.album_title}`,
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-warn) 34%, #18181f) 0%, #14141a 100%)',
-        accentDot: 'var(--pd-warn)',
-        coverUrl: usedUpgradeAlbumId
-          ? mediaUrl(`/api/v1/artwork/album/${usedUpgradeAlbumId}?size=320`)
-          : recentAlbums[0]
-            ? mediaUrl(`/api/v1/artwork/album/${recentAlbums[0].id}?size=320`)
-            : null,
-        coverFallback: matchedAlbum?.cover_url ?? recentAlbums[0]?.cover_url ?? null,
-        onOpen: () => onSwitchTab('shelf', 'lab'),
-      });
-    } else if ((stats?.mp3_count ?? 0) > 0) {
-      const lossyAlbums = recentAlbums.filter((a) => a.mp3_count > 0);
-      const upgradePool = lossyAlbums.length > 0 ? lossyAlbums : recentAlbums;
-      const sample =
-        upgradePool.length > 0 ? upgradePool[rotationSeed % upgradePool.length] : null;
-      usedUpgradeAlbumId = sample?.id ?? null;
-      if (sample) usedLocalIds.add(sample.id);
-      cards.push({
-        key: `mastering-upgrades-${sample?.id ?? 'all'}`,
-        eyebrow: 'Lossless Upgrade',
-        title: sample && sample.mp3_count > 0 ? sample.title : `${stats?.mp3_count ?? 0} Lossy Tracks`,
-        subtitle:
-          sample && sample.mp3_count > 0
-            ? `${sample.artist_name} · ${sample.mp3_count} MP3${sample.mp3_count === 1 ? '' : 's'} to upgrade`
-            : 'Upgrade MP3 rips to verified FLAC masters',
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-warn) 34%, #18181f) 0%, #14141a 100%)',
-        accentDot: 'var(--pd-warn)',
-        coverUrl: sample ? mediaUrl(`/api/v1/artwork/album/${sample.id}?size=320`) : null,
-        coverFallback: sample?.cover_url ?? null,
-        onOpen: () =>
-          sample && sample.mp3_count > 0
-            ? onOpenLocalAlbum(sample.id)
-            : onSwitchTab('shelf', 'lab'),
-      });
-    }
-
-    // On This Day anniversary card (fed from library shelves into Home Highlights)
-    const onThisDayPool = shelvesData?.on_this_day ?? [];
-    const otd =
-      onThisDayPool.length > 0 ? onThisDayPool[rotationSeed % onThisDayPool.length] : null;
-    if (otd && !usedLocalIds.has(otd.album_id)) {
-      usedLocalIds.add(otd.album_id);
-      cards.push({
-        key: `otd-${otd.album_id}`,
+    const anniversary: HeroCardData[] = (shelvesData?.on_this_day ?? []).slice(0, 5).map((otd, i) => {
+      const secondaryAlbum = recentAlbums.find((a) => a.id !== otd.album_id) ?? recentAlbums[i];
+      return {
+        id: `otd-${otd.album_id}`,
+        template: 'anniversary',
         eyebrow: `${otd.years_ago} ${otd.years_ago === 1 ? 'year' : 'years'} today`,
         title: otd.title,
         subtitle: `${otd.artist_name} · Released ${otd.release_year}`,
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-hires) 34%, #191622) 0%, #14131a 100%)',
-        accentDot: 'var(--pd-hires)',
         coverUrl: mediaUrl(`/api/v1/artwork/album/${otd.album_id}?size=320`),
         coverFallback: otd.cover_url,
-        onOpen: () => onOpenLocalAlbum(otd.album_id),
-      });
-    }
+        toneVar: 'var(--pd-hires)',
+        anniversary: {
+          albumId: otd.album_id,
+          yearsAgo: otd.years_ago,
+          releaseYear: otd.release_year,
+          secondaryCoverUrl: secondaryAlbum
+            ? mediaUrl(`/api/v1/artwork/album/${secondaryAlbum.id}?size=320`)
+            : otd.cover_url,
+        },
+      };
+    });
 
-    // Cycle among Verified Master / lossless vault albums, avoiding duplicating the upgrade card
-    const verifiedMasters = recentAlbums.filter(
-      (a) =>
-        (a.hires_count > 0 || (a.flac_count > 0 && a.mp3_count === 0)) &&
-        a.id !== usedUpgradeAlbumId &&
-        !usedLocalIds.has(a.id),
+    const rising: HeroCardData[] = (statsOverview?.listening?.rising_obsessions ?? [])
+      .filter((obs) => obs.velocity_pct > 0)
+      .slice(0, 5)
+      .map((obs) => {
+        const artistAlbum = recentAlbums.find(
+          (a) =>
+            (obs.local_artist_id != null && a.artist_id === obs.local_artist_id) ||
+            a.artist_name.toLowerCase() === obs.artist_name.toLowerCase(),
+        );
+        return {
+          id: `rising-${obs.artist_key}`,
+          template: 'rising_obsession',
+          eyebrow: `+${Math.round(obs.velocity_pct)}%`,
+          title: obs.artist_name,
+          subtitle: `${obs.plays_14d} plays in 14 days`,
+          coverUrl:
+            obs.local_artist_id != null
+              ? mediaUrl(`/api/v1/artwork/artist/${obs.local_artist_id}?size=320`)
+              : artistAlbum
+                ? mediaUrl(`/api/v1/artwork/album/${artistAlbum.id}?size=320`)
+                : null,
+          coverFallback: artistAlbum
+            ? mediaUrl(`/api/v1/artwork/album/${artistAlbum.id}?size=320`) ?? artistAlbum.cover_url
+            : null,
+          toneVar: 'var(--pd-accent)',
+          rising: {
+            artistName: obs.artist_name,
+            localArtistId: obs.local_artist_id,
+            velocityPct: obs.velocity_pct,
+            plays14d: obs.plays_14d,
+          },
+        };
+      });
+
+    const hiresMasters = recentAlbums.filter((a) => a.hires_count > 0 && a.mp3_count === 0);
+    const losslessMasters = recentAlbums.filter(
+      (a) => a.hires_count === 0 && a.flac_count > 0 && a.mp3_count === 0,
     );
-    const fallbackVault = recentAlbums.filter(
-      (a) => a.id !== usedUpgradeAlbumId && !usedLocalIds.has(a.id),
-    );
-    const masterPool =
-      verifiedMasters.length > 0
-        ? verifiedMasters
-        : fallbackVault.length > 0
-          ? fallbackVault
+    const vaultSource =
+      hiresMasters.length > 0
+        ? [...hiresMasters, ...losslessMasters]
+        : losslessMasters.length > 0
+          ? losslessMasters
           : recentAlbums;
-    const vaultAlbum =
-      masterPool.length > 0 ? masterPool[(rotationSeed + 1) % masterPool.length] : null;
-    if (vaultAlbum) {
-      usedLocalIds.add(vaultAlbum.id);
-      const isHiResMaster = vaultAlbum.hires_count > 0;
-      cards.push({
-        key: `vault-${vaultAlbum.id}`,
-        eyebrow: isHiResMaster ? 'Verified Master' : 'From Your Vault',
-        title: vaultAlbum.title,
-        subtitle: isHiResMaster
-          ? `${vaultAlbum.artist_name} · Hi-Res verified`
-          : `${vaultAlbum.artist_name} · ${vaultAlbum.effective_owned_tracks} tracks`,
-        gradient:
-          'linear-gradient(145deg, color-mix(in srgb, var(--pd-ok) 30%, #18181f) 0%, #14141a 100%)',
-        accentDot: 'var(--pd-ok)',
-        coverUrl: mediaUrl(`/api/v1/artwork/album/${vaultAlbum.id}?size=320`),
-        coverFallback: vaultAlbum.cover_url,
-        onOpen: () => onOpenLocalAlbum(vaultAlbum.id),
-      });
-    }
+    const libraryAvgDr14 = statsOverview?.collector?.sonic_averages?.avg_dr14 ?? null;
+    const libraryAvgLufs = statsOverview?.collector?.sonic_averages?.avg_lufs ?? null;
 
-    // 4-card Highlight fallback: fill remaining slots with rotated vault records so the rail stays rich
-    if (cards.length < 4 && recentAlbums.length > 0) {
-      const remaining = rotateArray(
-        recentAlbums.filter((a) => !usedLocalIds.has(a.id)),
-        rotationSeed,
-      );
-      for (const alb of remaining) {
-        if (cards.length >= 4) break;
-        usedLocalIds.add(alb.id);
-        const isHiRes = alb.hires_count > 0;
-        cards.push({
-          key: `vault-fill-${alb.id}`,
-          eyebrow: isHiRes ? 'Hi-Res Spotlight' : 'From Your Vault',
-          title: alb.title,
-          subtitle: `${alb.artist_name} · ${alb.effective_owned_tracks} tracks`,
-          gradient:
-            'linear-gradient(145deg, color-mix(in srgb, var(--pd-accent) 26%, #18181f) 0%, #14141a 100%)',
-          accentDot: isHiRes ? 'var(--pd-hires)' : 'var(--pd-accent)',
-          coverUrl: mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`),
-          coverFallback: alb.cover_url,
-          onOpen: () => onOpenLocalAlbum(alb.id),
-        });
-      }
-    }
+    const vault: HeroCardData[] = vaultSource.slice(0, 6).map((alb) => {
+      const isHiRes = alb.hires_count > 0;
+      return {
+        id: `vault-${alb.id}`,
+        template: 'vault_spotlight',
+        eyebrow: isHiRes ? 'Verified Master' : 'Vault Master',
+        title: alb.title,
+        subtitle: `${alb.artist_name} · ${alb.effective_owned_tracks} tracks`,
+        coverUrl: mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`),
+        coverFallback: alb.cover_url,
+        toneVar: isHiRes ? 'var(--pd-hires)' : 'var(--pd-ok)',
+        vault: {
+          albumId: alb.id,
+          isHiRes,
+          avgDr14: alb.avg_dr14 ?? libraryAvgDr14,
+          avgLufs: alb.avg_lufs ?? libraryAvgLufs,
+          qualitySummary: alb.quality_summary,
+          trackCount: alb.effective_owned_tracks,
+        },
+      };
+    });
 
-    return cards;
-  }, [radar, missing, audit, stats, recentAlbums, shelvesData?.on_this_day, rotationSeed]);
+    const pools: HeroCandidatePools = {
+      newDrops,
+      actionable,
+      anniversary,
+      rising,
+      vault,
+    };
+
+    return mixHeroHighlights(pools, { maxCards: 5, rotationSeed });
+  }, [
+    radar?.releases,
+    missing?.groups,
+    shelvesData?.on_this_day,
+    statsOverview?.listening?.rising_obsessions,
+    statsOverview?.collector?.sonic_averages?.avg_dr14,
+    statsOverview?.collector?.sonic_averages?.avg_lufs,
+    recentAlbums,
+    rotationSeed,
+  ]);
+
+  const missingGroupById = useMemo(
+    () => new Map((missing?.groups ?? []).map((g) => [g.catalog_album_id, g])),
+    [missing?.groups],
+  );
 
   const highlightsSignature = useMemo(
-    () => highlights.map((c) => c.key).join('|'),
-    [highlights],
+    () => heroCards.map((c) => c.id).join('|'),
+    [heroCards],
   );
 
   useEffect(() => {
@@ -721,6 +589,70 @@ export function MobileDeskTab({
   }, [highlightsSignature]);
 
   const recommendedAlbums = recommendations?.recommended ?? [];
+  const discographyGapsPool = recommendations?.discography_gaps ?? [];
+  const displayRecommended = useMemo(() => {
+    const seen = new Set<string>();
+    const pool: HomeRecommendationItem[] = [];
+    const pushUnique = (item: HomeRecommendationItem) => {
+      const k = `${item.provider}:${item.id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        pool.push(item);
+      }
+    };
+    for (const item of [...recommendedAlbums, ...discographyGapsPool]) {
+      pushUnique(item);
+      if (pool.length >= 16) break;
+    }
+    if (pool.length < 16 && exploreBackfill) {
+      for (const item of [
+        ...(exploreBackfill.albums_for_you ?? []),
+        ...(exploreBackfill.new_releases ?? []),
+        ...(exploreBackfill.heavy_rotation ?? []),
+        ...(exploreBackfill.discography_gaps ?? []),
+      ]) {
+        pushUnique(item);
+        if (pool.length >= 16) break;
+      }
+    }
+    if (pool.length < 16 && (radar?.releases?.length ?? 0) > 0) {
+      for (const rel of radar?.releases ?? []) {
+        pushUnique({
+          provider: rel.provider,
+          id: rel.id,
+          title: rel.title,
+          artist_id: rel.artist_id,
+          artist_name: rel.artist_name,
+          cover_url: rel.cover_url,
+          release_date: rel.release_date,
+          release_type: (rel.release_type as HomeRecommendationItem['release_type']) || 'album',
+          track_count: rel.track_count,
+          explicit: false,
+          reason: `New release from ${rel.artist_name}`,
+        });
+        if (pool.length >= 16) break;
+      }
+    }
+    return pool.slice(0, 16);
+  }, [recommendedAlbums, discographyGapsPool, exploreBackfill, radar?.releases]);
+
+  const visibleSections = useMemo(
+    () =>
+      getAdaptiveHomeSectionOrder(
+        homeSectionOrder,
+        homeSectionHidden,
+        adaptiveHomeOrder,
+        currentHour,
+      ),
+    [homeSectionOrder, homeSectionHidden, adaptiveHomeOrder, currentHour],
+  );
+
+  const recentVisibleCount = computeZeroOrphanCount(
+    recentAlbums.length,
+    measuredRecentCols,
+    isThreeCol ? 9 : 6,
+  );
+
   const isAlbumOwned = useOwnedAlbumMatcher(isOnline);
   const showSoulseekWarning = isOnline && Boolean(slskd?.paused_by_user);
 
@@ -882,11 +814,9 @@ export function MobileDeskTab({
         </Card>
       ) : (
         <>
-          {homeSectionOrder
-            .filter((id) => !homeSectionHidden.includes(id))
-            .map((sectionId) => {
+          {visibleSections.map((sectionId) => {
               if (sectionId === 'highlights') {
-                if (highlights.length === 0) return null;
+                if (heroCards.length === 0) return null;
                 return (
                   <section key="highlights" className="space-y-3">
                     <div
@@ -905,9 +835,81 @@ export function MobileDeskTab({
                       style={{ ...highlightsRail.railStyle, overflowAnchor: 'none' }}
                       className="pd-scrollbar-none -mx-4 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
                     >
-                      {highlights.map((card) => (
-                        <MobileHighlightCard key={card.key} card={card} isLight={isLight} />
-                      ))}
+                      {heroCards.map((card) => {
+                        const actionGroup = card.actionable
+                          ? missingGroupById.get(card.actionable.catalogAlbumId)
+                          : undefined;
+                        const isQueued = actionGroup
+                          ? (() => {
+                              const albumJobs = findJobsForAlbum(jobs, {
+                                catalogAlbumId: actionGroup.catalog_album_id,
+                                artist: actionGroup.artist_name,
+                                album: actionGroup.album_title,
+                              });
+                              const albKey = albumOptimisticKey({
+                                catalogAlbumId: actionGroup.catalog_album_id,
+                                artist: actionGroup.artist_name,
+                                album: actionGroup.album_title,
+                              });
+                              return (
+                                Boolean(optimisticKeys[albKey]) ||
+                                albumJobs.some(
+                                  (j) =>
+                                    j.status === 'queued' ||
+                                    j.status === 'searching' ||
+                                    j.status === 'downloading' ||
+                                    j.status === 'verifying' ||
+                                    j.status === 'importing',
+                                )
+                              );
+                            })()
+                          : false;
+
+                        return (
+                          <HomeHeroCard
+                            key={card.id}
+                            card={card}
+                            isLight={isLight}
+                            studioTelemetry={studioTelemetry}
+                            variant="mobile"
+                            isQueued={isQueued}
+                            onCardClick={() => {
+                              if (card.anniversary) {
+                                onOpenLocalAlbum(card.anniversary.albumId);
+                              } else if (card.vault) {
+                                onOpenLocalAlbum(card.vault.albumId);
+                              } else if (card.actionable) {
+                                onOpenCatalogAlbum(
+                                  'deezer',
+                                  card.actionable.catalogAlbumId,
+                                  card.actionable.localAlbumId,
+                                );
+                              } else if (card.rising) {
+                                if (card.rising.localArtistId != null && onOpenLocalArtist) {
+                                  onOpenLocalArtist(card.rising.localArtistId, {
+                                    name: card.rising.artistName,
+                                  });
+                                } else {
+                                  onSwitchTab('dig');
+                                }
+                              } else if (card.newDrop) {
+                                onOpenCatalogAlbum(card.newDrop.provider, card.newDrop.releaseId);
+                              }
+                            }}
+                            onGrabMissing={
+                              actionGroup
+                                ? () => {
+                                    if (isQueued) {
+                                      onSwitchTab('deck');
+                                    } else {
+                                      grabMissingGroup(actionGroup);
+                                    }
+                                  }
+                                : undefined
+                            }
+                          />
+                        );
+                      })}
                     </div>
                   </section>
                 );
@@ -915,8 +917,6 @@ export function MobileDeskTab({
 
               if (sectionId === 'recent') {
                 if (recentAlbums.length === 0) return null;
-                const isThreeCol = homeRecentCols !== 'standard';
-                const recentLimit = isThreeCol ? 9 : 6;
                 return (
                   <section key="recent" className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -928,17 +928,19 @@ export function MobileDeskTab({
                         className="-mr-2 min-h-[44px]"
                         onClick={() => onSwitchTab('shelf', 'albums')}
                       >
-                        Library
+                        See all
                       </Button>
                     </div>
                     <div
+                      ref={recentGridRef}
+                      data-recent-grid="true"
                       className={
                         isThreeCol
                           ? 'grid grid-cols-3 gap-x-2.5 gap-y-3.5'
                           : 'grid grid-cols-2 gap-x-3 gap-y-4'
                       }
                     >
-                      {recentAlbums.slice(0, recentLimit).map((alb) => {
+                      {recentAlbums.slice(0, recentVisibleCount).map((alb) => {
                         const hasLossy = (alb.mp3_count ?? 0) > 0;
                         const isHiRes = (alb.hires_count ?? 0) > 0;
                         const specBadge = alb.quality_summary || alb.primary_codec?.toUpperCase();
@@ -989,8 +991,8 @@ export function MobileDeskTab({
 
               if (sectionId === 'recommended') {
                 const showRecsSkeleton =
-                  recsLoading && !recsError && recommendedAlbums.length === 0;
-                if (recommendedAlbums.length === 0 && !showRecsSkeleton) return null;
+                  recsLoading && !recsError && displayRecommended.length === 0;
+                if (displayRecommended.length === 0 && !showRecsSkeleton) return null;
                 const ps = recommendedRail.pullState;
                 return (
                   <section key="recommended" className="space-y-3">
@@ -1072,7 +1074,7 @@ export function MobileDeskTab({
                         style={recommendedRail.railStyle}
                         className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
                       >
-                        {recommendedAlbums.slice(0, 10).map((item) => {
+                        {displayRecommended.map((item) => {
                           const albumJobs = findJobsForAlbum(jobs, {
                             catalogAlbumId: item.id,
                             artist: item.artist_name,
@@ -1468,7 +1470,7 @@ export function MobileDeskTab({
                             <button
                               type="button"
                               onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                              className="mt-2 block w-full text-left"
+                              className="mt-1 flex min-h-[44px] w-full flex-col justify-center text-left"
                             >
                               <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
                                 {rel.title}

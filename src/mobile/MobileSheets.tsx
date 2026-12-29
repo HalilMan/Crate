@@ -663,9 +663,11 @@ export function MobileSettingsPage({
     homeSectionOrder,
     homeSectionHidden,
     homeRecentCols,
+    adaptiveHomeOrder,
     setHomeSectionOrder,
     setHomeSectionVisible,
     setHomeRecentCols,
+    setAdaptiveHomeOrder,
     resetHomeCustomization,
     startTour,
   } = useUiPrefsStore();
@@ -1540,17 +1542,31 @@ export function MobileSettingsPage({
             />
           </div>
 
+          <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="pt-3">
+            <ToggleRow
+              title="Adaptive Time-of-Day Order"
+              description="Morning discovery, afternoon rotation, and late-night digging"
+              icon="schedule"
+              checked={adaptiveHomeOrder}
+              onChange={setAdaptiveHomeOrder}
+              className="!px-1.5"
+            />
+          </div>
+
           <div style={{ borderTop: '1px solid var(--pd-hairline)' }} className="space-y-2 pt-4">
             <div>
               <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Sections</p>
               <p className="pd-caption text-[var(--pd-ink-2)]">
-                Drag handle to reorder, toggle to show or hide
+                {adaptiveHomeOrder
+                  ? 'Show or hide shelves; turn off Adaptive Order to drag-reorder'
+                  : 'Drag handle to reorder, toggle to show or hide'}
               </p>
             </div>
             <HomeLayoutList
               compact
               items={mobileHomeItems}
               hiddenIds={homeSectionHidden}
+              reorderDisabled={adaptiveHomeOrder}
               onReorder={setHomeSectionOrder}
               onToggleVisible={setHomeSectionVisible}
             />

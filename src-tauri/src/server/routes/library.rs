@@ -594,7 +594,9 @@ pub fn query_library_albums(
                 MAX(t.bit_depth) AS max_bit_depth,
                 MAX(t.sample_rate) AS max_sample_rate,
                 COALESCE(MAX(t.codec), '') AS primary_codec,
-                al.album_artist, al.group_key, al.release_date
+                al.album_artist, al.group_key, al.release_date,
+                AVG(CASE WHEN t.dr_score IS NOT NULL AND t.dr_score > 0 THEN t.dr_score END) AS avg_dr14,
+                AVG(CASE WHEN t.lufs IS NOT NULL THEN t.lufs END) AS avg_lufs
          FROM local_albums al
          JOIN local_artists ar ON ar.id = al.artist_id
          LEFT JOIN local_tracks t ON t.album_id = al.id
@@ -658,6 +660,8 @@ pub fn query_library_albums(
             max_sample_rate,
             primary_codec,
             quality_summary,
+            avg_dr14: r.get::<_, Option<f64>>(27)?.map(|v| (v * 10.0).round() / 10.0),
+            avg_lufs: r.get::<_, Option<f64>>(28)?.map(|v| (v * 10.0).round() / 10.0),
             album_artist: r.get(24)?,
             group_key: r.get(25)?,
             grouped_album_ids: vec![],
@@ -712,6 +716,12 @@ pub fn query_library_albums(
                 }
                 if rep.release_date.is_none() && alb.release_date.is_some() {
                     rep.release_date = alb.release_date;
+                }
+                if rep.avg_dr14.is_none() && alb.avg_dr14.is_some() {
+                    rep.avg_dr14 = alb.avg_dr14;
+                }
+                if rep.avg_lufs.is_none() && alb.avg_lufs.is_some() {
+                    rep.avg_lufs = alb.avg_lufs;
                 }
                 let display_artist = rep
                     .album_artist
@@ -3746,5 +3756,39 @@ mod tests {
 
         // Verify .lrc sidecar is completely untouched
         assert_eq!(std::fs::read(&lrc_path).unwrap(), lrc_content);
+    }
+
+    #[tokio::test]
+    async fn query_library_albums_aggregates_dr14_and_lufs_telemetry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("telemetry_summary.db")).unwrap();
+        let albums = db
+            .run(|conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (1, 'Daft Punk', 'Daft Punk', 100)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at)
+                     VALUES (10, 1, '/tmp/dp/ram', 'Random Access Memories', 2, 100)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_tracks (album_id, artist_id, title, file_path, filename, file_size, codec, bit_depth, sample_rate, dr_score, lufs, mtime, updated_at)
+                     VALUES (10, 1, 'Give Life Back to Music', '/tmp/dp/ram/01.flac', '01.flac', 32000000, 'flac', 24, 88200, 10.0, -9.4, 100, 100)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_tracks (album_id, artist_id, title, file_path, filename, file_size, codec, bit_depth, sample_rate, dr_score, lufs, mtime, updated_at)
+                     VALUES (10, 1, 'Instant Crush', '/tmp/dp/ram/02.flac', '02.flac', 35000000, 'flac', 24, 88200, 12.0, -10.6, 100, 100)",
+                    [],
+                )?;
+                super::query_library_albums(conn, "", "recent", Some(10))
+            })
+            .await
+            .unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].avg_dr14, Some(11.0));
+        assert_eq!(albums[0].avg_lufs, Some(-10.0));
     }
 }

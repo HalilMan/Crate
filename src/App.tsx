@@ -1136,6 +1136,7 @@ function Shell() {
                   onOpenShelfTab={(sub) => pushView({ tab: 'shelf', sub })}
                   onOpenDownloads={() => pushView({ tab: 'downloads' })}
                   onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                   onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
                     pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                   }

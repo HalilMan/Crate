@@ -166,6 +166,7 @@ interface PersistedUiPrefs {
   homeSectionOrder: HomeSectionId[];
   homeSectionHidden: HomeSectionId[];
   homeRecentCols: HomeRecentCols;
+  adaptiveHomeOrder: boolean;
   tapeDeckDensity: TapeDeckDensity;
   tapeDeckPinned: boolean;
   tapeDeckExpanded: boolean;
@@ -220,6 +221,7 @@ export const DEFAULT_PREFS: PersistedUiPrefs = {
   homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
   homeSectionHidden: [],
   homeRecentCols: 'standard',
+  adaptiveHomeOrder: false,
   tapeDeckDensity: 'compact',
   tapeDeckPinned: false,
   tapeDeckExpanded: false,
@@ -422,6 +424,10 @@ function readStoredPrefs(): PersistedUiPrefs {
       parsed.homeRecentCols === 'compact'
         ? parsed.homeRecentCols
         : DEFAULT_PREFS.homeRecentCols;
+    const adaptiveHomeOrder =
+      typeof parsed.adaptiveHomeOrder === 'boolean'
+        ? parsed.adaptiveHomeOrder
+        : DEFAULT_PREFS.adaptiveHomeOrder;
     const tapeDeckDensity: TapeDeckDensity =
       parsed.tapeDeckDensity === 'detailed' ? 'detailed' : 'compact';
     return {
@@ -452,6 +458,7 @@ function readStoredPrefs(): PersistedUiPrefs {
       homeSectionOrder,
       homeSectionHidden,
       homeRecentCols,
+      adaptiveHomeOrder,
       tapeDeckDensity,
       tapeDeckPinned:
         typeof parsed.tapeDeckPinned === 'boolean'
@@ -734,6 +741,7 @@ interface UiPrefsStore extends PersistedUiPrefs {
   moveHomeSection: (id: HomeSectionId, dir: -1 | 1) => void;
   setHomeSectionVisible: (id: HomeSectionId, visible: boolean) => void;
   setHomeRecentCols: (cols: HomeRecentCols) => void;
+  setAdaptiveHomeOrder: (val: boolean) => void;
   resetHomeCustomization: () => void;
   setTapeDeckDensity: (d: TapeDeckDensity) => void;
   setTapeDeckPinned: (v: boolean) => void;
@@ -813,6 +821,7 @@ function persistUpdate(
     homeSectionOrder: patch.homeSectionOrder ?? cur.homeSectionOrder,
     homeSectionHidden: patch.homeSectionHidden ?? cur.homeSectionHidden,
     homeRecentCols: patch.homeRecentCols ?? cur.homeRecentCols,
+    adaptiveHomeOrder: patch.adaptiveHomeOrder ?? cur.adaptiveHomeOrder,
     tapeDeckDensity: patch.tapeDeckDensity ?? cur.tapeDeckDensity,
     tapeDeckPinned: patch.tapeDeckPinned ?? cur.tapeDeckPinned,
     tapeDeckExpanded: patch.tapeDeckExpanded ?? cur.tapeDeckExpanded,
@@ -986,11 +995,13 @@ export const useUiPrefsStore = create<UiPrefsStore>((set, get) => ({
     persistUpdate(set, get, { homeSectionHidden: Array.from(hidden) });
   },
   setHomeRecentCols: (homeRecentCols) => persistUpdate(set, get, { homeRecentCols }),
+  setAdaptiveHomeOrder: (adaptiveHomeOrder) => persistUpdate(set, get, { adaptiveHomeOrder }),
   resetHomeCustomization: () =>
     persistUpdate(set, get, {
       homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
       homeSectionHidden: [],
       homeRecentCols: 'standard',
+      adaptiveHomeOrder: false,
     }),
   setTapeDeckDensity: (tapeDeckDensity) => persistUpdate(set, get, { tapeDeckDensity }),
   setTapeDeckPinned: (tapeDeckPinned) => persistUpdate(set, get, { tapeDeckPinned }),

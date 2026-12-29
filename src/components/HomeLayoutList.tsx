@@ -17,6 +17,8 @@ export interface HomeLayoutListProps<T extends string = HomeSectionId> {
   onToggleVisible: (id: T, visible: boolean) => void;
   compact?: boolean;
   toggleAriaContext?: string;
+  reorderDisabled?: boolean;
+  reorderDisabledReason?: string;
 }
 
 export function HomeLayoutList<T extends string = HomeSectionId>({
@@ -27,6 +29,8 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
   onToggleVisible,
   compact = false,
   toggleAriaContext = 'on Home',
+  reorderDisabled = false,
+  reorderDisabledReason,
 }: HomeLayoutListProps<T>) {
   const [draggingId, setDraggingId] = useState<T | null>(null);
   const [hoveredId, setHoveredId] = useState<T | null>(null);
@@ -70,6 +74,27 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
 
   return (
     <div className="flex flex-col">
+      {reorderDisabled && (
+        <div
+          style={{
+            borderRadius: 'var(--r-sm)',
+            backgroundColor: 'color-mix(in srgb, var(--pd-accent) 10%, var(--pd-surface-2))',
+          }}
+          className="mb-2 flex items-center gap-2 px-3 py-2 text-[var(--pd-ink-2)]"
+        >
+          <Icon
+            name="schedule"
+            size={16}
+            filled
+            className="shrink-0"
+            style={{ color: 'var(--pd-accent)' }}
+          />
+          <span className="pd-caption">
+            {reorderDisabledReason ??
+              'Manual drag-and-drop is paused while Adaptive Time-of-Day Order is ON. Visibility toggles still apply.'}
+          </span>
+        </div>
+      )}
       {items.map((item, idx) => {
         const toggleDisabled = disabledToggleIds.includes(item.id);
         const visible = toggleDisabled || !hiddenIds.includes(item.id);
@@ -124,12 +149,20 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
               <div className={`flex min-w-0 flex-1 items-center ${compact ? 'gap-2.5' : 'gap-3'}`}>
                 <button
                   type="button"
-                  aria-label={`Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`}
+                  disabled={reorderDisabled}
+                  aria-label={
+                    reorderDisabled
+                      ? `Reordering ${item.label} is paused while Adaptive Order is enabled`
+                      : `Drag to reorder ${item.label}. Press Arrow Up or Arrow Down to move.`
+                  }
                   style={{ touchAction: 'none' }}
-                  className={`flex shrink-0 cursor-grab items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors hover:text-[var(--pd-ink-1)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
-                    compact ? 'h-11 w-11' : 'h-9 w-9'
-                  }`}
+                  className={`flex shrink-0 items-center justify-center rounded-[var(--r-sm)] text-[var(--pd-ink-3)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
+                    reorderDisabled
+                      ? 'cursor-not-allowed opacity-35'
+                      : 'cursor-grab hover:text-[var(--pd-ink-1)] active:cursor-grabbing'
+                  } ${compact ? 'h-11 w-11' : 'h-9 w-9'}`}
                 onPointerDown={(e) => {
+                  if (reorderDisabled) return;
                   if (e.pointerType === 'mouse' && e.button !== 0) return;
                   e.preventDefault();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -180,6 +213,7 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
                   }
                 }}
                 onKeyDown={(e) => {
+                  if (reorderDisabled) return;
                   if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     moveByIndex(idx, idx - 1);

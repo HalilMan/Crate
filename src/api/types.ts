@@ -89,6 +89,8 @@ export interface LocalAlbumSummary {
   max_sample_rate: number | null;
   primary_codec: string;
   quality_summary: string;
+  avg_dr14?: number | null;
+  avg_lufs?: number | null;
   album_artist?: string | null;
   group_key?: string | null;
   grouped_album_ids?: number[];

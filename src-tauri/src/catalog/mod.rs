@@ -613,6 +613,36 @@ pub fn filter_unowned_recommendations(
     out
 }
 
+pub fn build_home_recommendations_pool(
+    explore: &ExploreResponse,
+    max_items: usize,
+) -> Vec<HomeRecommendationItem> {
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    let mut out: Vec<HomeRecommendationItem> = Vec::with_capacity(max_items);
+
+    let sources = [
+        &explore.albums_for_you,
+        &explore.heavy_rotation,
+        &explore.discography_gaps,
+        &explore.new_releases,
+    ];
+
+    for source in sources {
+        for item in source {
+            let id_key = format!("{}:{}", item.provider, item.id);
+            let album_key = canonical_album_key(&item.artist_name, &item.title);
+            if seen_ids.insert(id_key) && seen_keys.insert(album_key) {
+                out.push(item.clone());
+                if out.len() >= max_items {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
 #[derive(Clone)]
 pub struct CatalogService {
     pub db: Database,
@@ -5341,8 +5371,30 @@ impl CatalogService {
         force_refresh: bool,
     ) -> Result<HomeRecommendationsResponse> {
         let explore = self.catalog_explore(force_refresh).await?;
-        let mut recommended = explore.albums_for_you;
-        recommended.truncate(12);
+        let mut recommended = build_home_recommendations_pool(&explore, 16);
+        if recommended.len() < 12 {
+            let bundle = self.load_local_lookup().await?;
+            let chart = self
+                .chart_explore_fallback(&bundle, explore.generated_at, explore.seed_artists.clone())
+                .await;
+            let mut seen: HashSet<String> = recommended
+                .iter()
+                .map(|i| format!("{}:{}", i.provider, i.id))
+                .collect();
+            for item in chart
+                .albums_for_you
+                .into_iter()
+                .chain(chart.new_releases.into_iter())
+            {
+                let key = format!("{}:{}", item.provider, item.id);
+                if seen.insert(key) {
+                    recommended.push(item);
+                    if recommended.len() >= 16 {
+                        break;
+                    }
+                }
+            }
+        }
         let mut discography_gaps = explore.discography_gaps;
         discography_gaps.truncate(12);
         Ok(HomeRecommendationsResponse {
@@ -8618,5 +8670,35 @@ mod tests {
             "WAL reader stalled behind writer lock ({}ms >= 120ms)",
             read_ms
         );
+    }
+
+    #[test]
+    fn build_home_recommendations_pool_backfills_diverse_12_to_16_cards() {
+        let mk = |id: &str, artist: &str| HomeRecommendationItem {
+            provider: "deezer".to_string(),
+            id: id.to_string(),
+            title: format!("Album {}", id),
+            artist_id: format!("ar-{}", artist),
+            artist_name: artist.to_string(),
+            cover_url: None,
+            release_type: "album".to_string(),
+            release_date: Some("2025-01-01".to_string()),
+            track_count: Some(12),
+            explicit: false,
+            reason: "Similar".to_string(),
+        };
+        let explore = ExploreResponse {
+            generated_at: 1000,
+            albums_for_you: (1..=6).map(|i| mk(&format!("a{}", i), &format!("A{}", i))).collect(),
+            heavy_rotation: (1..=5).map(|i| mk(&format!("h{}", i), &format!("H{}", i))).collect(),
+            discography_gaps: vec![mk("a1", "A1"), mk("g1", "G1"), mk("g2", "G2"), mk("g3", "G3")],
+            new_releases: vec![mk("n1", "N1"), mk("n2", "N2"), mk("n3", "N3"), mk("n4", "N4")],
+            artists_to_explore: vec![],
+            seed_artists: vec![],
+        };
+        let pool = super::build_home_recommendations_pool(&explore, 16);
+        assert_eq!(pool.len(), 16);
+        // Verify dedupe kept a1 once
+        assert_eq!(pool.iter().filter(|i| i.id == "a1").count(), 1);
     }
 }

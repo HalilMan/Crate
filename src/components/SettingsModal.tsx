@@ -381,9 +381,11 @@ export function SettingsModal({
     homeSectionOrder,
     homeSectionHidden,
     homeRecentCols,
+    adaptiveHomeOrder,
     setHomeSectionOrder,
     setHomeSectionVisible,
     setHomeRecentCols,
+    setAdaptiveHomeOrder,
     resetHomeCustomization,
     autoCheckUpdates,
     setAutoCheckUpdates,
@@ -1698,6 +1700,14 @@ export function SettingsModal({
                   />
                 </div>
 
+                <ToggleRow
+                  title="Adaptive Time-of-Day Order"
+                  description="Gently shifts visible shelves for morning discovery, afternoon rotation, and late-night digging."
+                  icon="schedule"
+                  checked={adaptiveHomeOrder}
+                  onChange={setAdaptiveHomeOrder}
+                />
+
                 <HomeLayoutList
                   items={homeSectionOrder.map((id) => ({
                     id,
@@ -1706,6 +1716,7 @@ export function SettingsModal({
                     desc: HOME_SECTION_LABELS[id].desc,
                   }))}
                   hiddenIds={homeSectionHidden}
+                  reorderDisabled={adaptiveHomeOrder}
                   onReorder={setHomeSectionOrder}
                   onToggleVisible={setHomeSectionVisible}
                 />

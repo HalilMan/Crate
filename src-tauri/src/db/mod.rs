@@ -669,6 +669,10 @@ pub struct LocalAlbumSummary {
     pub primary_codec: String,
     pub quality_summary: String,
     #[serde(default)]
+    pub avg_dr14: Option<f64>,
+    #[serde(default)]
+    pub avg_lufs: Option<f64>,
+    #[serde(default)]
     pub album_artist: Option<String>,
     #[serde(default)]
     pub group_key: Option<String>,

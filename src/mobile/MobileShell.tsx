@@ -808,6 +808,7 @@ export function MobileShell() {
                 onSwitchTab={switchRootTab}
                 onOpenExplore={() => pushView({ tab: 'explore' })}
                 onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
                 onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
                   pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
                 }
