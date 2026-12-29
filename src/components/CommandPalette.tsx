@@ -3,21 +3,25 @@ import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { resolveArtistPortrait } from '../lib/releaseNormalize';
+import { rankAllSearchResults } from '../lib/searchRanking';
 import { mediaUrl } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { Badge, Button, CoverImage, Icon, IconButton, usePresence } from '../ui';
+import { SearchHighlightText } from './SearchHighlightText';
 
 interface PaletteEntry {
   id: string;
   section: 'Search' | 'Albums' | 'Artists' | 'Quick Actions';
   title: string;
   subtitle: string;
+  highlightable?: boolean;
   rightBadge?: string;
   thumb?: string | null;
   iconName: string;
   iconTone?: string;
   run: () => void;
+  runShift?: () => void;
 }
 
 export function CommandPalette({
@@ -124,6 +128,10 @@ export function CommandPalette({
             closeCommandPalette();
             onJumpToDig(trimmed, 'catalog');
           },
+          runShift: () => {
+            closeCommandPalette();
+            onJumpToDig(trimmed, 'peers');
+          },
         },
         {
           id: 'dig-peers',
@@ -141,9 +149,42 @@ export function CommandPalette({
       );
     }
 
-    const matchedAlbums = albums
-      .filter((a) => !q || a.title.toLowerCase().includes(q) || a.artist_name.toLowerCase().includes(q))
-      .slice(0, q ? 8 : 5);
+    const rankedLocal = rankAllSearchResults({
+      query: trimmed,
+      artists: artists.map((ar) => ({
+        provider: 'local',
+        id: String(ar.id),
+        name: ar.display_name,
+        image_url: ar.image_url,
+        local_artist_id: ar.id,
+        in_library: true,
+        track_discography: ar.track_discography,
+      })),
+      albums: albums.map((a) => ({
+        provider: 'local',
+        id: String(a.id),
+        title: a.title,
+        artist_id: String(a.artist_id),
+        artist_name: a.artist_name,
+        cover_url: null,
+        release_type: a.release_type,
+        release_date: a.release_year ? `${a.release_year}-01-01` : null,
+        track_count: a.expected_tracks ?? a.effective_owned_tracks,
+        explicit: false,
+        local_album_id: a.id,
+        owned_tracks: a.effective_owned_tracks,
+      })),
+      tracks: [],
+    });
+
+    const albumById = new Map(albums.map((a) => [String(a.id), a]));
+    const artistById = new Map(artists.map((ar) => [String(ar.id), ar]));
+
+    const matchedAlbums = rankedLocal.albums
+      .filter((r) => !q || r.matchTier > 0)
+      .slice(0, q ? 8 : 5)
+      .map((r) => albumById.get(r.item.id))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
     for (const a of matchedAlbums) {
       const trackCount = a.expected_tracks ?? a.effective_owned_tracks;
@@ -152,6 +193,7 @@ export function CommandPalette({
         section: 'Albums',
         title: a.title,
         subtitle: `${a.artist_name}${a.release_year ? ` · ${a.release_year}` : ''} · ${a.effective_owned_tracks}${a.expected_tracks ? `/${a.expected_tracks}` : ''} ${trackCount === 1 ? 'track' : 'tracks'}`,
+        highlightable: true,
         rightBadge: studioTelemetry ? a.quality_summary : undefined,
         thumb: mediaUrl(`/api/v1/artwork/album/${a.id}?size=320`),
         iconName: 'album',
@@ -159,12 +201,18 @@ export function CommandPalette({
           closeCommandPalette();
           onOpenLocalAlbum(a.id);
         },
+        runShift: () => {
+          closeCommandPalette();
+          onJumpToDig(`${a.artist_name} ${a.title}`, 'peers');
+        },
       });
     }
 
-    const matchedArtists = artists
-      .filter((ar) => !q || ar.display_name.toLowerCase().includes(q))
-      .slice(0, q ? 6 : 4);
+    const matchedArtists = rankedLocal.artists
+      .filter((r) => !q || r.matchTier > 0)
+      .slice(0, q ? 6 : 4)
+      .map((r) => artistById.get(r.item.id))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
     for (const ar of matchedArtists) {
       const portrait = resolveArtistPortrait({
@@ -179,12 +227,17 @@ export function CommandPalette({
         section: 'Artists',
         title: ar.display_name,
         subtitle: `${ar.album_count} ${ar.album_count === 1 ? 'release' : 'releases'} · ${ar.track_count} ${ar.track_count === 1 ? 'track' : 'tracks'}`,
+        highlightable: true,
         rightBadge: ar.track_discography ? 'Following' : ar.is_local_only ? 'Ignored' : undefined,
         thumb: portrait.primary,
         iconName: 'person',
         run: () => {
           closeCommandPalette();
           onOpenLocalArtist(ar.id);
+        },
+        runShift: () => {
+          closeCommandPalette();
+          onJumpToDig(ar.display_name, 'catalog');
         },
       });
     }
@@ -329,7 +382,12 @@ export function CommandPalette({
         setSelectedIndex((i) => (entries.length ? (i - 1 + entries.length) % entries.length : 0));
       } else if (e.key === 'Enter' && entries[selectedIndex]) {
         e.preventDefault();
-        entries[selectedIndex]!.run();
+        const active = entries[selectedIndex]!;
+        if (e.shiftKey && active.runShift) {
+          active.runShift();
+        } else {
+          active.run();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -450,10 +508,18 @@ export function CommandPalette({
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                        {item.title}
+                        {item.highlightable && query.trim().length >= 2 ? (
+                          <SearchHighlightText text={item.title} query={query} />
+                        ) : (
+                          item.title
+                        )}
                       </p>
                       <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                        {item.subtitle}
+                        {item.highlightable && query.trim().length >= 2 ? (
+                          <SearchHighlightText text={item.subtitle} query={query} />
+                        ) : (
+                          item.subtitle
+                        )}
                       </p>
                     </div>
                     {item.rightBadge && <Badge tone="neutral">{item.rightBadge}</Badge>}
@@ -471,6 +537,7 @@ export function CommandPalette({
           <div className="flex items-center gap-3">
             <span>↑↓ Navigate</span>
             <span>↵ Open</span>
+            <span>⇧↵ Grab / Hunt</span>
             <span>Esc Close</span>
           </div>
           <span>Zoom {uiZoom}% (Ctrl +/-/0)</span>

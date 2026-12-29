@@ -3,9 +3,19 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import {
+  buildHighlightCardGradient,
+  useAmbientArtworkColor,
+} from '../lib/artworkColor';
+import {
+  classifyReleaseBucket,
   isValidArtistPortraitUrl,
   resolveArtistPortrait,
 } from '../lib/releaseNormalize';
+import {
+  rankAllSearchResults,
+  shouldSwapTopResult,
+  type TopResultCandidate,
+} from '../lib/searchRanking';
 import { useStreamingCatalogSearch } from '../lib/useStreamingCatalogSearch';
 import type {
   CatalogAlbumResult,
@@ -17,6 +27,7 @@ import type {
   UrlIntentResolution,
 } from '../api/types';
 import { usePlayerStore } from '../components/MiniPlayerBar';
+import { MicroEqualizer, SearchHighlightText } from '../components/SearchHighlightText';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
   findJobForTrack,
@@ -148,6 +159,14 @@ function DigFilterChip({
   );
 }
 
+const QUICK_DIG_SUGGESTIONS = [
+  'Playboi Carti',
+  'In Rainbows',
+  'Laced max',
+  'Daft Punk',
+  'Tame Impala',
+] as const;
+
 const RECENT_SEARCHES_KEY = 'crate.recentSearches.v1';
 const MAX_RECENT_SEARCHES = 10;
 
@@ -200,7 +219,7 @@ function DigLongPressRow({
         transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className={`${className} rounded-[12px] select-none`}
+      className={`${className} rounded-[8px] select-none`}
     >
       {children}
     </div>
@@ -393,7 +412,11 @@ export function MobileDigTab({
   const pcStatus = useConnectionStore((s) => s.pcStatus);
   const isOnline = pcStatus === 'online';
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
+  const theme = useUiPrefsStore((s) => s.theme);
+  const isLightTheme = theme === 'linen';
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const currentTrack = usePlayerStore((s) => s.current);
+  const isPlayerPlaying = usePlayerStore((s) => s.playing);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const enqueueMut = useEnqueueDownloads();
   const enqueueOffline = useOfflineQueueStore((s) => s.enqueueOffline);
@@ -429,6 +452,13 @@ export function MobileDigTab({
   const setPeerSort = useMobileSearchStore((s) => s.setPeerSort);
   const peerResponse = useMobileSearchStore((s) => s.peerResponse);
   const setPeerResponse = useMobileSearchStore((s) => s.setPeerResponse);
+  const savedScrollTop = useMobileSearchStore((s) => s.scrollTop);
+  const setSavedScrollTop = useMobileSearchStore((s) => s.setScrollTop);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [topResultInteracting, setTopResultInteracting] = useState(false);
+  const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
   const [menuTarget, setMenuTarget] = useState<{
     title: string;
     subtitle?: string;
@@ -437,7 +467,22 @@ export function MobileDigTab({
   } | null>(null);
 
   const artistsRail = useElasticRail({ fadePx: 18 });
+  const albumsRail = useElasticRail({ fadePx: 18 });
   const filterPillsRail = useElasticRail({ fadePx: 18 });
+
+  useEffect(() => {
+    const mainEl = rootRef.current?.closest('main') ?? null;
+    if (!mainEl) return;
+    if (!restoredScrollRef.current && savedScrollTop > 0) {
+      restoredScrollRef.current = true;
+      requestAnimationFrame(() => {
+        mainEl.scrollTop = savedScrollTop;
+      });
+    }
+    const onScroll = () => setSavedScrollTop(mainEl.scrollTop);
+    mainEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => mainEl.removeEventListener('scroll', onScroll);
+  }, [savedScrollTop, setSavedScrollTop]);
 
   const effectiveMode = isOnline ? mode : 'catalog';
 
@@ -683,16 +728,52 @@ export function MobileDigTab({
   );
   const activeQueryTrimmed = input.trim();
 
-  const filteredAlbums = useMemo(() => {
-    const raw = data?.albums ?? [];
-    const byType = raw.filter((al) => {
-      if (catalogReleaseType === 'all') return true;
-      const rt = (al.release_type ?? '').toLowerCase();
-      if (catalogReleaseType === 'single_ep') return rt === 'single' || rt === 'ep';
-      return rt !== 'single' && rt !== 'ep';
+  const rankedCatalog = useMemo(() => {
+    if (!data) return null;
+    return rankAllSearchResults({
+      query: input,
+      artists: data.artists,
+      albums: data.albums,
+      tracks: data.tracks,
+      correctedQuery: data.corrected_query,
     });
-    if (catalogSort === 'relevance') return byType;
-    const sorted = [...byType];
+  }, [data, input]);
+
+  useEffect(() => {
+    const incoming = rankedCatalog?.topResult ?? null;
+    if (!incoming || activeQueryTrimmed.length < 2) {
+      setStableTopResult(null);
+      return;
+    }
+    setStableTopResult((prev) => {
+      if (!prev) return incoming;
+      if (shouldSwapTopResult(prev, incoming, topResultInteracting)) return incoming;
+      return prev;
+    });
+  }, [rankedCatalog?.topResult, topResultInteracting, activeQueryTrimmed]);
+
+  const activeTopResult = stableTopResult ?? rankedCatalog?.topResult ?? null;
+  const topResultArtworkUrl = useMemo(() => {
+    if (!activeTopResult) return null;
+    if (activeTopResult.kind === 'artist') {
+      const url = activeTopResult.item.image_url;
+      return url &&
+        (url.startsWith('/api/v1/artwork/artist/') || isValidArtistPortraitUrl(url))
+        ? mediaUrl(url)
+        : null;
+    }
+    return mediaUrl(activeTopResult.item.cover_url);
+  }, [activeTopResult]);
+  const topResultAmbientRgb = useAmbientArtworkColor(topResultArtworkUrl);
+
+  const rankedArtists = useMemo(
+    () => (rankedCatalog?.artists ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const sortMobileAlbums = (items: CatalogAlbumResult[]) => {
+    if (catalogSort === 'relevance') return items;
+    const sorted = [...items];
     sorted.sort((a, b) => {
       if (catalogSort === 'title') {
         return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
@@ -703,13 +784,63 @@ export function MobileDigTab({
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
     return sorted;
-  }, [data?.albums, catalogReleaseType, catalogSort]);
+  };
+
+  const rankedAllAlbums = useMemo(
+    () => (rankedCatalog?.albums ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const rankedStudioAlbums = useMemo(
+    () =>
+      sortMobileAlbums(
+        rankedAllAlbums.filter(
+          (al) => classifyReleaseBucket(al.release_type, al.title, al.track_count) === 'album',
+        ),
+      ),
+    [rankedAllAlbums, catalogSort],
+  );
+
+  const rankedSinglesEps = useMemo(
+    () =>
+      sortMobileAlbums(
+        rankedAllAlbums.filter(
+          (al) => classifyReleaseBucket(al.release_type, al.title, al.track_count) === 'single_ep',
+        ),
+      ),
+    [rankedAllAlbums, catalogSort],
+  );
+
+  const filteredAlbums = useMemo(() => {
+    if (catalogSection === 'singles_eps') return rankedSinglesEps;
+    if (catalogSection === 'albums') return rankedStudioAlbums;
+    return sortMobileAlbums(rankedAllAlbums);
+  }, [catalogSection, rankedAllAlbums, rankedStudioAlbums, rankedSinglesEps, catalogSort]);
 
   const filteredTracks = useMemo(() => {
-    const raw = data?.tracks ?? [];
+    const raw = (rankedCatalog?.tracks ?? []).map((r) => r.item);
     if (catalogSort !== 'title') return raw;
     return [...raw].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
-  }, [data?.tracks, catalogSort]);
+  }, [rankedCatalog?.tracks, catalogSort]);
+
+  const topHeroTracks = useMemo(
+    () => (rankedCatalog?.topTracks ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const handlePasteLink = async () => {
+    try {
+      const text = await navigator.clipboard?.readText?.();
+      const clean = (text ?? '').trim();
+      if (!clean) {
+        pushToast({ title: 'Clipboard is empty', tone: 'default' });
+        return;
+      }
+      runSearchTerm(clean, 'catalog');
+    } catch {
+      pushToast({ title: 'Clipboard blocked', subtitle: 'Paste directly in the search field', tone: 'error' });
+    }
+  };
 
   const filteredCandidates = useMemo(() => {
     const raw = activePeerData?.candidates ?? [];
@@ -760,7 +891,7 @@ export function MobileDigTab({
   const batchResetKey = `${activeQueryTrimmed.toLowerCase()}|${catalogSection}|${catalogReleaseType}|${catalogSort}|${digLayout}`;
   const peerBatchResetKey = `${submitted.trim().toLowerCase()}|${peerCodec}|${peerOpenOnly}|${peerMinSpeedKbps}|${peerFolderMatch.trim().toLowerCase()}|${peerSort}`;
   const artistsBatch = useInfiniteBatch(
-    data?.artists.length ?? 0,
+    rankedArtists.length,
     20,
     20,
     catalogSection === 'artists',
@@ -770,7 +901,7 @@ export function MobileDigTab({
     filteredAlbums.length,
     20,
     20,
-    catalogSection === 'albums',
+    catalogSection === 'albums' || catalogSection === 'singles_eps',
     batchResetKey,
   );
   const tracksBatch = useInfiniteBatch(
@@ -803,7 +934,7 @@ export function MobileDigTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div ref={rootRef} className="space-y-5">
       <form onSubmit={handleSearch} className="space-y-2.5">
         <div className="flex w-full min-w-0 items-center gap-2">
           <SearchInput
@@ -813,6 +944,8 @@ export function MobileDigTab({
               setInput(v);
               if (!v) setSubmitted('');
             }}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             placeholder={
               effectiveMode === 'peers'
                 ? 'Direct Soulseek file query…'
@@ -824,6 +957,24 @@ export function MobileDigTab({
             Go
           </Button>
         </div>
+        {effectiveMode === 'catalog' &&
+          searchFocused &&
+          activeQueryTrimmed.length < 2 &&
+          typeof navigator !== 'undefined' &&
+          Boolean(navigator.clipboard?.readText) && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handlePasteLink()}
+                style={{ borderRadius: 'var(--r-pill)' }}
+                className="pd-press pd-caption inline-flex min-h-[36px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 font-medium text-[var(--pd-ink-1)]"
+              >
+                <Icon name="content_paste" size={16} className="text-[var(--pd-accent)]" />
+                <span>Paste link</span>
+              </button>
+            </div>
+          )}
 
         {/* Row 2: Catalog|Soulseek left, clean 2-button [Playlist | View] pill right */}
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
@@ -921,8 +1072,9 @@ export function MobileDigTab({
                   [
                     { value: 'all', label: 'All' },
                     ...(isOnline ? [{ value: 'artists', label: 'Artists' } as const] : []),
-                    { value: 'albums', label: 'Releases' },
-                    { value: 'tracks', label: 'Tracks' },
+                    { value: 'albums', label: 'Albums' },
+                    { value: 'singles_eps', label: 'Singles & EPs' },
+                    { value: 'tracks', label: 'Songs' },
                   ] as const
                 ).map((item) => {
                   const active = catalogSection === item.value;
@@ -1067,6 +1219,42 @@ export function MobileDigTab({
               </div>
             </section>
           )}
+
+          <section className="space-y-3">
+            <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {QUICK_DIG_SUGGESTIONS.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => runSearchTerm(term, 'catalog')}
+                  style={{
+                    borderRadius: 'var(--r-pill)',
+                    color: 'var(--pd-ink-1)',
+                  }}
+                  className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-4 transition-colors active:bg-[var(--pd-surface-3)]"
+                >
+                  <Icon name="search" size={16} className="text-[var(--pd-accent)]" />
+                  <span>{term}</span>
+                </button>
+              ))}
+              {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
+                <button
+                  type="button"
+                  onClick={() => void handlePasteLink()}
+                  style={{
+                    borderRadius: 'var(--r-pill)',
+                    color: 'var(--pd-accent)',
+                    backgroundColor: 'var(--pd-accent-soft)',
+                  }}
+                  className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 px-4 font-medium"
+                >
+                  <Icon name="content_paste" size={16} />
+                  <span>Paste link</span>
+                </button>
+              )}
+            </div>
+          </section>
 
           {isOnline && radarReleases.length > 0 && (
             <section className="space-y-3">
@@ -1263,12 +1451,12 @@ export function MobileDigTab({
         !hasCatalogHits && (
           <EmptyState
             icon="search_off"
-            title="No matching music found"
-            description="Try a different spelling or paste an Apple Music, Deezer, or Spotify link."
+            title={`No catalog matches for "${activeQueryTrimmed}"`}
+            description="Try a different spelling, paste an Apple Music, Deezer, or Spotify link, or search Soulseek directly."
             action={
               isOnline ? (
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="lg"
                   icon="hub"
                   onClick={() => {
@@ -1276,7 +1464,7 @@ export function MobileDigTab({
                     runSearchTerm(input, 'peers');
                   }}
                 >
-                  Search Soulseek
+                  Search Soulseek Network
                 </Button>
               ) : undefined
             }
@@ -1350,33 +1538,392 @@ export function MobileDigTab({
             </Card>
           )}
 
-          {data.corrected_query && (
+          {rankedCatalog?.typoNotice && (
             <Card
+              radius="lg"
               padding="sm"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--pd-warn) 10%, var(--pd-surface-2))',
               }}
-              className="pd-body-sm text-[var(--pd-ink-1)]"
+              className="pd-body-sm flex items-center gap-2 text-[var(--pd-ink-1)]"
             >
-              Showing results for{' '}
-              <span className="font-semibold text-[var(--pd-warn)]">{data.corrected_query}</span>
+              <Icon name="spellcheck" size={18} style={{ color: 'var(--pd-warn)' }} />
+              <span>
+                Showing results for{' '}
+                <span className="font-semibold text-[var(--pd-warn)]">
+                  {rankedCatalog.typoNotice}
+                </span>
+              </span>
             </Card>
           )}
 
+          {/* ALL TAB: Compact Horizontal Top Result Banner + Top Songs + Albums & Artists shelves */}
+          {catalogSection === 'all' && activeTopResult && (() => {
+            const top = activeTopResult;
+            const isArtist = top.kind === 'artist';
+            const isAlbum = top.kind === 'album';
+            const isTrack = top.kind === 'track';
+            const title = isArtist ? top.item.name : top.item.title;
+            const subtitle = isArtist
+              ? 'Artist'
+              : isAlbum
+                ? `Album · ${top.item.artist_name}`
+                : `Song · ${top.item.artist_name}`;
+            const isTrackPlaying =
+              isTrack && isPlayerPlaying && currentTrack?.catalogTrackId === top.item.id;
+            const topGradient = buildHighlightCardGradient(
+              topResultAmbientRgb,
+              isLightTheme,
+              'var(--pd-accent)',
+            );
+            const openTopPrimary = () => {
+              if (isArtist) openCatalogOrLocalArtist(top.item);
+              else if (isAlbum) openAlbum(top.item);
+              else playCatalogTrack(top.item);
+            };
+            const canPlayTrack = isTrack && Boolean(isOnline || top.item.preview_url);
+            const topJob =
+              isTrack && isOnline
+                ? findJobForTrack(jobs, {
+                    catalogTrackId: top.item.id,
+                    artist: top.item.artist_name,
+                    track: top.item.title,
+                  })
+                : undefined;
+
+            return (
+              <section className="space-y-2">
+                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Top Result</h3>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={openTopPrimary}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openTopPrimary();
+                    }
+                  }}
+                  onTouchStart={() => setTopResultInteracting(true)}
+                  onTouchEnd={() => setTopResultInteracting(false)}
+                  style={{
+                    borderRadius: 'var(--r-lg)',
+                    background: topGradient,
+                  }}
+                  className="pd-press flex w-full cursor-pointer items-center gap-3 p-3.5"
+                >
+                  <div
+                    className={`h-14 w-14 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] ${
+                      isArtist ? 'aspect-square rounded-full' : 'rounded-[8px]'
+                    }`}
+                  >
+                    <CoverImage
+                      src={topResultArtworkUrl}
+                      alt={title}
+                      radius={isArtist ? 'pill' : 'sm'}
+                      fallbackIconName={isArtist ? 'person' : isAlbum ? 'album' : 'music_note'}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="pd-display-sm truncate text-[18px] font-bold leading-tight text-[var(--pd-ink-1)]">
+                      <SearchHighlightText text={title} query={input} />
+                    </p>
+                    <p className="pd-caption mt-0.5 flex items-center gap-1.5 truncate text-[var(--pd-ink-2)]">
+                      <span className="truncate">{subtitle}</span>
+                      {isTrackPlaying && <MicroEqualizer active />}
+                    </p>
+                  </div>
+                  <div
+                    data-longpress-ignore="true"
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex shrink-0 items-center gap-1.5"
+                  >
+                    {isTrack && canPlayTrack && (
+                      <IconButton
+                        icon={isTrackPlaying ? 'pause' : 'play_arrow'}
+                        size="lg"
+                        variant="primary"
+                        pill
+                        label={top.item.local_track_id ? `Play ${title}` : `Preview ${title}`}
+                        onClick={() => playCatalogTrack(top.item)}
+                      />
+                    )}
+                    {isTrack && !top.item.local_track_id && !topJob && (
+                      <IconButton
+                        icon="download"
+                        size="lg"
+                        variant="secondary"
+                        pill
+                        label={isOnline ? `Grab ${title}` : `Queue ${title}`}
+                        onClick={() => void grabTrack(top.item, false)}
+                      />
+                    )}
+                    {(isAlbum || isArtist) && (
+                      <IconButton
+                        icon="chevron_right"
+                        size="lg"
+                        variant="secondary"
+                        pill
+                        label={`Open ${title}`}
+                        onClick={openTopPrimary}
+                      />
+                    )}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
+          {/* ALL TAB: Songs (<= 4 touch rows right below Top Result) */}
+          {catalogSection === 'all' && topHeroTracks.length > 0 && (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h3>
+                {filteredTracks.length > topHeroTracks.length && (
+                  <button
+                    type="button"
+                    onClick={() => setCatalogSection('tracks')}
+                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                  >
+                    <span>See all -&gt;</span>
+                  </button>
+                )}
+              </div>
+              <div>
+                {topHeroTracks.map((tr, idx) => {
+                  const job = isOnline
+                    ? findJobForTrack(jobs, {
+                        catalogTrackId: tr.id,
+                        artist: tr.artist_name,
+                        track: tr.title,
+                      })
+                    : undefined;
+                  const active =
+                    job &&
+                    [
+                      'queued',
+                      'awaiting_selection',
+                      'searching',
+                      'downloading',
+                      'verifying',
+                      'importing',
+                    ].includes(job.status);
+                  const canPlay = Boolean(isOnline || tr.preview_url);
+
+                  const openRowMenu = () => {
+                    const actions: MobileActionSheetItem[] = [];
+                    if (canPlay) {
+                      actions.push({
+                        label: tr.local_track_id ? 'Play Track' : 'Play 30s Preview',
+                        icon: 'play_arrow',
+                        onSelect: () => playCatalogTrack(tr),
+                      });
+                    }
+                    if (!tr.local_track_id) {
+                      actions.push({
+                        label: isOnline ? 'Grab Automatically' : 'Queue Offline',
+                        icon: 'download',
+                        onSelect: () => void grabTrack(tr, false),
+                      });
+                      if (isOnline) {
+                        actions.push({
+                          label: 'Pick Soulseek Source',
+                          icon: 'tune',
+                          onSelect: () => void grabTrack(tr, true),
+                        });
+                      }
+                    }
+                    if (tr.album_id) {
+                      actions.push({
+                        label: 'Open Album',
+                        icon: 'album',
+                        onSelect: () => {
+                          const seed: AlbumDetailSeed = {
+                            title: tr.album_title,
+                            artistName: tr.artist_name,
+                            coverUrl: tr.cover_url,
+                          };
+                          if (isOnline) onOpenCatalogAlbum(tr.provider, tr.album_id, null, seed);
+                          else onOpenOfflineAlbum(tr.provider, tr.album_id, seed);
+                        },
+                      });
+                    }
+                    if (isOnline && tr.artist_name) {
+                      actions.push({
+                        label: 'Open Artist',
+                        icon: 'person',
+                        onSelect: () => openArtistFromSearch(tr.provider, null, tr.artist_name),
+                      });
+                    }
+                    setMenuTarget({
+                      title: tr.title,
+                      subtitle: `${tr.artist_name} · ${tr.album_title}`,
+                      coverUrl: tr.cover_url,
+                      actions,
+                    });
+                  };
+
+                  return (
+                    <div key={`${tr.provider}-${tr.id}`}>
+                      {idx > 0 && (
+                        <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                      )}
+                      <DigLongPressRow
+                        onTap={canPlay ? () => playCatalogTrack(tr) : undefined}
+                        onLongPress={openRowMenu}
+                        className={`flex min-h-[58px] items-center gap-2.5 py-2 ${
+                          canPlay ? 'cursor-pointer' : ''
+                        }`}
+                      >
+                        <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
+                          <CoverImage
+                            src={mediaUrl(tr.cover_url)}
+                            alt={tr.title}
+                            radius="sm"
+                            fallbackIconName="music_note"
+                            fallbackIconSize={20}
+                            className="h-full w-full"
+                          />
+                          {canPlay && (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                              <Icon name="play_arrow" size={20} filled />
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                            <SearchHighlightText text={tr.title} query={input} />
+                          </p>
+                          <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                            <SearchHighlightText text={tr.artist_name} query={input} />
+                          </p>
+                        </div>
+                        <div
+                          data-longpress-ignore="true"
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex shrink-0 items-center"
+                        >
+                          {tr.local_track_id && isOnline ? (
+                            tr.local_quality_tier === 'lossy_upgradeable' ||
+                            tr.local_codec?.toLowerCase() === 'mp3' ? (
+                              <button
+                                type="button"
+                                onClick={() => void grabTrack(tr, false)}
+                                className="pd-press inline-flex min-h-[44px] items-center"
+                                aria-label={`Upgrade ${tr.title} to lossless`}
+                              >
+                                <Badge tone="warn">Upgrade</Badge>
+                              </button>
+                            ) : studioTelemetry ? (
+                              <Badge tone={tr.local_quality_tier === 'hires_verified' ? 'hires' : 'ok'}>
+                                {tr.local_codec?.toUpperCase() || 'FLAC'}
+                              </Badge>
+                            ) : (
+                              <Badge tone="ok" icon="check_circle">
+                                Owned
+                              </Badge>
+                            )
+                          ) : active && job ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="min-h-[44px]"
+                              onClick={() => onOpenPicker(job)}
+                            >
+                              {job.status === 'downloading'
+                                ? `${Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%`
+                                : job.status === 'awaiting_selection'
+                                  ? 'Pick'
+                                  : 'Active'}
+                            </Button>
+                          ) : (
+                            <IconButton
+                              icon="download"
+                              size="lg"
+                              variant="secondary"
+                              pill
+                              onClick={() => void grabTrack(tr, false)}
+                              label={isOnline ? `Grab ${tr.title}` : `Queue ${tr.title}`}
+                            />
+                          )}
+                        </div>
+                      </DigLongPressRow>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* ALL TAB: Horizontal scrollable Albums shelf */}
+          {catalogSection === 'all' && rankedAllAlbums.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Albums</h3>
+                {rankedAllAlbums.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setCatalogSection('albums')}
+                    className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
+                  >
+                    <span>See all -&gt;</span>
+                  </button>
+                )}
+              </div>
+              <div
+                ref={albumsRail.railRef}
+                {...albumsRail.railHandlers}
+                style={albumsRail.railStyle}
+                className="pd-scrollbar-none -mx-4 flex scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
+              >
+                {rankedAllAlbums.slice(0, 10).map((al) => {
+                  const total = al.track_count ?? 0;
+                  const isOwned =
+                    (total > 0 && al.owned_tracks >= total) ||
+                    (Boolean(al.local_album_id) && al.owned_tracks >= total);
+                  return (
+                    <button
+                      key={`${al.provider}-${al.id}`}
+                      type="button"
+                      onClick={() => openAlbum(al)}
+                      className="pd-press flex w-[136px] shrink-0 flex-col text-left"
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[8px]">
+                        <CoverImage
+                          src={mediaUrl(al.cover_url)}
+                          alt={al.title}
+                          radius="sm"
+                          className="h-full w-full"
+                        />
+                        {isOwned && <OwnedCoverBadge size="sm" />}
+                      </div>
+                      <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
+                        <SearchHighlightText text={al.title} query={input} />
+                      </p>
+                      <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
+                        {al.artist_name}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {(catalogSection === 'all' || catalogSection === 'artists') &&
-            data.artists.length > 0 &&
+            rankedArtists.length > 0 &&
             isOnline && (
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h3>
-                  {catalogSection === 'all' && data.artists.length > 3 && (
+                  {catalogSection === 'all' && rankedArtists.length > 3 && (
                     <button
                       type="button"
                       onClick={() => setCatalogSection('artists')}
                       className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
                     >
-                      <span>Show all Artists</span>
-                      <Icon name="chevron_right" size={16} />
+                      <span>See all -&gt;</span>
                     </button>
                   )}
                 </div>
@@ -1388,7 +1935,7 @@ export function MobileDigTab({
                     style={artistsRail.railStyle}
                     className="pd-scrollbar-none -mx-4 flex scroll-pl-4 scroll-pr-4 gap-4 overflow-x-auto px-4 pb-1"
                   >
-                    {data.artists.map((ar) => {
+                    {rankedArtists.map((ar) => {
                       const portrait =
                         ar.image_url &&
                         (ar.image_url.startsWith('/api/v1/artwork/artist/') ||
@@ -1400,16 +1947,16 @@ export function MobileDigTab({
                           key={`${ar.provider}-${ar.id}`}
                           type="button"
                           onClick={() => openCatalogOrLocalArtist(ar)}
-                          className="pd-press flex w-[116px] shrink-0 flex-col items-center text-center"
+                          className="pd-press flex w-[112px] shrink-0 flex-col items-center text-center"
                         >
                           <ArtistAvatar
                             src={portrait}
                             alt={ar.name}
-                            sizeClass="h-[108px] w-[108px]"
+                            sizeClass="h-[104px] w-[104px]"
                             fallbackIconSize={32}
                           />
                           <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
-                            {ar.name}
+                            <SearchHighlightText text={ar.name} query={input} />
                           </p>
                         </button>
                       );
@@ -1417,8 +1964,8 @@ export function MobileDigTab({
                   </div>
                 ) : digLayout === 'list' ? (
                   <>
-                    <div className="divide-y divide-[var(--pd-hairline)]">
-                      {data.artists.slice(0, artistsBatch.visibleCount).map((ar) => {
+                    <div>
+                      {rankedArtists.slice(0, artistsBatch.visibleCount).map((ar, idx) => {
                         const portrait =
                           ar.image_url &&
                           (ar.image_url.startsWith('/api/v1/artwork/artist/') ||
@@ -1426,28 +1973,32 @@ export function MobileDigTab({
                             ? mediaUrl(ar.image_url)
                             : null;
                         return (
-                          <button
-                            key={`${ar.provider}-${ar.id}`}
-                            type="button"
-                            onClick={() => openCatalogOrLocalArtist(ar)}
-                            className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
-                          >
-                            <ArtistAvatar
-                              src={portrait}
-                              alt={ar.name}
-                              sizeClass="h-12 w-12"
-                              fallbackIconSize={22}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                {ar.name}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                                {ar.in_library ? 'In Library' : 'Artist'}
-                              </p>
-                            </div>
-                            <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
-                          </button>
+                          <div key={`${ar.provider}-${ar.id}`}>
+                            {idx > 0 && (
+                              <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openCatalogOrLocalArtist(ar)}
+                              className="pd-press flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left"
+                            >
+                              <ArtistAvatar
+                                src={portrait}
+                                alt={ar.name}
+                                sizeClass="h-12 w-12"
+                                fallbackIconSize={22}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
+                                  <SearchHighlightText text={ar.name} query={input} />
+                                </p>
+                                <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                                  {ar.in_library ? 'In Library' : 'Artist'}
+                                </p>
+                              </div>
+                              <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -1458,7 +2009,7 @@ export function MobileDigTab({
                 ) : (
                   <>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-                      {data.artists.slice(0, artistsBatch.visibleCount).map((ar) => {
+                      {rankedArtists.slice(0, artistsBatch.visibleCount).map((ar) => {
                         const portrait =
                           ar.image_url &&
                           (ar.image_url.startsWith('/api/v1/artwork/artist/') ||
@@ -1479,7 +2030,7 @@ export function MobileDigTab({
                               fallbackIconSize={32}
                             />
                             <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
-                              {ar.name}
+                              <SearchHighlightText text={ar.name} query={input} />
                             </p>
                           </button>
                         );
@@ -1493,39 +2044,30 @@ export function MobileDigTab({
               </section>
             )}
 
-          {(catalogSection === 'all' || catalogSection === 'albums') &&
+          {(catalogSection === 'albums' || catalogSection === 'singles_eps') &&
             filteredAlbums.length > 0 &&
             (() => {
-              const overviewAlbumLimit = digLayout === 'list' ? 2 : 4;
-              const visibleAlbums =
-                catalogSection === 'all'
-                  ? filteredAlbums.slice(0, overviewAlbumLimit)
-                  : filteredAlbums.slice(0, albumsBatch.visibleCount);
+              const visibleAlbums = filteredAlbums.slice(0, albumsBatch.visibleCount);
               return (
                 <section className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Releases</h3>
-                    {catalogSection === 'all' && filteredAlbums.length > overviewAlbumLimit && (
-                      <button
-                        type="button"
-                        onClick={() => setCatalogSection('albums')}
-                        className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
-                      >
-                        <span>Show all Releases</span>
-                        <Icon name="chevron_right" size={16} />
-                      </button>
-                    )}
+                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                      {catalogSection === 'singles_eps' ? 'Singles & EPs' : 'Albums'}
+                    </h3>
                   </div>
                   {digLayout === 'list' ? (
-                    <div className="divide-y divide-[var(--pd-hairline)]">
-                      {visibleAlbums.map((al) => {
+                    <div>
+                      {visibleAlbums.map((al, idx) => {
                         const total = al.track_count ?? 0;
                         const isOwned =
                           (total > 0 && al.owned_tracks >= total) ||
                           (Boolean(al.local_album_id) && al.owned_tracks >= total);
                         return (
-                        <DigLongPressRow
-                          key={`${al.provider}-${al.id}`}
+                        <div key={`${al.provider}-${al.id}`}>
+                          {idx > 0 && (
+                            <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                          )}
+                          <DigLongPressRow
                           onTap={() => openAlbum(al)}
                           onLongPress={() => {
                             const actions: MobileActionSheetItem[] = [
@@ -1563,7 +2105,7 @@ export function MobileDigTab({
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                              {al.title}
+                              <SearchHighlightText text={al.title} query={input} />
                             </p>
                             <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                               {[
@@ -1582,6 +2124,7 @@ export function MobileDigTab({
                           </div>
                           <Icon name="chevron_right" size={18} className="shrink-0 text-[var(--pd-ink-3)]" />
                         </DigLongPressRow>
+                        </div>
                         );
                       })}
                     </div>
@@ -1621,17 +2164,17 @@ export function MobileDigTab({
                           }}
                           className="pd-press min-w-0 cursor-pointer text-left"
                         >
-                          <div className="relative aspect-square w-full overflow-hidden rounded-[12px]">
+                          <div className="relative aspect-square w-full overflow-hidden rounded-[8px]">
                             <CoverImage
                               src={mediaUrl(al.cover_url)}
                               alt={al.title}
-                              radius="md"
+                              radius="sm"
                               className="h-full w-full"
                             />
                             {isOwned && <OwnedCoverBadge />}
                           </div>
                           <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                            {al.title}
+                            <SearchHighlightText text={al.title} query={input} />
                           </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">{al.artist_name}</p>
                         </DigLongPressRow>
@@ -1639,37 +2182,24 @@ export function MobileDigTab({
                       })}
                     </div>
                   )}
-                  {catalogSection === 'albums' && albumsBatch.hasMore && (
+                  {albumsBatch.hasMore && (
                     <div ref={albumsBatch.sentinelRef} className="h-6 w-full" aria-hidden="true" />
                   )}
                 </section>
               );
             })()}
 
-          {(catalogSection === 'all' || catalogSection === 'tracks') &&
+          {catalogSection === 'tracks' &&
             filteredTracks.length > 0 &&
             (() => {
-              const visibleTracks =
-                catalogSection === 'all'
-                  ? filteredTracks.slice(0, 5)
-                  : filteredTracks.slice(0, tracksBatch.visibleCount);
+              const visibleTracks = filteredTracks.slice(0, tracksBatch.visibleCount);
               return (
                 <section className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Tracks</h3>
-                    {catalogSection === 'all' && filteredTracks.length > 5 && (
-                      <button
-                        type="button"
-                        onClick={() => setCatalogSection('tracks')}
-                        className="pd-press pd-caption inline-flex min-h-[44px] items-center gap-0.5 px-1 font-semibold text-[var(--pd-accent)] cursor-pointer"
-                      >
-                        <span>Show all Tracks</span>
-                        <Icon name="chevron_right" size={16} />
-                      </button>
-                    )}
+                    <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h3>
                   </div>
-                  <div className="divide-y divide-[var(--pd-hairline)]">
-                    {visibleTracks.map((tr) => {
+                  <div>
+                    {visibleTracks.map((tr, idx) => {
                     const job = isOnline
                       ? findJobForTrack(jobs, {
                           catalogTrackId: tr.id,
@@ -1747,8 +2277,11 @@ export function MobileDigTab({
                     };
 
                     return (
+                      <div key={`${tr.provider}-${tr.id}`}>
+                        {idx > 0 && (
+                          <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                        )}
                       <DigLongPressRow
-                        key={`${tr.provider}-${tr.id}`}
                         onTap={canPlay ? () => playCatalogTrack(tr) : undefined}
                         onLongPress={openRowMenu}
                         className={`flex min-h-[58px] items-center gap-2.5 py-2 ${
@@ -1773,10 +2306,13 @@ export function MobileDigTab({
 
                         <div className="min-w-0 flex-1">
                           <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                            {tr.title}
+                            <SearchHighlightText text={tr.title} query={input} />
                           </p>
                           <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                            {tr.artist_name} · {tr.album_title}
+                            <SearchHighlightText
+                              text={`${tr.artist_name} · ${tr.album_title}`}
+                              query={input}
+                            />
                           </p>
                         </div>
 
@@ -1833,6 +2369,7 @@ export function MobileDigTab({
                           )}
                         </div>
                       </DigLongPressRow>
+                      </div>
                     );
                   })}
                   </div>
@@ -1863,7 +2400,7 @@ export function MobileDigTab({
               {studioTelemetry ? ` · ${activePeerData.swarm_ceiling_label}` : ''}
             </p>
           )}
-          <div className="divide-y divide-[var(--pd-hairline)]">
+          <div>
             {filteredCandidates.slice(0, peersBatch.visibleCount).map((c, idx) => {
               const fileName = c.filename.split(/[/\\]/).pop() ?? c.filename;
               const speedLabel =
@@ -1872,8 +2409,11 @@ export function MobileDigTab({
                   : `${Math.round(c.upload_speed_bps / 1024)} KB/s`;
 
               return (
+                <div key={`${c.username}-${c.filename}-${idx}`}>
+                  {idx > 0 && (
+                    <div aria-hidden="true" className="h-px bg-[var(--pd-hairline)]" />
+                  )}
                 <DigLongPressRow
-                  key={`${c.username}-${c.filename}-${idx}`}
                   onLongPress={() => {
                     setMenuTarget({
                       title: fileName,
@@ -1920,6 +2460,7 @@ export function MobileDigTab({
                     />
                   </div>
                 </DigLongPressRow>
+                </div>
               );
             })}
           </div>
@@ -1949,8 +2490,9 @@ export function MobileDigTab({
                     [
                       { value: 'all', label: 'All Results' },
                       { value: 'artists', label: 'Artists' },
-                      { value: 'albums', label: 'Releases' },
-                      { value: 'tracks', label: 'Tracks' },
+                      { value: 'albums', label: 'Albums' },
+                      { value: 'singles_eps', label: 'Singles & EPs' },
+                      { value: 'tracks', label: 'Songs' },
                     ] as const
                   ).map((opt) => (
                     <DigFilterChip
@@ -1958,26 +2500,6 @@ export function MobileDigTab({
                       active={catalogSection === opt.value}
                       label={opt.label}
                       onClick={() => setCatalogSection(opt.value)}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Release Type</p>
-                <div className="flex flex-wrap gap-2">
-                  {(
-                    [
-                      { value: 'all', label: 'All Types' },
-                      { value: 'album', label: 'Albums' },
-                      { value: 'single_ep', label: 'Singles & EPs' },
-                    ] as const
-                  ).map((opt) => (
-                    <DigFilterChip
-                      key={opt.value}
-                      active={catalogReleaseType === opt.value}
-                      label={opt.label}
-                      onClick={() => setCatalogReleaseType(opt.value)}
                     />
                   ))}
                 </div>

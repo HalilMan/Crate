@@ -501,6 +501,7 @@ pub fn search_local_library(
                         local_artist_id: Some(id),
                         in_library: true,
                         track_discography,
+                        nb_fan: None,
                     },
                 ));
             }
@@ -639,6 +640,7 @@ pub fn search_local_library(
                         itunes_collection_id,
                         apple_music_url: None,
                         deezer_id,
+                        fans: None,
                     },
                 ));
             }
@@ -728,6 +730,7 @@ pub fn search_local_library(
                         local_codec: Some(codec),
                         shared_from_album_id: None,
                         shared_from_album_title: None,
+                        rank: None,
                     },
                 ));
             }

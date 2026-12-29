@@ -322,6 +322,8 @@ pub struct DeezerArtist {
     pub picture_xl: Option<String>,
     pub picture_big: Option<String>,
     pub picture_medium: Option<String>,
+    #[serde(default)]
+    pub nb_fan: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -336,6 +338,8 @@ pub struct DeezerAlbum {
     pub nb_tracks: Option<i64>,
     pub explicit_lyrics: Option<bool>,
     pub artist: Option<DeezerArtistRef>,
+    #[serde(default)]
+    pub fans: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -362,6 +366,8 @@ pub struct DeezerTrack {
     pub isrc: Option<String>,
     pub preview: Option<String>,
     pub explicit_lyrics: Option<bool>,
+    #[serde(default)]
+    pub rank: Option<i64>,
     pub artist: Option<DeezerArtistRef>,
     #[serde(default)]
     pub contributors: Vec<DeezerArtistRef>,

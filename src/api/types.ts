@@ -146,6 +146,7 @@ export interface CatalogArtistResult {
   local_artist_id: number | null;
   in_library: boolean;
   track_discography: boolean;
+  nb_fan?: number | null;
 }
 
 export interface CatalogAlbumResult {
@@ -164,6 +165,7 @@ export interface CatalogAlbumResult {
   itunes_collection_id?: string | null;
   apple_music_url?: string | null;
   deezer_id?: string | null;
+  fans?: number | null;
 }
 
 export interface CatalogOverrideRequest {
@@ -212,6 +214,7 @@ export interface CatalogTrackResult {
   local_codec: string | null;
   shared_from_album_id?: number | null;
   shared_from_album_title?: string | null;
+  rank?: number | null;
 }
 
 export type UrlIntentSource = 'apple_music' | 'deezer' | 'spotify';

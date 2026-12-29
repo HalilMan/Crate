@@ -176,3 +176,23 @@
 .safe-bottom {
   padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
 }
+
+@keyframes pd-eq-pulse {
+  0%, 100% { height: 32%; }
+  50% { height: 100%; }
+}
+
+.pd-eq-bar {
+  animation: pd-eq-pulse 0.72s ease-in-out infinite;
+}
+
+.pd-eq-1 { animation-delay: 0ms; }
+.pd-eq-2 { animation-delay: 180ms; height: 85%; }
+.pd-eq-3 { animation-delay: 340ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pd-eq-bar {
+    animation: none;
+    height: 70%;
+  }
+}

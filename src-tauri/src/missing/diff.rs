@@ -935,6 +935,7 @@ mod tests {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some(id.to_string()),
+                fans: None,
             },
             tracks: tracks
                 .iter()
@@ -959,6 +960,7 @@ mod tests {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 })
                 .collect(),
         }

@@ -3,9 +3,19 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import {
+  buildHighlightCardGradient,
+  useAmbientArtworkColor,
+} from '../lib/artworkColor';
+import {
+  classifyReleaseBucket,
   isValidArtistPortraitUrl,
   resolveArtistPortrait,
 } from '../lib/releaseNormalize';
+import {
+  rankAllSearchResults,
+  shouldSwapTopResult,
+  type TopResultCandidate,
+} from '../lib/searchRanking';
 import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { useStreamingCatalogSearch } from '../lib/useStreamingCatalogSearch';
 import type {
@@ -21,7 +31,13 @@ import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownlo
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { usePlayerStore } from '../components/MiniPlayerBar';
 import { PlaylistImportModal } from '../components/PlaylistImportModal';
+import { MicroEqualizer, SearchHighlightText } from '../components/SearchHighlightText';
 import { isNativeMobile, mediaUrl } from '../state/connection';
+import {
+  useDesktopSearchStore,
+  type DesktopCatalogSectionFilter,
+  type DesktopCatalogSort,
+} from '../state/desktopSearch';
 import {
   albumOptimisticKey,
   findJobForTrack,
@@ -71,10 +87,17 @@ function fmtSpeed(bps: number): string {
 type CodecFilter = 'all' | 'lossless' | 'flac' | 'wav' | 'lossy';
 type BitDepthFilter = 'any' | '24' | '16';
 type MinSpeedFilter = '0' | '100' | '500' | '1024' | '2048';
-type CatalogSectionFilter = 'all' | 'artists' | 'albums' | 'tracks';
-type CatalogReleaseFilter = 'all' | 'album' | 'single_ep';
-type CatalogSort = 'relevance' | 'newest' | 'title';
+type CatalogSectionFilter = DesktopCatalogSectionFilter;
+type CatalogSort = DesktopCatalogSort;
 type PeerSort = 'best' | 'speed' | 'size';
+
+const QUICK_DIG_SUGGESTIONS = [
+  'Playboi Carti',
+  'In Rainbows',
+  'Laced max',
+  'Daft Punk',
+  'Tame Impala',
+] as const;
 
 const RECENT_SEARCHES_KEY = 'crate.recentSearches.v1';
 const MAX_RECENT_SEARCHES = 10;
@@ -161,10 +184,18 @@ export function DigPage({
     saveRecentSearches([]);
   };
 
-  // Catalog Filters
-  const [catalogSection, setCatalogSection] = useState<CatalogSectionFilter>('all');
-  const [catalogReleaseType, setCatalogReleaseType] = useState<CatalogReleaseFilter>('all');
-  const [catalogSort, setCatalogSort] = useState<CatalogSort>('relevance');
+  // Catalog Filters (persisted across back navigation)
+  const catalogSection = useDesktopSearchStore((s) => s.catalogSection);
+  const setCatalogSection = useDesktopSearchStore((s) => s.setCatalogSection);
+  const catalogSort = useDesktopSearchStore((s) => s.catalogSort);
+  const setCatalogSort = useDesktopSearchStore((s) => s.setCatalogSort);
+  const savedScrollTop = useDesktopSearchStore((s) => s.scrollTop);
+  const setSavedScrollTop = useDesktopSearchStore((s) => s.setScrollTop);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [topResultInteracting, setTopResultInteracting] = useState(false);
+  const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
 
   // Soulseek Pro Filters
   const [proFiltersOpen, setProFiltersOpen] = useState(false);
@@ -182,14 +213,37 @@ export function DigPage({
   }, [initialQuery, sourceMode]);
 
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const currentTrack = usePlayerStore((s) => s.current);
+  const isPlayerPlaying = usePlayerStore((s) => s.playing);
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const cardSize = useUiPrefsStore((s) => s.cardSize);
+  const theme = useUiPrefsStore((s) => s.theme);
+  const isLightTheme = theme === 'linen';
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const { getHoverHandlers: getArtistHoverHandlers } = useArtistPrefetch();
+
+  // Restore and track scroll position on the nearest scrollable <main>
+  useEffect(() => {
+    const mainEl = rootRef.current?.closest('main') ?? null;
+    if (!mainEl) return;
+    if (!restoredScrollRef.current && savedScrollTop > 0) {
+      restoredScrollRef.current = true;
+      requestAnimationFrame(() => {
+        mainEl.scrollTop = savedScrollTop;
+      });
+    }
+    const onScroll = () => {
+      setSavedScrollTop(mainEl.scrollTop);
+    };
+    mainEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      mainEl.removeEventListener('scroll', onScroll);
+    };
+  }, [savedScrollTop, setSavedScrollTop]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -434,16 +488,53 @@ export function DigPage({
       });
   };
 
-  const filteredCatalogAlbums = useMemo(() => {
-    const raw = catalogData?.albums ?? [];
-    const byType = raw.filter((al) => {
-      if (catalogReleaseType === 'all') return true;
-      const rt = (al.release_type ?? '').toLowerCase();
-      if (catalogReleaseType === 'single_ep') return rt === 'single' || rt === 'ep';
-      return rt !== 'single' && rt !== 'ep';
+  const rankedCatalog = useMemo(() => {
+    if (!catalogData) return null;
+    return rankAllSearchResults({
+      query: input,
+      artists: catalogData.artists,
+      albums: catalogData.albums,
+      tracks: catalogData.tracks,
+      correctedQuery: catalogData.corrected_query,
     });
-    if (catalogSort === 'relevance') return byType;
-    const sorted = [...byType];
+  }, [catalogData, input]);
+
+  // CLS / Top Result stabilization: keep current Top Result if user hovers/interacts or new chunk isn't strictly better
+  useEffect(() => {
+    const incoming = rankedCatalog?.topResult ?? null;
+    if (!incoming || input.trim().length < 2) {
+      setStableTopResult(null);
+      return;
+    }
+    setStableTopResult((prev) => {
+      if (!prev) return incoming;
+      if (shouldSwapTopResult(prev, incoming, topResultInteracting)) return incoming;
+      return prev;
+    });
+  }, [rankedCatalog?.topResult, topResultInteracting, input]);
+
+  const activeTopResult = stableTopResult ?? rankedCatalog?.topResult ?? null;
+  const topResultArtworkUrl = useMemo(() => {
+    if (!activeTopResult) return null;
+    if (activeTopResult.kind === 'artist') {
+      const url = activeTopResult.item.image_url;
+      return url &&
+        (url.startsWith('/api/v1/artwork/artist/') || isValidArtistPortraitUrl(url))
+        ? mediaUrl(url)
+        : null;
+    }
+    return mediaUrl(activeTopResult.item.cover_url);
+  }, [activeTopResult]);
+  const topResultAmbientRgb = useAmbientArtworkColor(topResultArtworkUrl);
+
+  const rankedArtists = useMemo(
+    () => (rankedCatalog?.artists ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const sortAlbumsList = (items: CatalogAlbumResult[]) => {
+    if (catalogSort === 'relevance') return items;
+    const sorted = [...items];
     sorted.sort((a, b) => {
       if (catalogSort === 'title') {
         return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
@@ -454,15 +545,93 @@ export function DigPage({
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     });
     return sorted;
-  }, [catalogData?.albums, catalogReleaseType, catalogSort]);
+  };
+
+  const rankedAllAlbums = useMemo(
+    () => (rankedCatalog?.albums ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const rankedStudioAlbums = useMemo(
+    () =>
+      sortAlbumsList(
+        rankedAllAlbums.filter(
+          (al) => classifyReleaseBucket(al.release_type, al.title, al.track_count) === 'album',
+        ),
+      ),
+    [rankedAllAlbums, catalogSort],
+  );
+
+  const rankedSinglesEps = useMemo(
+    () =>
+      sortAlbumsList(
+        rankedAllAlbums.filter(
+          (al) => classifyReleaseBucket(al.release_type, al.title, al.track_count) === 'single_ep',
+        ),
+      ),
+    [rankedAllAlbums, catalogSort],
+  );
+
+  const filteredCatalogAlbums = useMemo(() => {
+    if (catalogSection === 'singles_eps') return rankedSinglesEps;
+    if (catalogSection === 'albums') return rankedStudioAlbums;
+    return sortAlbumsList(rankedAllAlbums);
+  }, [catalogSection, rankedAllAlbums, rankedStudioAlbums, rankedSinglesEps, catalogSort]);
 
   const filteredCatalogTracks = useMemo(() => {
-    const raw = catalogData?.tracks ?? [];
+    const raw = (rankedCatalog?.tracks ?? []).map((r) => r.item);
     if (catalogSort !== 'title') return raw;
     return [...raw].sort((a, b) =>
       a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
     );
-  }, [catalogData?.tracks, catalogSort]);
+  }, [rankedCatalog?.tracks, catalogSort]);
+
+  const topHeroTracks = useMemo(
+    () => (rankedCatalog?.topTracks ?? []).map((r) => r.item),
+    [rankedCatalog],
+  );
+
+  const handlePasteLink = async () => {
+    try {
+      const text = await navigator.clipboard?.readText?.();
+      const clean = (text ?? '').trim();
+      if (!clean) {
+        pushToast({ title: 'Clipboard is empty', tone: 'default' });
+        return;
+      }
+      runQuery(clean, 'catalog');
+    } catch {
+      pushToast({ title: 'Clipboard access blocked', subtitle: 'Paste directly into the search bar', tone: 'error' });
+    }
+  };
+
+  const playCatalogTrackNow = (tr: CatalogTrackResult) => {
+    if (tr.local_track_id) {
+      playTrack({
+        title: tr.title,
+        artist: tr.artist_name,
+        album: tr.album_title,
+        coverUrl: tr.cover_url,
+        srcUrl: mediaUrl(`/api/v1/stream/local/${tr.local_track_id}`) ?? '',
+        localTrackId: tr.local_track_id,
+        catalogProvider: tr.provider ?? null,
+        catalogId: tr.album_id ?? null,
+        catalogTrackId: tr.id,
+      });
+    } else {
+      playTrack({
+        title: tr.title,
+        artist: tr.artist_name,
+        album: tr.album_title,
+        coverUrl: tr.cover_url,
+        srcUrl: tr.preview_url?.trim() || `preview://${tr.provider}/${tr.id}`,
+        isPreview: true,
+        catalogProvider: tr.provider ?? null,
+        catalogId: tr.album_id ?? null,
+        catalogTrackId: tr.id,
+      });
+    }
+  };
 
   const activeProFilterCount =
     (codecFilter !== 'all' ? 1 : 0) +
@@ -517,7 +686,7 @@ export function DigPage({
   const gridClass = gridColsForCardSize(cardSize);
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {/* Header + Uniform 38px Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -559,6 +728,8 @@ export function DigPage({
               data-crate-search="true"
               value={input}
               onValueChange={setInput}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               placeholder={
                 sourceMode === 'catalog'
                   ? 'Search artists, albums, tracks, or paste Apple Music / Deezer / Spotify URL…'
@@ -598,7 +769,23 @@ export function DigPage({
           </Button>
         </form>
         {input.trim().length < 2 && (
-          <p className="pd-caption text-[var(--pd-ink-3)]">Type 2+ characters to search</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <p className="pd-caption text-[var(--pd-ink-3)]">
+              Type 2+ characters, or try <span className="text-[var(--pd-ink-2)]">in:library</span>, <span className="text-[var(--pd-ink-2)]">artist:</span>, <span className="text-[var(--pd-ink-2)]">year:</span>
+            </p>
+            {sourceMode === 'catalog' && searchFocused && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handlePasteLink()}
+                style={{ borderRadius: 'var(--r-pill)' }}
+                className="pd-press pd-caption inline-flex h-7 cursor-pointer items-center gap-1.5 bg-[var(--pd-surface-2)] px-3 font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
+              >
+                <Icon name="content_paste" size={14} className="text-[var(--pd-accent)]" />
+                <span>Paste link</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -759,6 +946,48 @@ export function DigPage({
                 </section>
               )}
 
+              {/* Quick Dig Suggestions */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h2>
+                  <span className="pd-caption text-[var(--pd-ink-3)]">One-click catalog lookup</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {QUICK_DIG_SUGGESTIONS.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      onClick={() => runQuery(term, 'catalog')}
+                      style={{
+                        height: 'var(--pd-h-sm)',
+                        borderRadius: 'var(--r-pill)',
+                        color: 'var(--pd-ink-1)',
+                      }}
+                      className="pd-press pd-body-sm inline-flex items-center gap-1.5 bg-[var(--pd-surface-2)] px-3.5 cursor-pointer transition-colors hover:bg-[var(--pd-surface-3)]"
+                    >
+                      <Icon name="search" size={15} className="text-[var(--pd-accent)]" />
+                      <span>{term}</span>
+                    </button>
+                  ))}
+                  {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteLink()}
+                      style={{
+                        height: 'var(--pd-h-sm)',
+                        borderRadius: 'var(--r-pill)',
+                        color: 'var(--pd-accent)',
+                        backgroundColor: 'var(--pd-accent-soft)',
+                      }}
+                      className="pd-press pd-body-sm inline-flex items-center gap-1.5 px-3.5 font-medium cursor-pointer transition-opacity hover:opacity-90"
+                    >
+                      <Icon name="content_paste" size={15} />
+                      <span>Paste link</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+
               {/* New Drops from Followed Artists */}
               {radarReleases.length > 0 && (
                 <section className="space-y-3">
@@ -776,17 +1005,17 @@ export function DigPage({
                         key={`${rel.provider}-${rel.id}`}
                         type="button"
                         onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                        style={{ borderRadius: 'var(--r-xl)' }}
+                        style={{ borderRadius: 'var(--r-lg)' }}
                         className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)] cursor-pointer"
                       >
                         <div
-                          style={{ borderRadius: 'var(--r-md)' }}
+                          style={{ borderRadius: 'var(--r-sm)' }}
                           className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                         >
                           <CoverImage
                             src={rel.cover_url}
                             alt={rel.title}
-                            radius="md"
+                            radius="sm"
                             className="pd-cover-zoom h-full w-full object-cover"
                           />
                           <span
@@ -938,16 +1167,19 @@ export function DigPage({
           {!hasCatalogHits && !catalogFetching && input.trim().length >= 2 && (
             <EmptyState
               icon="search_off"
-              title="No matching music found"
-              description="Try a different spelling, switch to Soulseek Peers, or paste an Apple Music, Deezer, or Spotify link."
+              title={`No catalog matches for "${input.trim()}"`}
+              description="Try a different spelling, paste an Apple Music, Deezer, or Spotify link, or search directly across Soulseek peers."
               action={
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   icon="hub"
-                  onClick={() => runQuery(input, 'peers')}
+                  onClick={() => {
+                    setSourceMode('peers');
+                    runQuery(input, 'peers');
+                  }}
                 >
-                  Search Soulseek Peers
+                  Search Soulseek Network
                 </Button>
               }
             />
@@ -1010,7 +1242,7 @@ export function DigPage({
                 </Card>
               )}
 
-              {catalogData.corrected_query && (
+              {rankedCatalog?.typoNotice && (
                 <Card
                   radius="lg"
                   padding="sm"
@@ -1023,13 +1255,13 @@ export function DigPage({
                   <span>
                     Showing results for{' '}
                     <span className="font-semibold text-[var(--pd-warn)]">
-                      {catalogData.corrected_query}
+                      {rankedCatalog.typoNotice}
                     </span>
                   </span>
                 </Card>
               )}
 
-              {/* Catalog section, release-type, and sort filters (aligned with Artist Detail tabs) */}
+              {/* Catalog section tabs (zero redundant release-type dropdown on All tab) */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <Segmented<CatalogSectionFilter>
@@ -1039,8 +1271,9 @@ export function DigPage({
                     aria-label="Filter catalog section"
                     options={[
                       { value: 'all', label: 'All' },
-                      { value: 'artists', label: 'Artists', badge: catalogData.artists.length },
-                      { value: 'albums', label: 'Albums', badge: filteredCatalogAlbums.length },
+                      { value: 'artists', label: 'Artists', badge: rankedArtists.length },
+                      { value: 'albums', label: 'Albums', badge: rankedStudioAlbums.length },
+                      { value: 'singles_eps', label: 'Singles & EPs', badge: rankedSinglesEps.length },
                       { value: 'tracks', label: 'Songs', badge: filteredCatalogTracks.length },
                     ]}
                   />
@@ -1055,105 +1288,359 @@ export function DigPage({
                     </span>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {(catalogSection === 'all' || catalogSection === 'albums') && (
-                    <Select<CatalogReleaseFilter>
+                {catalogSection !== 'all' && catalogSection !== 'artists' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select<CatalogSort>
                       size="md"
-                      value={catalogReleaseType}
-                      onChange={setCatalogReleaseType}
-                      aria-label="Filter release type"
+                      value={catalogSort}
+                      onChange={setCatalogSort}
+                      aria-label="Sort catalog results"
                       options={[
-                        { value: 'all', label: 'All Releases' },
-                        { value: 'album', label: 'Albums' },
-                        { value: 'single_ep', label: 'Singles & EPs' },
+                        { value: 'relevance', label: 'Relevance' },
+                        { value: 'newest', label: 'Newest' },
+                        { value: 'title', label: 'Title (A–Z)' },
                       ]}
                     />
-                  )}
-                  <Select<CatalogSort>
-                    size="md"
-                    value={catalogSort}
-                    onChange={setCatalogSort}
-                    aria-label="Sort catalog results"
-                    options={[
-                      { value: 'relevance', label: 'Relevance' },
-                      { value: 'newest', label: 'Newest' },
-                      { value: 'title', label: 'Title (A–Z)' },
-                    ]}
-                  />
-                </div>
+                  </div>
+                )}
               </div>
 
-              {(catalogSection === 'all' || catalogSection === 'artists') &&
-                catalogData.artists.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h2>
-                  <div className={`grid gap-4 ${gridClass}`}>
-                    {catalogData.artists.map((art: CatalogArtistResult) => (
-                      <button
-                        key={`${art.provider}-${art.id}`}
-                        type="button"
-                        {...getArtistHoverHandlers({
-                          provider: art.provider,
-                          catalogId: art.id,
-                          localArtistId: art.local_artist_id,
-                          artistName: art.name,
-                        })}
-                        onClick={() => openCatalogOrLocalArtist(art)}
-                        onContextMenu={(e) =>
-                          openCrateContextMenu(
-                            e,
-                            [
-                              {
-                                label: 'Open Artist',
-                                icon: 'person',
-                                onSelect: () => openCatalogOrLocalArtist(art),
-                              },
-                              {
-                                label: 'Copy Artist Name',
-                                icon: 'content_copy',
-                                onSelect: () =>
-                                  void copyTextWithToast(art.name, 'Copied artist name'),
-                              },
-                            ],
-                            art.name,
-                          )
-                        }
-                        style={{ borderRadius: 'var(--r-xl)' }}
-                        className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
-                      >
-                        <div className="aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
-                          <CoverImage
-                            src={
-                              art.image_url &&
-                              (art.image_url.startsWith('/api/v1/artwork/artist/') ||
-                                isValidArtistPortraitUrl(art.image_url))
-                                ? mediaUrl(art.image_url)
-                                : null
-                            }
-                            alt={art.name}
-                            radius="pill"
-                            fallbackIconName="person"
-                            className="pd-cover-zoom h-full w-full object-cover"
-                          />
-                        </div>
-                        <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                          {art.name}
-                        </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {art.in_library ? 'In Library' : 'Artist'}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
+              {/* ALL TAB: Split 40/60 Hero (Wide >= 1024px) / Compact Horizontal Banner (< 1024px) */}
+              {catalogSection === 'all' && activeTopResult && (() => {
+                const top = activeTopResult;
+                const isArtist = top.kind === 'artist';
+                const isAlbum = top.kind === 'album';
+                const isTrack = top.kind === 'track';
+                const title = isArtist ? top.item.name : top.item.title;
+                const subtitle = isArtist
+                  ? 'Artist'
+                  : isAlbum
+                    ? `Album · ${top.item.artist_name}`
+                    : `Song · ${top.item.artist_name}`;
+                const isTrackPlaying =
+                  isTrack &&
+                  isPlayerPlaying &&
+                  currentTrack?.catalogTrackId === top.item.id;
+                const topGradient = buildHighlightCardGradient(
+                  topResultAmbientRgb,
+                  isLightTheme,
+                  'var(--pd-accent)',
+                );
+                const topJob = isTrack
+                  ? findJobForTrack(jobs, {
+                      catalogTrackId: top.item.id,
+                      artist: top.item.artist_name,
+                      track: top.item.title,
+                    })
+                  : undefined;
+                const topTrackKey = isTrack
+                  ? trackOptimisticKey({
+                      catalogTrackId: top.item.id,
+                      artist: top.item.artist_name,
+                      track: top.item.title,
+                    })
+                  : '';
 
-              {(catalogSection === 'all' || catalogSection === 'albums') &&
+                const openTopPrimary = () => {
+                  if (isArtist) openCatalogOrLocalArtist(top.item);
+                  else if (isAlbum) openCatalogOrLocalAlbum(top.item);
+                  else playCatalogTrackNow(top.item);
+                };
+
+                const albumTotal = isAlbum ? (top.item.track_count ?? 0) : 0;
+                const albumComplete = isAlbum && albumTotal > 0 && top.item.owned_tracks >= albumTotal;
+
+                return (
+                  <div
+                    className={`grid gap-4 ${
+                      topHeroTracks.length > 0
+                        ? 'grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
+                        : 'grid-cols-1'
+                    }`}
+                  >
+                    {/* Left: Top Result */}
+                    <section className="flex min-w-0 flex-col gap-2.5">
+                      <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Top Result</h2>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={openTopPrimary}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openTopPrimary();
+                          }
+                        }}
+                        onMouseEnter={() => setTopResultInteracting(true)}
+                        onMouseLeave={() => setTopResultInteracting(false)}
+                        onFocus={() => setTopResultInteracting(true)}
+                        onBlur={() => setTopResultInteracting(false)}
+                        style={{
+                          borderRadius: 'var(--r-lg)',
+                          background: topGradient,
+                        }}
+                        className="group/top relative flex flex-1 cursor-pointer flex-row items-center gap-4 p-4 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] lg:flex-col lg:items-start lg:justify-between lg:p-5"
+                      >
+                        <div className="flex min-w-0 flex-1 flex-row items-center gap-4 lg:w-full lg:flex-col lg:items-start">
+                          <div
+                            className={`relative h-16 w-16 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] lg:h-24 lg:w-24 ${
+                              isArtist ? 'aspect-square rounded-full' : 'rounded-[8px]'
+                            }`}
+                          >
+                            <CoverImage
+                              src={topResultArtworkUrl}
+                              alt={title}
+                              radius={isArtist ? 'pill' : 'sm'}
+                              fallbackIconName={isArtist ? 'person' : isAlbum ? 'album' : 'music_note'}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 lg:w-full">
+                            <p className="pd-display-sm truncate text-[22px] font-bold leading-tight text-[var(--pd-ink-1)]">
+                              <SearchHighlightText text={title} query={input} />
+                            </p>
+                            <p className="pd-body-sm mt-1 truncate text-[var(--pd-ink-2)]">
+                              {subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex shrink-0 items-center gap-2 lg:w-full lg:pt-2"
+                        >
+                          {isTrack && (
+                            <Button
+                              variant="primary"
+                              size="md"
+                              icon={isTrackPlaying ? 'pause' : 'play_arrow'}
+                              onClick={() => playCatalogTrackNow(top.item)}
+                            >
+                              {top.item.local_track_id ? 'Play' : 'Preview'}
+                            </Button>
+                          )}
+                          {isAlbum && (
+                            <Button
+                              variant="primary"
+                              size="md"
+                              icon="album"
+                              onClick={() => openCatalogOrLocalAlbum(top.item)}
+                            >
+                              Open
+                            </Button>
+                          )}
+                          {isArtist && (
+                            <Button
+                              variant="primary"
+                              size="md"
+                              icon="person"
+                              onClick={() => openCatalogOrLocalArtist(top.item)}
+                            >
+                              Open
+                            </Button>
+                          )}
+                          {isTrack && !top.item.local_track_id && (
+                            <Button
+                              variant="secondary"
+                              size="md"
+                              icon="download"
+                              onClick={() => enqueueTrack(top.item)}
+                              disabled={Boolean(topJob || optimisticKeys[topTrackKey])}
+                            >
+                              {topJob || optimisticKeys[topTrackKey] ? 'Queued' : 'Grab'}
+                            </Button>
+                          )}
+                          {isAlbum && !albumComplete && (
+                            <Button
+                              variant="secondary"
+                              size="md"
+                              icon="download"
+                              onClick={() => void grabAlbumMissing(top.item)}
+                            >
+                              Grab
+                            </Button>
+                          )}
+                          {isTrack && (
+                            <span
+                              className={`ml-auto transition-opacity ${
+                                isTrackPlaying
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover/top:opacity-100 group-focus-within/top:opacity-100'
+                              }`}
+                            >
+                              <MicroEqualizer active={isTrackPlaying} />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Right: Top Songs (4 compact rows, standalone 1px dividers) */}
+                    {topHeroTracks.length > 0 && (
+                      <section className="flex min-w-0 flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
+                          {filteredCatalogTracks.length > topHeroTracks.length && (
+                            <button
+                              type="button"
+                              onClick={() => setCatalogSection('tracks')}
+                              className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
+                            >
+                              See all -&gt;
+                            </button>
+                          )}
+                        </div>
+                        <Card radius="lg" padding="none" className="flex-1 overflow-hidden py-1">
+                          {topHeroTracks.map((tr: CatalogTrackResult, idx: number) => {
+                            const job = findJobForTrack(jobs, {
+                              catalogTrackId: tr.id,
+                              artist: tr.artist_name,
+                              track: tr.title,
+                            });
+                            const tKey = trackOptimisticKey({
+                              catalogTrackId: tr.id,
+                              artist: tr.artist_name,
+                              track: tr.title,
+                            });
+                            const isLossyOwned =
+                              Boolean(tr.local_track_id) &&
+                              (tr.local_quality_tier === 'lossy_upgradeable' ||
+                                tr.local_codec?.toLowerCase() === 'mp3');
+                            const rowActive = currentTrack?.catalogTrackId === tr.id;
+
+                            return (
+                              <div key={`${tr.provider}-${tr.id}`}>
+                                {idx > 0 && (
+                                  <div
+                                    aria-hidden="true"
+                                    className="mx-4 h-px bg-[var(--pd-hairline)]"
+                                  />
+                                )}
+                                <TrackRow
+                                  active={rowActive}
+                                  leading={
+                                    <button
+                                      type="button"
+                                      onClick={() => playCatalogTrackNow(tr)}
+                                      style={{ borderRadius: 'var(--r-sm)' }}
+                                      className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
+                                      aria-label={
+                                        tr.local_track_id
+                                          ? `Play ${tr.title}`
+                                          : `Play 30s preview of ${tr.title}`
+                                      }
+                                      data-pd-tooltip={
+                                        tr.local_track_id ? 'Play local file' : 'Play 30s preview'
+                                      }
+                                    >
+                                      <CoverImage
+                                        src={mediaUrl(tr.cover_url)}
+                                        alt={tr.title}
+                                        radius="sm"
+                                        fallbackIconSize={18}
+                                      />
+                                      <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover/art:opacity-100">
+                                        <Icon name="play_arrow" size={18} filled className="text-white" />
+                                      </div>
+                                    </button>
+                                  }
+                                  title={<SearchHighlightText text={tr.title} query={input} />}
+                                  subtitle={
+                                    <SearchHighlightText
+                                      text={tr.artist_name}
+                                      query={input}
+                                    />
+                                  }
+                                  duration={fmtMs(tr.duration_ms)}
+                                  actions={
+                                    <InlineTrackAction
+                                      compact
+                                      owned={!!tr.local_track_id}
+                                      ownedSlot={
+                                        tr.local_track_id ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openForLocalTrack({
+                                                localTrackId: tr.local_track_id!,
+                                                title: tr.title,
+                                                artist: tr.artist_name,
+                                                album: tr.album_title,
+                                              })
+                                            }
+                                            className="pd-press cursor-pointer"
+                                            data-pd-tooltip="Open Mastering Details"
+                                          >
+                                            {isLossyOwned ? (
+                                              <Badge tone="warn" icon="upgrade">
+                                                Upgrade
+                                              </Badge>
+                                            ) : studioTelemetry ? (
+                                              <Badge
+                                                tone={
+                                                  tr.local_quality_tier === 'hires_verified'
+                                                    ? 'hires'
+                                                    : 'ok'
+                                                }
+                                                icon="verified"
+                                              >
+                                                {tr.local_codec?.toUpperCase() || 'FLAC'}
+                                              </Badge>
+                                            ) : (
+                                              <Badge tone="ok" icon="check_circle">
+                                                Owned
+                                              </Badge>
+                                            )}
+                                          </button>
+                                        ) : undefined
+                                      }
+                                      job={job}
+                                      optimisticQueued={!!optimisticKeys[tKey]}
+                                      onDownload={() => enqueueTrack(tr)}
+                                    />
+                                  }
+                                />
+                              </div>
+                            );
+                          })}
+                        </Card>
+                      </section>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* ALL TAB: Albums & Releases horizontal shelf (or full grid on Albums / Singles & EPs tabs) */}
+              {(catalogSection === 'all' ||
+                catalogSection === 'albums' ||
+                catalogSection === 'singles_eps') &&
                 filteredCatalogAlbums.length > 0 && (
                 <section className="space-y-3">
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Albums &amp; Releases</h2>
-                  <div className={`grid gap-4 ${gridClass}`}>
-                    {filteredCatalogAlbums.map((alb: CatalogAlbumResult) => {
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                      {catalogSection === 'singles_eps' ? 'Singles & EPs' : 'Albums & Releases'}
+                    </h2>
+                    {catalogSection === 'all' && filteredCatalogAlbums.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSection('albums')}
+                        className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
+                      >
+                        See all -&gt;
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    className={
+                      catalogSection === 'all'
+                        ? 'pd-scrollbar-none -mx-1 flex gap-4 overflow-x-auto px-1 pb-1'
+                        : `grid gap-4 ${gridClass}`
+                    }
+                  >
+                    {(catalogSection === 'all'
+                      ? filteredCatalogAlbums.slice(0, 10)
+                      : filteredCatalogAlbums
+                    ).map((alb: CatalogAlbumResult) => {
                       const total = alb.track_count ?? 0;
                       const complete = total > 0 && alb.owned_tracks >= total;
                       const albumJobs = findJobsForAlbum(jobs, {
@@ -1170,8 +1657,10 @@ export function DigPage({
                       return (
                         <div
                           key={`${alb.provider}-${alb.id}`}
-                          style={{ borderRadius: 'var(--r-xl)' }}
-                          className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
+                          style={{ borderRadius: 'var(--r-lg)' }}
+                          className={`group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)] ${
+                            catalogSection === 'all' ? 'w-[172px] shrink-0' : ''
+                          }`}
                         >
                           <button
                             type="button"
@@ -1239,13 +1728,13 @@ export function DigPage({
                             className="pd-press text-left"
                           >
                             <div
-                              style={{ borderRadius: 'var(--r-md)' }}
+                              style={{ borderRadius: 'var(--r-sm)' }}
                               className="relative aspect-square overflow-hidden bg-[var(--pd-surface-2)]"
                             >
                               <CoverImage
                                 src={mediaUrl(alb.cover_url)}
                                 alt={alb.title}
-                                radius="md"
+                                radius="sm"
                                 className="pd-cover-zoom h-full w-full object-cover"
                               />
                               {(complete || (Boolean(alb.local_album_id) && alb.owned_tracks >= total)) && (
@@ -1275,7 +1764,7 @@ export function DigPage({
                               })()}
                             </div>
                             <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
-                              {alb.title}
+                              <SearchHighlightText text={alb.title} query={input} />
                             </p>
                             <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
                               {alb.artist_name}
@@ -1301,31 +1790,124 @@ export function DigPage({
                 </section>
               )}
 
-              {(catalogSection === 'all' || catalogSection === 'tracks') &&
-                filteredCatalogTracks.length > 0 && (
+              {/* ALL TAB: Artists horizontal shelf (or full grid on Artists tab) */}
+              {(catalogSection === 'all' || catalogSection === 'artists') &&
+                rankedArtists.length > 0 && (
                 <section className="space-y-3">
-                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Tracks</h2>
-                  <Card radius="xl" padding="none" className="overflow-hidden">
-                    <div className="divide-y divide-[var(--pd-hairline)]">
-                      {filteredCatalogTracks.map((tr: CatalogTrackResult) => {
-                        const job = findJobForTrack(jobs, {
-                          catalogTrackId: tr.id,
-                          artist: tr.artist_name,
-                          track: tr.title,
-                        });
-                        const tKey = trackOptimisticKey({
-                          catalogTrackId: tr.id,
-                          artist: tr.artist_name,
-                          track: tr.title,
-                        });
-                        const isLossyOwned =
-                          Boolean(tr.local_track_id) &&
-                          (tr.local_quality_tier === 'lossy_upgradeable' ||
-                            tr.local_codec?.toLowerCase() === 'mp3');
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Artists</h2>
+                    {catalogSection === 'all' && rankedArtists.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSection('artists')}
+                        className="pd-press pd-caption cursor-pointer font-semibold text-[var(--pd-accent)] hover:underline"
+                      >
+                        See all -&gt;
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    className={
+                      catalogSection === 'all'
+                        ? 'pd-scrollbar-none -mx-1 flex gap-4 overflow-x-auto px-1 pb-1'
+                        : `grid gap-4 ${gridClass}`
+                    }
+                  >
+                    {(catalogSection === 'all'
+                      ? rankedArtists.slice(0, 10)
+                      : rankedArtists
+                    ).map((art: CatalogArtistResult) => (
+                      <button
+                        key={`${art.provider}-${art.id}`}
+                        type="button"
+                        {...getArtistHoverHandlers({
+                          provider: art.provider,
+                          catalogId: art.id,
+                          localArtistId: art.local_artist_id,
+                          artistName: art.name,
+                        })}
+                        onClick={() => openCatalogOrLocalArtist(art)}
+                        onContextMenu={(e) =>
+                          openCrateContextMenu(
+                            e,
+                            [
+                              {
+                                label: 'Open Artist',
+                                icon: 'person',
+                                onSelect: () => openCatalogOrLocalArtist(art),
+                              },
+                              {
+                                label: 'Copy Artist Name',
+                                icon: 'content_copy',
+                                onSelect: () =>
+                                  void copyTextWithToast(art.name, 'Copied artist name'),
+                              },
+                            ],
+                            art.name,
+                          )
+                        }
+                        style={{ borderRadius: 'var(--r-lg)' }}
+                        className={`pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)] ${
+                          catalogSection === 'all' ? 'w-[152px] shrink-0' : ''
+                        }`}
+                      >
+                        <div className="aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
+                          <CoverImage
+                            src={
+                              art.image_url &&
+                              (art.image_url.startsWith('/api/v1/artwork/artist/') ||
+                                isValidArtistPortraitUrl(art.image_url))
+                                ? mediaUrl(art.image_url)
+                                : null
+                            }
+                            alt={art.name}
+                            radius="pill"
+                            fallbackIconName="person"
+                            className="pd-cover-zoom h-full w-full object-cover"
+                          />
+                        </div>
+                        <p className="pd-body-md mt-2.5 truncate font-medium text-[var(--pd-ink-1)]">
+                          <SearchHighlightText text={art.name} query={input} />
+                        </p>
+                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
+                          {art.in_library ? 'In Library' : 'Artist'}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
 
-                        return (
+              {/* SONGS TAB: Full ranked track list with standalone 1px dividers */}
+              {catalogSection === 'tracks' && filteredCatalogTracks.length > 0 && (
+                <section className="space-y-3">
+                  <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
+                  <Card radius="lg" padding="none" className="overflow-hidden py-1">
+                    {filteredCatalogTracks.map((tr: CatalogTrackResult, idx: number) => {
+                      const job = findJobForTrack(jobs, {
+                        catalogTrackId: tr.id,
+                        artist: tr.artist_name,
+                        track: tr.title,
+                      });
+                      const tKey = trackOptimisticKey({
+                        catalogTrackId: tr.id,
+                        artist: tr.artist_name,
+                        track: tr.title,
+                      });
+                      const isLossyOwned =
+                        Boolean(tr.local_track_id) &&
+                        (tr.local_quality_tier === 'lossy_upgradeable' ||
+                          tr.local_codec?.toLowerCase() === 'mp3');
+
+                      return (
+                        <div key={`${tr.provider}-${tr.id}`}>
+                          {idx > 0 && (
+                            <div
+                              aria-hidden="true"
+                              className="mx-4 h-px bg-[var(--pd-hairline)]"
+                            />
+                          )}
                           <TrackRow
-                            key={`${tr.provider}-${tr.id}`}
                             onContextMenu={(e) =>
                               openCrateContextMenu(
                                 e,
@@ -1335,38 +1917,7 @@ export function DigPage({
                                       ? 'Play Track'
                                       : 'Play 30s Preview',
                                     icon: 'play_arrow',
-                                    onSelect: () => {
-                                      if (tr.local_track_id) {
-                                        playTrack({
-                                          title: tr.title,
-                                          artist: tr.artist_name,
-                                          album: tr.album_title,
-                                          coverUrl: tr.cover_url,
-                                          srcUrl:
-                                            mediaUrl(
-                                              `/api/v1/stream/local/${tr.local_track_id}`,
-                                            ) ?? '',
-                                          localTrackId: tr.local_track_id,
-                                          catalogProvider: tr.provider ?? null,
-                                          catalogId: tr.album_id ?? null,
-                                          catalogTrackId: tr.id,
-                                        });
-                                      } else {
-                                        playTrack({
-                                          title: tr.title,
-                                          artist: tr.artist_name,
-                                          album: tr.album_title,
-                                          coverUrl: tr.cover_url,
-                                          srcUrl:
-                                            tr.preview_url?.trim() ||
-                                            `preview://${tr.provider}/${tr.id}`,
-                                          isPreview: true,
-                                          catalogProvider: tr.provider ?? null,
-                                          catalogId: tr.album_id ?? null,
-                                          catalogTrackId: tr.id,
-                                        });
-                                      }
-                                    },
+                                    onSelect: () => playCatalogTrackNow(tr),
                                   },
                                   ...(tr.local_track_id
                                     ? [
@@ -1445,37 +1996,9 @@ export function DigPage({
                             leading={
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (tr.local_track_id) {
-                                    playTrack({
-                                      title: tr.title,
-                                      artist: tr.artist_name,
-                                      album: tr.album_title,
-                                      coverUrl: tr.cover_url,
-                                      srcUrl:
-                                        mediaUrl(`/api/v1/stream/local/${tr.local_track_id}`) ?? '',
-                                      localTrackId: tr.local_track_id,
-                                      catalogProvider: tr.provider ?? null,
-                                      catalogId: tr.album_id ?? null,
-                                    });
-                                  } else {
-                                    playTrack({
-                                      title: tr.title,
-                                      artist: tr.artist_name,
-                                      album: tr.album_title,
-                                      coverUrl: tr.cover_url,
-                                      srcUrl:
-                                        tr.preview_url?.trim() ||
-                                        `preview://${tr.provider}/${tr.id}`,
-                                      isPreview: true,
-                                      catalogProvider: tr.provider ?? null,
-                                      catalogId: tr.album_id ?? null,
-                                      catalogTrackId: tr.id,
-                                    });
-                                  }
-                                }}
+                                onClick={() => playCatalogTrackNow(tr)}
                                 style={{ borderRadius: 'var(--r-sm)' }}
-                                className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] disabled:opacity-40"
+                                className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
                                 aria-label={
                                   tr.local_track_id
                                     ? `Play ${tr.title}`
@@ -1496,8 +2019,13 @@ export function DigPage({
                                 </div>
                               </button>
                             }
-                            title={tr.title}
-                            subtitle={`${tr.artist_name} · ${tr.album_title}`}
+                            title={<SearchHighlightText text={tr.title} query={input} />}
+                            subtitle={
+                              <SearchHighlightText
+                                text={`${tr.artist_name} · ${tr.album_title}`}
+                                query={input}
+                              />
+                            }
                             duration={fmtMs(tr.duration_ms)}
                             actions={
                               <InlineTrackAction
@@ -1547,9 +2075,9 @@ export function DigPage({
                               />
                             }
                           />
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </Card>
                 </section>
               )}
@@ -1625,9 +2153,8 @@ export function DigPage({
                   }
                 />
               ) : (
-                <Card radius="xl" padding="none" className="overflow-hidden">
-                  <div className="divide-y divide-[var(--pd-hairline)]">
-                    {filteredCandidates.slice(0, peerVisibleCount).map((c, idx) => {
+                <Card radius="lg" padding="none" className="overflow-hidden py-1">
+                  {filteredCandidates.slice(0, peerVisibleCount).map((c, idx) => {
                       const base = c.filename.split(/[\\/]/).pop() ?? c.filename;
                       const cleanName = base.replace(/\.[^.]+$/, '');
                       const job = findJobForTrack(jobs, {
@@ -1640,8 +2167,14 @@ export function DigPage({
                       });
 
                       return (
-                        <div
-                          key={`${c.username}-${c.filename}-${idx}`}
+                        <div key={`${c.username}-${c.filename}-${idx}`}>
+                          {idx > 0 && (
+                            <div
+                              aria-hidden="true"
+                              className="mx-4 h-px bg-[var(--pd-hairline)]"
+                            />
+                          )}
+                          <div
                           onContextMenu={(e) =>
                             openCrateContextMenu(
                               e,
@@ -1706,9 +2239,9 @@ export function DigPage({
                             onDownload={() => grabDirectCandidate(c)}
                           />
                         </div>
+                        </div>
                       );
                     })}
-                  </div>
                   {filteredCandidates.length > peerVisibleCount && (
                     <div
                       style={{ borderTop: '1px solid var(--pd-hairline)' }}

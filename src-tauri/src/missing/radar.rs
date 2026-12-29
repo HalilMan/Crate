@@ -353,6 +353,7 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
                                 itunes_collection_id: None,
                                 apple_music_url: None,
                                 deezer_id: Some(alb.id.to_string()),
+                                fans: None,
                             }
                         })
                         .collect(),
@@ -453,6 +454,7 @@ mod tests {
             itunes_collection_id: None,
             apple_music_url: None,
             deezer_id: Some(id.to_string()),
+            fans: None,
         }
     }
 

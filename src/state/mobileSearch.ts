@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { SoulseekSearchResponse } from '../api/types';
 
-export type MobileCatalogSectionFilter = 'all' | 'artists' | 'albums' | 'tracks';
+export type MobileCatalogSectionFilter = 'all' | 'artists' | 'albums' | 'singles_eps' | 'tracks';
 export type MobileCatalogReleaseFilter = 'all' | 'album' | 'single_ep';
 export type MobileCatalogSort = 'relevance' | 'newest' | 'title';
 export type MobilePeerCodecFilter = 'all' | 'flac' | 'hires' | 'lossy';
@@ -25,6 +25,7 @@ interface MobileSearchState {
   peerFolderMatch: string;
   peerSort: MobilePeerSort;
   peerResponse: SoulseekSearchResponse | null;
+  scrollTop: number;
   setMode: (next: Setter<'catalog' | 'peers'>) => void;
   setInput: (next: Setter<string>) => void;
   setSubmitted: (next: Setter<string>) => void;
@@ -38,6 +39,7 @@ interface MobileSearchState {
   setPeerFolderMatch: (next: Setter<string>) => void;
   setPeerSort: (next: Setter<MobilePeerSort>) => void;
   setPeerResponse: (next: Setter<SoulseekSearchResponse | null>) => void;
+  setScrollTop: (top: number) => void;
 }
 
 export const useMobileSearchStore = create<MobileSearchState>((set) => ({
@@ -54,6 +56,7 @@ export const useMobileSearchStore = create<MobileSearchState>((set) => ({
   peerFolderMatch: '',
   peerSort: 'best',
   peerResponse: null,
+  scrollTop: 0,
   setMode: (next) => set((s) => ({ mode: resolveSetter(next, s.mode) })),
   setInput: (next) => set((s) => ({ input: resolveSetter(next, s.input) })),
   setSubmitted: (next) => set((s) => ({ submitted: resolveSetter(next, s.submitted) })),
@@ -71,4 +74,5 @@ export const useMobileSearchStore = create<MobileSearchState>((set) => ({
     set((s) => ({ peerFolderMatch: resolveSetter(next, s.peerFolderMatch) })),
   setPeerSort: (next) => set((s) => ({ peerSort: resolveSetter(next, s.peerSort) })),
   setPeerResponse: (next) => set((s) => ({ peerResponse: resolveSetter(next, s.peerResponse) })),
+  setScrollTop: (scrollTop) => set({ scrollTop }),
 }));

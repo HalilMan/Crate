@@ -122,6 +122,8 @@ pub struct CatalogArtistResult {
     pub local_artist_id: Option<i64>,
     pub in_library: bool,
     pub track_discography: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nb_fan: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +146,8 @@ pub struct CatalogAlbumResult {
     pub apple_music_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deezer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fans: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,6 +174,8 @@ pub struct CatalogTrackResult {
     pub shared_from_album_id: Option<i64>,
     #[serde(default)]
     pub shared_from_album_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1596,6 +1602,7 @@ impl CatalogService {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: a.nb_fan,
             })
             .collect();
 
@@ -1631,6 +1638,7 @@ impl CatalogService {
                         itunes_collection_id: None,
                         apple_music_url: None,
                         deezer_id: Some(alb.id.to_string()),
+                        fans: alb.fans,
                     }
                 })
                 .collect(),
@@ -1669,6 +1677,7 @@ impl CatalogService {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: tr.rank,
                 }
             })
             .collect();
@@ -1729,6 +1738,7 @@ impl CatalogService {
                                 itunes_collection_id: Some(cid),
                                 apple_music_url: item.collection_view_url,
                                 deezer_id: None,
+                                fans: None,
                             })
                         })
                         .collect();
@@ -1788,6 +1798,7 @@ impl CatalogService {
                             local_artist_id: None,
                             in_library: false,
                             track_discography: false,
+                            nb_fan: None,
                         };
                         resp.url_intent = Some(UrlIntentResolution {
                             source: UrlIntentSource::Deezer,
@@ -1858,6 +1869,7 @@ impl CatalogService {
                             local_codec: None,
                             shared_from_album_id: None,
                             shared_from_album_title: None,
+                            rank: None,
                         };
                         resp.url_intent = Some(UrlIntentResolution {
                             source: UrlIntentSource::Deezer,
@@ -1908,6 +1920,7 @@ impl CatalogService {
                                     local_artist_id: None,
                                     in_library: false,
                                     track_discography: false,
+                                    nb_fan: None,
                                 };
                                 resp.url_intent = Some(UrlIntentResolution {
                                     source: UrlIntentSource::AppleMusic,
@@ -1979,6 +1992,7 @@ impl CatalogService {
                                     local_codec: None,
                                     shared_from_album_id: None,
                                     shared_from_album_title: None,
+                                    rank: None,
                                 };
                                 resp.url_intent = Some(UrlIntentResolution {
                                     source: UrlIntentSource::AppleMusic,
@@ -2235,6 +2249,7 @@ impl CatalogService {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: a.nb_fan,
             })
             .collect();
         if !list.is_empty() {
@@ -2416,6 +2431,7 @@ impl CatalogService {
                             itunes_collection_id: None,
                             apple_music_url: None,
                             deezer_id: None,
+                            fans: None,
                         })
                     })?
                     .flatten()
@@ -2440,6 +2456,7 @@ impl CatalogService {
                         local_artist_id: Some(local_artist_id),
                         in_library: true,
                         track_discography,
+                        nb_fan: None,
                     },
                     albums,
                     eps,
@@ -2544,6 +2561,7 @@ impl CatalogService {
                             local_codec: None,
                             shared_from_album_id: None,
                             shared_from_album_title: None,
+                            rank: None,
                         });
                         if tracks.len() >= 15 {
                             break;
@@ -2633,6 +2651,7 @@ impl CatalogService {
                                 local_artist_id: None,
                                 in_library: false,
                                 track_discography: false,
+                                nb_fan: None,
                             });
                             if out.len() >= 12 {
                                 break;
@@ -2697,6 +2716,7 @@ impl CatalogService {
                                             local_artist_id: None,
                                             in_library: false,
                                             track_discography: false,
+                                            nb_fan: None,
                                         });
                                     }
                                 }
@@ -2895,6 +2915,7 @@ impl CatalogService {
                         local_artist_id: None,
                         in_library: false,
                         track_discography: false,
+                        nb_fan: None,
                     },
                     albums,
                     eps,
@@ -2946,6 +2967,7 @@ impl CatalogService {
                             itunes_collection_id: Some(cid),
                             apple_music_url: col.collection_view_url.clone(),
                             deezer_id: None,
+                            fans: None,
                         })
                     })
                     .collect()
@@ -2983,6 +3005,7 @@ impl CatalogService {
                             itunes_collection_id: None,
                             apple_music_url: None,
                             deezer_id: Some(did),
+                            fans: None,
                         }
                     })
                     .collect()
@@ -3625,6 +3648,7 @@ impl CatalogService {
                     itunes_collection_id: Some(cid),
                     apple_music_url: col.collection_view_url,
                     deezer_id: None,
+                    fans: None,
                 })
             })
             .collect();
@@ -3652,6 +3676,7 @@ impl CatalogService {
                     itunes_collection_id: None,
                     apple_music_url: None,
                     deezer_id: Some(did),
+                    fans: None,
                 }
             })
             .collect();
@@ -3747,6 +3772,7 @@ impl CatalogService {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: None,
             },
             albums,
             eps,
@@ -4140,6 +4166,7 @@ impl CatalogService {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 })
                 .collect::<Vec<_>>();
             let rtype = classify_itunes_collection_type(
@@ -4164,6 +4191,7 @@ impl CatalogService {
                     itunes_collection_id: Some(id.to_string()),
                     apple_music_url: col.collection_view_url,
                     deezer_id: None,
+                    fans: None,
                 },
                 tracks,
             });
@@ -4211,6 +4239,7 @@ impl CatalogService {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: t.rank,
                 }
             })
             .collect();
@@ -4234,6 +4263,7 @@ impl CatalogService {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some(id.to_string()),
+                fans: None,
             },
             tracks,
         })
@@ -4767,6 +4797,7 @@ impl CatalogService {
                             itunes_collection_id: None,
                             apple_music_url: None,
                             deezer_id: Some(alb.id.to_string()),
+                            fans: None,
                         })
                     })
                     .collect();
@@ -6489,6 +6520,9 @@ pub fn merge_search_snapshots(
                 }
                 existing.in_library = existing.in_library || art.in_library;
                 existing.track_discography = existing.track_discography || art.track_discography;
+                if existing.nb_fan.is_none() {
+                    existing.nb_fan = art.nb_fan;
+                }
                 if let Some(remote_img) = incoming_remote_portrait {
                     // Always upgrade missing portrait (or replace local non-banner fallback) with real Deezer portrait
                     if !existing_has_valid_portrait
@@ -6555,6 +6589,9 @@ pub fn merge_search_snapshots(
                     }
                     if existing.cover_url.is_none() {
                         existing.cover_url = tr.cover_url;
+                    }
+                    if existing.rank.is_none() {
+                        existing.rank = tr.rank;
                     }
                 }
             }
@@ -7108,6 +7145,7 @@ mod tests {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some("55501".to_string()),
+                fans: None,
             },
             tracks: vec![
                 CatalogTrackResult {
@@ -7130,6 +7168,7 @@ mod tests {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 },
                 CatalogTrackResult {
                     provider: "deezer".to_string(),
@@ -7151,6 +7190,7 @@ mod tests {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 },
             ],
         };
@@ -7507,6 +7547,7 @@ mod tests {
                 itunes_collection_id: c.collection_id.map(|v| v.to_string()),
                 apple_music_url: c.collection_view_url,
                 deezer_id: None,
+                fans: None,
             })
             .collect();
 
@@ -7527,6 +7568,7 @@ mod tests {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some("13825210".to_string()),
+                fans: None,
             },
             CatalogAlbumResult {
                 provider: "deezer".to_string(),
@@ -7544,6 +7586,7 @@ mod tests {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some("99988877".to_string()),
+                fans: None,
             },
         ];
 
@@ -7589,6 +7632,7 @@ mod tests {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: None,
             },
             albums: vec![CatalogAlbumResult {
                 provider: "itunes".to_string(),
@@ -7606,6 +7650,7 @@ mod tests {
                 itunes_collection_id: Some("1146195596".to_string()),
                 apple_music_url: Some("https://music.apple.com/us/album/blonde/1146195596".to_string()),
                 deezer_id: None,
+                fans: None,
             }],
             eps: Vec::new(),
             singles: Vec::new(),
@@ -7647,6 +7692,7 @@ mod tests {
             itunes_collection_id: Some("1767879100".to_string()),
             apple_music_url: Some("https://music.apple.com/us/album/all-red-single/1767879100".to_string()),
             deezer_id: None,
+            fans: None,
         };
         let dz_all_red = CatalogAlbumResult {
             provider: "deezer".to_string(),
@@ -7664,6 +7710,7 @@ mod tests {
             itunes_collection_id: None,
             apple_music_url: None,
             deezer_id: Some("643018721".to_string()),
+            fans: None,
         };
         let timeless_inst = CatalogAlbumResult {
             provider: "itunes".to_string(),
@@ -7685,6 +7732,7 @@ mod tests {
             itunes_collection_id: Some("1771000001".to_string()),
             apple_music_url: None,
             deezer_id: None,
+            fans: None,
         };
         let summer_remix = CatalogAlbumResult {
             provider: "itunes".to_string(),
@@ -7706,6 +7754,7 @@ mod tests {
             itunes_collection_id: Some("1771000002".to_string()),
             apple_music_url: None,
             deezer_id: None,
+            fans: None,
         };
         let remix_pack_5 = CatalogAlbumResult {
             provider: "deezer".to_string(),
@@ -7723,6 +7772,7 @@ mod tests {
             itunes_collection_id: None,
             apple_music_url: None,
             deezer_id: Some("55555".to_string()),
+            fans: None,
         };
 
         // 1. ALL RED + ALL RED - Single MUST collapse into ONE canonical release preserving BOTH IDs
@@ -7790,6 +7840,7 @@ mod tests {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: None,
             },
             albums: vec![CatalogAlbumResult {
                 provider: "itunes".to_string(),
@@ -7807,6 +7858,7 @@ mod tests {
                 itunes_collection_id: Some("1802162000".to_string()),
                 apple_music_url: None,
                 deezer_id: None,
+                fans: None,
             }],
             eps: Vec::new(),
             singles: vec![CatalogAlbumResult {
@@ -7825,6 +7877,7 @@ mod tests {
                 itunes_collection_id: Some("1800000001".to_string()),
                 apple_music_url: None,
                 deezer_id: None,
+                fans: None,
             }],
             extras: Vec::new(),
             top_tracks: Vec::new(),
@@ -7868,6 +7921,7 @@ mod tests {
                 local_artist_id: Some(4),
                 in_library: true,
                 track_discography: false,
+                nb_fan: None,
             }],
             albums: Vec::new(),
             tracks: Vec::new(),
@@ -7884,6 +7938,7 @@ mod tests {
                 local_artist_id: Some(4),
                 in_library: true,
                 track_discography: false,
+                nb_fan: None,
             }],
             albums: Vec::new(),
             tracks: Vec::new(),
@@ -7986,6 +8041,7 @@ mod tests {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: None,
             },
             albums: vec![CatalogAlbumResult {
                 provider: "deezer".to_string(),
@@ -8003,6 +8059,7 @@ mod tests {
                 itunes_collection_id: None,
                 apple_music_url: None,
                 deezer_id: Some("101".to_string()),
+                fans: None,
             }],
             eps: Vec::new(),
             singles: Vec::new(),
@@ -8046,6 +8103,7 @@ mod tests {
             itunes_collection_id: Some("999".to_string()),
             apple_music_url: None,
             deezer_id: None,
+            fans: None,
         });
         assert_ne!(fp1, artist_detail_fingerprint(&enriched));
 
@@ -8170,6 +8228,7 @@ mod tests {
                 local_artist_id: None,
                 in_library: false,
                 track_discography: false,
+                nb_fan: None,
             },
             albums: Vec::new(),
             eps: Vec::new(),
@@ -8196,6 +8255,7 @@ mod tests {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 },
                 CatalogTrackResult {
                     provider: "deezer".to_string(),
@@ -8217,6 +8277,7 @@ mod tests {
                     local_codec: None,
                     shared_from_album_id: None,
                     shared_from_album_title: None,
+                    rank: None,
                 },
             ],
             related_artists: vec![
@@ -8228,6 +8289,7 @@ mod tests {
                     local_artist_id: None,
                     in_library: false,
                     track_discography: false,
+                    nb_fan: None,
                 },
             ],
         };
