@@ -434,9 +434,24 @@ pub async fn scrobble(
         None => track_duration_ms.unwrap_or(180_000),
     };
 
+    let is_fav = body.is_favorite.unwrap_or(false);
+    let fav_artist_name = body.artist.trim().to_string();
     let (id, is_new_play) = st
         .db
         .run(move |conn| {
+            if is_fav && !fav_artist_name.is_empty() {
+                let fav_key = normalize_title(&fav_artist_name);
+                if !fav_key.is_empty() {
+                    let _ = conn.execute(
+                        "INSERT INTO noctis_favorite_artists (artist_key, artist_name, updated_at)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(artist_key) DO UPDATE SET
+                            artist_name = excluded.artist_name,
+                            updated_at = excluded.updated_at",
+                        params![fav_key, fav_artist_name, now],
+                    );
+                }
+            }
             let matched = resolve_local_track(
                 conn,
                 body.file_path.as_deref(),
@@ -474,6 +489,9 @@ pub async fn scrobble(
         })
         .await?;
 
+    if id.is_some() || is_fav {
+        st.catalog.invalidate_affinity();
+    }
     if is_new_play {
         note_new_play_and_maybe_refresh(&st);
     }
@@ -651,6 +669,23 @@ pub async fn noctis_sync(
             }
 
             let mut favorites_followed: usize = 0;
+            if !body.favorite_artists.is_empty() {
+                for fav in &body.favorite_artists {
+                    let trimmed = fav.trim();
+                    let norm_fav = normalize_title(trimmed);
+                    if norm_fav.is_empty() {
+                        continue;
+                    }
+                    tx.execute(
+                        "INSERT INTO noctis_favorite_artists (artist_key, artist_name, updated_at)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(artist_key) DO UPDATE SET
+                            artist_name = excluded.artist_name,
+                            updated_at = excluded.updated_at",
+                        params![norm_fav, trimmed, now],
+                    )?;
+                }
+            }
             if body.sync_favorites && !body.favorite_artists.is_empty() {
                 let mut local_artists: Vec<(i64, String, i64)> = Vec::new();
                 {
@@ -775,6 +810,8 @@ pub async fn noctis_sync(
             ))
         })
         .await?;
+
+    st.catalog.invalidate_affinity();
 
     Ok(Json(serde_json::json!({
         "ok": true,

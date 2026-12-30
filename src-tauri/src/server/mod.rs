@@ -510,6 +510,10 @@ pub fn build_router(state: AppState) -> Router {
         // Catalog
         .route("/api/v1/catalog/search", get(routes::catalog::search_catalog))
         .route(
+            "/api/v1/catalog/search-affinity",
+            get(routes::catalog::get_search_affinity),
+        )
+        .route(
             "/api/v1/catalog/search/stream",
             get(routes::catalog::search_catalog_stream),
         )

@@ -242,6 +242,12 @@ CREATE TABLE IF NOT EXISTS noctis_sync_state (
     last_sync_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS noctis_favorite_artists (
+    artist_key TEXT PRIMARY KEY,
+    artist_name TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artist_affinity (
     artist_key TEXT PRIMARY KEY,
     artist_name TEXT NOT NULL,

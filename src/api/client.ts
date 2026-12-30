@@ -58,6 +58,7 @@ import type {
   PlaylistImportResponse,
   RadarResponse,
   RemotePairingInfo,
+  SearchAffinityResponse,
   SearchStreamChunk,
   ShareHealthResponse,
   SlskdStatus,
@@ -372,6 +373,8 @@ export const api = {
     apiFetch<CatalogSearchResponse>(
       `/api/v1/catalog/search?q=${encodeURIComponent(q)}${refresh ? '&refresh=true' : ''}`,
     ),
+  getSearchAffinity: () =>
+    apiFetch<SearchAffinityResponse>('/api/v1/catalog/search-affinity'),
   streamCatalogSearch: async (
     q: string,
     onChunk: (chunk: SearchStreamChunk) => void,

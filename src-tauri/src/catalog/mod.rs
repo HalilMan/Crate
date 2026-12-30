@@ -7,6 +7,9 @@ pub mod preview;
 pub mod singleflight;
 pub mod url_intent;
 
+use crate::db::affinity::{
+    apply_affinity_tiebreaker, ListeningAffinityIndex, SearchAffinityResponse,
+};
 use crate::db::local_search::search_local_library;
 use crate::db::provider_map::{
     find_artist_mapping_by_deezer_id, find_artist_mapping_by_itunes_id,
@@ -654,6 +657,7 @@ pub struct CatalogService {
     inflight_refreshes: Arc<Mutex<HashSet<String>>>,
     interactive_inflight: Arc<AtomicUsize>,
     local_lookup_cache: Arc<std::sync::RwLock<Option<Arc<LocalLookupBundle>>>>,
+    affinity_index: ListeningAffinityIndex,
     cfg: Option<Arc<std::sync::RwLock<crate::config::AppConfig>>>,
     events_tx: Option<broadcast::Sender<serde_json::Value>>,
     sf_search: Singleflight<CatalogSearchResponse>,
@@ -714,6 +718,7 @@ impl CatalogService {
             inflight_refreshes: Arc::new(Mutex::new(HashSet::new())),
             interactive_inflight: Arc::new(AtomicUsize::new(0)),
             local_lookup_cache: Arc::new(std::sync::RwLock::new(None)),
+            affinity_index: ListeningAffinityIndex::new(),
             cfg: None,
             events_tx: None,
             sf_search: Singleflight::new(),
@@ -1017,6 +1022,16 @@ impl CatalogService {
         if let Ok(mut guard) = self.local_lookup_cache.write() {
             *guard = None;
         }
+        self.affinity_index.invalidate();
+    }
+
+    pub fn invalidate_affinity(&self) {
+        self.affinity_index.invalidate();
+    }
+
+    pub async fn get_search_affinity(&self) -> SearchAffinityResponse {
+        let map = self.affinity_index.get_or_load(&self.db).await;
+        map.to_api_response()
     }
 
     pub fn spawn_local_lookup_invalidator(&self) {
@@ -1275,8 +1290,10 @@ impl CatalogService {
                             });
                         }
                     }
-                    parsed.query = q;
+                    parsed.query = q.clone();
                     self.overlay_local_on_search_response(&mut parsed).await?;
+                    let affinity = self.affinity_index.get_or_load(&self.db).await;
+                    apply_affinity_tiebreaker(&q, &mut parsed, &affinity);
                     return Ok(parsed);
                 }
             }
@@ -1295,6 +1312,8 @@ impl CatalogService {
             })
             .await?;
         self.overlay_local_on_search_response(&mut res).await?;
+        let affinity = self.affinity_index.get_or_load(&self.db).await;
+        apply_affinity_tiebreaker(&q, &mut res, &affinity);
         Ok(res)
     }
 
@@ -1431,6 +1450,9 @@ impl CatalogService {
                 }
             }
 
+            let affinity = svc.affinity_index.get_or_load(&svc.db).await;
+            apply_affinity_tiebreaker(&q, &mut chunk1, &affinity);
+
             let done_after_local = fresh_cache_hit || local_only;
             if tx
                 .send(SearchStreamChunk {
@@ -1500,6 +1522,7 @@ impl CatalogService {
                 url_intent: None,
             };
             let mut merged_after_dz = merge_search_snapshots(&q, local_base, dz_res.clone());
+            apply_affinity_tiebreaker(&q, &mut merged_after_dz, &affinity);
 
             let deezer_is_sparse =
                 dz_res.artists.is_empty() && dz_res.albums.len() < 3 && dz_res.tracks.len() < 3;
@@ -1560,6 +1583,7 @@ impl CatalogService {
                 };
                 let _ = svc.overlay_local_on_search_response(&mut it_resp).await;
                 merged_after_dz = merge_search_snapshots(&q, merged_after_dz, it_resp);
+                apply_affinity_tiebreaker(&q, &mut merged_after_dz, &affinity);
             }
 
             if !merged_after_dz.artists.is_empty()

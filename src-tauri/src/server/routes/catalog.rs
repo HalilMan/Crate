@@ -7,6 +7,7 @@ use crate::catalog::{
     CatalogSearchResponse, ExploreResponse, HomeRecommendationsResponse,
 };
 use crate::config::media_cache_dir;
+use crate::db::affinity::SearchAffinityResponse;
 use crate::db::provider_map::{
     delete_album_match_override, delete_artist_provider_override,
     upsert_album_match_override, upsert_artist_provider_mapping,
@@ -51,6 +52,12 @@ pub async fn search_catalog(
         .search_with_refresh(&query.q, query.refresh.unwrap_or(false))
         .await?;
     Ok(Json(res))
+}
+
+pub async fn get_search_affinity(
+    State(st): State<AppState>,
+) -> Json<SearchAffinityResponse> {
+    Json(st.catalog.get_search_affinity().await)
 }
 
 pub async fn search_catalog_stream(

@@ -26,6 +26,11 @@ export interface HighlightPart {
   matched: boolean;
 }
 
+export interface SearchAffinityInput {
+  artistScores?: Record<string, number> | null;
+  albumScores?: Record<string, number> | null;
+}
+
 export interface RankedArtist {
   kind: 'artist';
   item: CatalogArtistResult;
@@ -34,6 +39,7 @@ export interface RankedArtist {
   matchTier: MatchTier;
   popularityScore: number;
   ownedBoost: number;
+  affinityBoost?: number;
   originalIndex: number;
 }
 
@@ -45,6 +51,7 @@ export interface RankedAlbum {
   matchTier: MatchTier;
   popularityScore: number;
   ownedBoost: number;
+  affinityBoost?: number;
   isDerivative: boolean;
   originalIndex: number;
 }
@@ -57,6 +64,7 @@ export interface RankedTrack {
   matchTier: MatchTier;
   popularityScore: number;
   ownedBoost: number;
+  affinityBoost?: number;
   isDerivative: boolean;
   isClone: boolean;
   canonicalKey: string;
@@ -77,6 +85,7 @@ export interface RankedSearchResult {
 
 const RRF_K = 60;
 const CLONE_DURATION_TOLERANCE_MS = 2000;
+const MAX_AFFINITY_BOOST = 0.35;
 
 const DERIVATIVE_RULES: ReadonlyArray<{ key: string; queryRe: RegExp; targetRe: RegExp }> = [
   { key: 'slowed', queryRe: /\bslowed\b/i, targetRe: /\bslowed\b/i },
@@ -111,6 +120,75 @@ export function normalizeSearchText(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+function normalizeRustAffinityKey(raw: string): string {
+  return (raw ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\s\-_&]+/g, ' ')
+    .replace(/[^a-z0-9 ]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function lookupArtistAffinity(
+  artistName: string,
+  affinity?: SearchAffinityInput | null,
+): number {
+  const scores = affinity?.artistScores;
+  if (!scores) return 0;
+  const k1 = normalizeSearchText(artistName);
+  if (k1 && typeof scores[k1] === 'number' && Number.isFinite(scores[k1])) {
+    return Math.max(0, Math.min(1, scores[k1]!));
+  }
+  const k2 = normalizeRustAffinityKey(artistName);
+  if (k2 && k2 !== k1 && typeof scores[k2] === 'number' && Number.isFinite(scores[k2])) {
+    return Math.max(0, Math.min(1, scores[k2]!));
+  }
+  return 0;
+}
+
+function lookupAlbumAffinity(
+  artistName: string,
+  albumTitle: string | null | undefined,
+  affinity?: SearchAffinityInput | null,
+): number {
+  const scores = affinity?.albumScores;
+  if (!scores || !albumTitle) return 0;
+  const a1 = normalizeSearchText(artistName);
+  const al1 = normalizeSearchText(albumTitle);
+  if (a1 && al1) {
+    const v = scores[`${a1}::${al1}`];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      return Math.max(0, Math.min(1, v));
+    }
+  }
+  const a2 = normalizeRustAffinityKey(artistName);
+  const al2 = normalizeRustAffinityKey(albumTitle);
+  if (a2 && al2) {
+    const v = scores[`${a2}::${al2}`];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      return Math.max(0, Math.min(1, v));
+    }
+  }
+  return 0;
+}
+
+function computeBoundedAffinityBoost(
+  affinityScore: number,
+  matchTier: MatchTier,
+  lexicalStrength: number,
+  demoted: boolean,
+): number {
+  // Guardrail: affinity MUST ONLY apply when the candidate passes a genuine lexical match.
+  if (demoted || matchTier < 2 || affinityScore <= 0 || lexicalStrength <= 0) {
+    return 0;
+  }
+  const clampedAff = Math.max(0, Math.min(1, affinityScore));
+  const clampedLex = Math.max(0, Math.min(1, lexicalStrength));
+  return Math.min(MAX_AFFINITY_BOOST, clampedAff * clampedLex * MAX_AFFINITY_BOOST);
 }
 
 /**
@@ -408,11 +486,13 @@ export function rankAllSearchResults(input: {
   albums: CatalogAlbumResult[];
   tracks: CatalogTrackResult[];
   correctedQuery?: string | null;
+  affinity?: SearchAffinityInput | null;
 }): RankedSearchResult {
   const parsed = parseSearchQuery(input.query);
   const qNorm = parsed.normalizedQuery;
   const qTokens = parsed.tokens;
   const hasTextQuery = qNorm.length > 0;
+  const affinity = input.affinity ?? null;
 
   // --- 1. Artists ---
   const artistCandidates: RankedArtist[] = [];
@@ -427,7 +507,11 @@ export function rankAllSearchResults(input: {
     const pop = computePopularityPrior(item.nb_fan, originalIndex, input.artists.length, 20_000_000);
     // Relevance-gated local ownership boost (never rescues unrelated items)
     const ownedBoost = inLib && text.tier >= 2 ? 0.08 : inLib && text.tier === 1 ? 0.04 : 0;
-    const score = text.score + pop * 0.16 + ownedBoost;
+    const artistAff = lookupArtistAffinity(item.name, affinity);
+    const affinityBoost = hasTextQuery
+      ? computeBoundedAffinityBoost(artistAff, text.tier, text.score, false)
+      : Math.min(MAX_AFFINITY_BOOST, artistAff * 0.25);
+    const score = text.score + pop * 0.16 + ownedBoost + affinityBoost;
     artistCandidates.push({
       kind: 'artist',
       item,
@@ -436,6 +520,7 @@ export function rankAllSearchResults(input: {
       matchTier: text.tier,
       popularityScore: pop,
       ownedBoost,
+      affinityBoost,
       originalIndex,
     });
   });
@@ -475,8 +560,16 @@ export function rankAllSearchResults(input: {
     const ownedBoost = inLib && tier >= 2 ? 0.08 : inLib && tier === 1 ? 0.04 : 0;
     // Slight preference for full albums over singles when tied
     const formatBonus = (item.release_type ?? '').toLowerCase() === 'album' ? 0.025 : 0;
+    const albumAff = Math.max(
+      lookupArtistAffinity(item.artist_name, affinity),
+      lookupAlbumAffinity(item.artist_name, item.title, affinity),
+    );
+    const affinityBoost = hasTextQuery
+      ? computeBoundedAffinityBoost(albumAff, tier, baseTextScore, isDerivative)
+      : Math.min(MAX_AFFINITY_BOOST, albumAff * 0.25);
 
-    const score = baseTextScore + pop * 0.14 + ownedBoost + formatBonus - derivativePenalty;
+    const score =
+      baseTextScore + pop * 0.14 + ownedBoost + formatBonus + affinityBoost - derivativePenalty;
     albumCandidates.push({
       kind: 'album',
       item,
@@ -485,6 +578,7 @@ export function rankAllSearchResults(input: {
       matchTier: tier,
       popularityScore: pop,
       ownedBoost,
+      affinityBoost,
       isDerivative,
       originalIndex,
     });
@@ -554,11 +648,19 @@ export function rankAllSearchResults(input: {
         : 0;
     const isrcBonus = item.isrc ? 0.02 : 0;
     const spamArtistPenalty = artistHasSpamPunctuation(item.artist_name) ? 0.08 : 0;
+    const trackAff = Math.max(
+      lookupArtistAffinity(item.artist_name, affinity),
+      lookupAlbumAffinity(item.artist_name, item.album_title, affinity),
+    );
+    const affinityBoost = hasTextQuery
+      ? computeBoundedAffinityBoost(trackAff, tier, baseTextScore, isDerivative)
+      : Math.min(MAX_AFFINITY_BOOST, trackAff * 0.25);
 
     const score =
       baseTextScore +
       pop * 0.24 +
       ownedBoost +
+      affinityBoost +
       isrcBonus +
       requestedDerivativeBonus -
       derivativePenalty -
@@ -572,6 +674,7 @@ export function rankAllSearchResults(input: {
       matchTier: tier,
       popularityScore: pop,
       ownedBoost,
+      affinityBoost,
       isDerivative,
       isClone: false,
       canonicalKey: canonTitle || normalizeSearchText(item.title),
@@ -600,6 +703,9 @@ export function rankAllSearchResults(input: {
       const aArtistQuery = qNorm.length >= 2 && normalizeSearchText(a.item.artist_name).includes(qNorm);
       const bArtistQuery = qNorm.length >= 2 && normalizeSearchText(b.item.artist_name).includes(qNorm);
       if (aArtistQuery !== bArtistQuery) return aArtistQuery ? -1 : 1;
+      if (Math.abs((a.affinityBoost ?? 0) - (b.affinityBoost ?? 0)) > 0.05) {
+        return (b.affinityBoost ?? 0) - (a.affinityBoost ?? 0);
+      }
       const aRank = typeof a.item.rank === 'number' ? a.item.rank : 0;
       const bRank = typeof b.item.rank === 'number' ? b.item.rank : 0;
       if (aRank !== bRank) return bRank - aRank;
@@ -619,8 +725,9 @@ export function rankAllSearchResults(input: {
       const trArtistNorm = normalizeSearchText(tr.item.artist_name);
       const artistExplicitlyQueried =
         qNorm.length >= 2 && trArtistNorm.length > 0 && qNorm.includes(trArtistNorm);
+      const hasStrongListeningAffinity = (tr.affinityBoost ?? 0) >= 0.08;
 
-      if (!artistExplicitlyQueried && dur > 0) {
+      if (!artistExplicitlyQueried && !hasStrongListeningAffinity && dur > 0) {
         const cloneOf = keptCanonicals.find((winner) => {
           const wArtistNorm = normalizeSearchText(winner.item.artist_name);
           if (wArtistNorm === trArtistNorm) return false;
@@ -690,6 +797,9 @@ export function rankAllSearchResults(input: {
     // - Exact Artist query ("playboi carti") -> Artist wins
     // - Exact multi-track Album query ("in rainbows") -> Album wins
     // - Exact Song query ("laced max") -> Track wins (beats 1-track single of same name!)
+    const exactArtistQueryNorm =
+      artists[0] && artists[0].matchTier === 5 ? normalizeSearchText(artists[0].item.name) : null;
+
     const scoreCrossEntity = (c: TopResultCandidate): number => {
       let s = c.score + c.rrfScore * 4;
       if (c.kind === 'artist') {
@@ -702,9 +812,21 @@ export function rankAllSearchResults(input: {
         if (c.matchTier === 5 && !isSingleStub) s += 0.12;
         else if (c.matchTier === 5 && isSingleStub) s += 0.02;
         if (c.isDerivative) s -= 0.5;
+        if (
+          exactArtistQueryNorm &&
+          normalizeSearchText(c.item.artist_name) !== exactArtistQueryNorm
+        ) {
+          s -= c.affinityBoost ?? 0;
+        }
       } else if (c.kind === 'track') {
         if (c.matchTier === 5 && !c.isDerivative && !c.isClone) s += 0.09;
         if (c.isDerivative || c.isClone) s -= 0.6;
+        if (
+          exactArtistQueryNorm &&
+          normalizeSearchText(c.item.artist_name) !== exactArtistQueryNorm
+        ) {
+          s -= c.affinityBoost ?? 0;
+        }
       }
       return s;
     };

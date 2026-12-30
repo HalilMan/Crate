@@ -449,6 +449,22 @@ export interface SearchStreamChunk {
   elapsed_ms: number;
 }
 
+export interface TopAffinityArtist {
+  artist_key: string;
+  artist_name: string;
+  score: number;
+  last_played_at: number | null;
+  local_artist_id: number | null;
+}
+
+export interface SearchAffinityResponse {
+  active_source: 'noctis' | 'crate' | 'library' | string;
+  artist_scores: Record<string, number>;
+  album_scores: Record<string, number>;
+  top_artists: TopAffinityArtist[];
+  computed_at: number;
+}
+
 export interface CatalogAlbumDetail {
   album: CatalogAlbumResult;
   tracks: CatalogTrackResult[];

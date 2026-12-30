@@ -1,3 +1,4 @@
+pub mod affinity;
 pub mod local_search;
 pub mod provider_map;
 pub mod telemetry;
@@ -180,6 +181,11 @@ fn run_migrations(conn: &Connection) -> Result<()> {
             track_key TEXT PRIMARY KEY,
             legacy_play_count INTEGER NOT NULL DEFAULT 0,
             last_sync_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS noctis_favorite_artists (
+            artist_key TEXT PRIMARY KEY,
+            artist_name TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
         );
         DROP TRIGGER IF EXISTS trg_play_events_daily_artist_rollup;
         CREATE TRIGGER trg_play_events_daily_artist_rollup

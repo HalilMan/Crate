@@ -69,6 +69,14 @@ export function CommandPalette({
     enabled: commandPaletteOpen,
   });
 
+  const { data: searchAffinity } = useQuery({
+    queryKey: ['catalog', 'search-affinity'],
+    queryFn: () => api.getSearchAffinity(),
+    enabled: commandPaletteOpen,
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+  });
+
   const { data: slskd } = useQuery({
     queryKey: ['slskd'],
     queryFn: api.getSlskdStatus,
@@ -179,6 +187,12 @@ export function CommandPalette({
         owned_tracks: a.effective_owned_tracks,
       })),
       tracks: [],
+      affinity: searchAffinity
+        ? {
+            artistScores: searchAffinity.artist_scores,
+            albumScores: searchAffinity.album_scores,
+          }
+        : null,
     });
 
     const albumById = new Map(albums.map((a) => [String(a.id), a]));
@@ -494,6 +508,7 @@ export function CommandPalette({
     query,
     albums,
     artists,
+    searchAffinity,
     slskd?.paused_by_user,
     incognitoListening,
     studioTelemetry,

@@ -360,10 +360,37 @@ export function DigPage({
     staleTime: 1000 * 60 * 5,
     retry: false,
   });
+  const { data: searchAffinity } = useQuery({
+    queryKey: ['catalog', 'search-affinity'],
+    queryFn: () => api.getSearchAffinity(),
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+  });
   const quickDigItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; query: string; icon: string }> = [];
+    const seen = new Set<string>();
+    const pushUnique = (entry: { key: string; label: string; query: string; icon: string }) => {
+      const norm = entry.query.trim().toLowerCase();
+      if (!norm || seen.has(norm) || items.length >= 6) return;
+      seen.add(norm);
+      items.push(entry);
+    };
+
+    const topAffinity = searchAffinity?.top_artists ?? [];
+    if (searchAffinity?.active_source === 'noctis' && topAffinity.length > 0) {
+      for (const a of topAffinity.slice(0, 3)) {
+        pushUnique({
+          key: `affinity-${a.artist_key}`,
+          label: a.artist_name,
+          query: a.artist_name,
+          icon: 'graphic_eq',
+        });
+      }
+    }
+
     const dynamic = quickDig?.suggestions ?? [];
-    if (dynamic.length > 0) {
-      return dynamic.slice(0, 6).map((s) => ({
+    for (const s of dynamic) {
+      pushUnique({
         key: `${s.kind}-${s.query}`,
         label: s.title,
         query: s.query,
@@ -373,7 +400,21 @@ export function DigPage({
             : s.kind === 'time_of_day'
               ? 'schedule'
               : 'search',
-      }));
+      });
+    }
+
+    for (const a of topAffinity) {
+      if (items.length >= 6) break;
+      pushUnique({
+        key: `affinity-${a.artist_key}`,
+        label: a.artist_name,
+        query: a.artist_name,
+        icon: 'graphic_eq',
+      });
+    }
+
+    if (items.length > 0) {
+      return items;
     }
     return QUICK_DIG_SUGGESTIONS.map((term) => ({
       key: term,
@@ -381,7 +422,7 @@ export function DigPage({
       query: term,
       icon: 'search',
     }));
-  }, [quickDig]);
+  }, [quickDig, searchAffinity]);
 
   const radarReleases = radar?.releases ?? [];
   const topActiveArtists = useMemo(
@@ -609,8 +650,14 @@ export function DigPage({
       albums: catalogData.albums,
       tracks: catalogData.tracks,
       correctedQuery: catalogData.corrected_query,
+      affinity: searchAffinity
+        ? {
+            artistScores: searchAffinity.artist_scores,
+            albumScores: searchAffinity.album_scores,
+          }
+        : null,
     });
-  }, [catalogData, input]);
+  }, [catalogData, input, searchAffinity]);
 
   // CLS / Top Result stabilization: keep current Top Result if user hovers/interacts or new chunk isn't strictly better
   useEffect(() => {

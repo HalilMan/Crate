@@ -26,6 +26,9 @@ pub async fn record_play_event(
         .db
         .run(move |conn| db_record_play_event_detailed(conn, &body, now))
         .await?;
+    if outcome.id.is_some() {
+        st.catalog.invalidate_affinity();
+    }
     if outcome.is_new_play {
         note_new_play_and_maybe_refresh(&st);
     }

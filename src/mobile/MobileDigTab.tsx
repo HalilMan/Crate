@@ -540,10 +540,38 @@ export function MobileDigTab({
     staleTime: 1000 * 60 * 5,
     retry: false,
   });
+  const { data: searchAffinity } = useQuery({
+    queryKey: ['catalog', 'search-affinity'],
+    queryFn: () => api.getSearchAffinity(),
+    enabled: isOnline,
+    staleTime: 1000 * 60 * 5,
+    retry: false,
+  });
   const quickDigItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; query: string; icon: string }> = [];
+    const seen = new Set<string>();
+    const pushUnique = (entry: { key: string; label: string; query: string; icon: string }) => {
+      const norm = entry.query.trim().toLowerCase();
+      if (!norm || seen.has(norm) || items.length >= 6) return;
+      seen.add(norm);
+      items.push(entry);
+    };
+
+    const topAffinity = searchAffinity?.top_artists ?? [];
+    if (searchAffinity?.active_source === 'noctis' && topAffinity.length > 0) {
+      for (const a of topAffinity.slice(0, 3)) {
+        pushUnique({
+          key: `affinity-${a.artist_key}`,
+          label: a.artist_name,
+          query: a.artist_name,
+          icon: 'graphic_eq',
+        });
+      }
+    }
+
     const dynamic = quickDig?.suggestions ?? [];
-    if (dynamic.length > 0) {
-      return dynamic.slice(0, 6).map((s) => ({
+    for (const s of dynamic) {
+      pushUnique({
         key: `${s.kind}-${s.query}`,
         label: s.title,
         query: s.query,
@@ -553,7 +581,21 @@ export function MobileDigTab({
             : s.kind === 'time_of_day'
               ? 'schedule'
               : 'search',
-      }));
+      });
+    }
+
+    for (const a of topAffinity) {
+      if (items.length >= 6) break;
+      pushUnique({
+        key: `affinity-${a.artist_key}`,
+        label: a.artist_name,
+        query: a.artist_name,
+        icon: 'graphic_eq',
+      });
+    }
+
+    if (items.length > 0) {
+      return items;
     }
     return QUICK_DIG_SUGGESTIONS.map((term) => ({
       key: term,
@@ -561,7 +603,7 @@ export function MobileDigTab({
       query: term,
       icon: 'search',
     }));
-  }, [quickDig]);
+  }, [quickDig, searchAffinity]);
 
   const topActiveArtists = useMemo(
     () =>
@@ -781,8 +823,14 @@ export function MobileDigTab({
       albums: data.albums,
       tracks: data.tracks,
       correctedQuery: data.corrected_query,
+      affinity: searchAffinity
+        ? {
+            artistScores: searchAffinity.artist_scores,
+            albumScores: searchAffinity.album_scores,
+          }
+        : null,
     });
-  }, [data, input]);
+  }, [data, input, searchAffinity]);
 
   useEffect(() => {
     const incoming = rankedCatalog?.topResult ?? null;
