@@ -48,7 +48,7 @@ export interface UnifiedAlbumGroupProps {
   /** Optional click handler on the album title (e.g. open Album detail) without toggling expand */
   onTitleClick?: () => void;
   titleTooltip?: string;
-  subtitle: string;
+  subtitle: ReactNode;
   coverUrl?: string | null;
   /** Optional explicit ambient RGB triplet (e.g. '124, 92, 230') for vector/sample covers */
   ambientRgb?: string;

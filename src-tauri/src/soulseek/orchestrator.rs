@@ -533,7 +533,7 @@ pub fn evaluate_swap_matrix(
         if dr_b + DR_REGRESSION_EPSILON < dr_a {
             return SwapDecision::Reject {
                 reason: format!(
-                    "Swap rejected: incoming master is more compressed (DR {:.1} vs existing DR {:.1}) — preserving higher dynamic range",
+                    "Swap rejected: incoming master is more compressed (DR {:.1} vs existing DR {:.1}), preserving higher dynamic range",
                     dr_b, dr_a
                 ),
                 is_fake_strike: false,
@@ -688,7 +688,7 @@ pub async fn recover_orphaned_jobs_on_startup(
                  SET status = 'failed',
                      progress = 0.0,
                      speed_bps = 0,
-                     error_msg = 'Interrupted during import — click Retry',
+                     error_msg = 'Interrupted during import, click Retry',
                      updated_at = ?1
                  WHERE status IN ('verifying', 'importing')",
                 params![now],
@@ -2114,7 +2114,7 @@ async fn process_single_job(
             0,
             None,
             None,
-            Some("No matching Soulseek peers found — try Pick Source with a shorter query"),
+            Some("No matching Soulseek peers found, try Pick Source with a shorter query"),
         )
         .await;
         return Ok(());
@@ -2134,7 +2134,7 @@ async fn process_single_job(
                 0,
                 None,
                 None,
-                Some("No verified artist match found — use Pick Source to inspect candidates"),
+                Some("No verified artist match found, use Pick Source to inspect candidates"),
             )
             .await;
             return Ok(());
@@ -2850,12 +2850,12 @@ async fn postprocess_downloaded_file(
                     0,
                     Some(&cand.username),
                     Some(&cand.filename),
-                    Some("19.8 kHz cutoff (no MD5) — verifying against a 2nd peer"),
+                    Some("19.8 kHz cutoff (no MD5), verifying against a 2nd peer"),
                 )
                 .await;
                 return Ok(PostProcessOutcome::RetryCandidate {
                     scope: TransferFailureScope::SingleTrack,
-                    reason: "19.8 kHz cutoff — checking 2nd peer".to_string(),
+                    reason: "19.8 kHz cutoff, checking 2nd peer".to_string(),
                 });
             }
             if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
@@ -3206,9 +3206,9 @@ async fn execute_job_with_candidates(
             None,
             None,
             Some(if job.replace_local_track_id.is_some() {
-                "No lossless upgrade candidate found — use Pick Source"
+                "No lossless upgrade candidate found, use Pick Source"
             } else {
-                "No verified artist match found — use Pick Source to inspect candidates"
+                "No verified artist match found, use Pick Source to inspect candidates"
             }),
         )
         .await;
@@ -3282,7 +3282,7 @@ async fn execute_job_with_candidates(
                         0,
                         Some(&cand.username),
                         Some(&cand.filename),
-                        Some("Soulseek engine busy (429) — retrying shortly"),
+                        Some("Soulseek engine busy (429), retrying shortly"),
                     )
                     .await;
                     return Ok(None);
@@ -3715,7 +3715,7 @@ mod tests {
         let base_report = || ForensicsReport {
             verdict: VerdictKind::Suspect,
             reason: Some(
-                "SUSPECT_19_8KHZ_CUTOFF: Sharp ~19.8kHz cutoff (possible 320k transcode or lossy-beat master — review or approve)"
+                "SUSPECT_19_8KHZ_CUTOFF: Sharp ~19.8kHz cutoff (possible 320k transcode or lossy-beat master, review or approve)"
                     .to_string(),
             ),
             codec: "flac".to_string(),

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { HomeHeroCard } from '../components/HomeHeroCard';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -16,7 +16,6 @@ import type {
   ForensicsReport,
   HomeRecommendationItem,
   MissingAlbumGroup,
-  RadarRelease,
 } from '../api/types';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import {
@@ -67,8 +66,8 @@ export function MobileDeskTab({
 }: {
   scrollRef?: RefObject<HTMLElement | null>;
   onSwitchTab: (
-    tab: 'desk' | 'dig' | 'shelf' | 'deck',
-    shelfSub?: 'albums' | 'artists' | 'wanted' | 'lab',
+    tab: 'desk' | 'dig' | 'shelf' | 'studio' | 'deck',
+    sub?: 'albums' | 'artists' | 'songs' | 'wanted' | 'lab',
   ) => void;
   onOpenExplore?: () => void;
   onOpenLocalAlbum: (id: number, seed?: AlbumDetailSeed) => void;
@@ -100,7 +99,6 @@ export function MobileDeskTab({
   const flushToPc = useOfflineQueueStore((s) => s.flushToPc);
   const androidUpdate = useUpdaterStore((s) => s.androidUpdate);
 
-  const [grabbingRadarId, setGrabbingRadarId] = useState<string | null>(null);
   const [grabbingRecId, setGrabbingRecId] = useState<string | null>(null);
   const [refreshingRecs, setRefreshingRecs] = useState(false);
   const [finishMode, setFinishMode] = useState<'incomplete' | 'discographies'>('incomplete');
@@ -150,7 +148,6 @@ export function MobileDeskTab({
       onOpenExplore?.();
     },
   });
-  const dropsRail = useElasticRail();
 
   const enqueueMut = useEnqueueDownloads();
 
@@ -179,7 +176,7 @@ export function MobileDeskTab({
     enabled: isOnline,
   });
 
-  const { data: radar, isLoading: radarLoading, refetch: refetchRadar } = useQuery({
+  const { data: radar, refetch: refetchRadar } = useQuery({
     queryKey: ['radar', 'new-drops'],
     queryFn: api.getRadarDrops,
     enabled: isOnline,
@@ -226,15 +223,6 @@ export function MobileDeskTab({
     retry: false,
   });
 
-  const refreshRadarMut = useMutation({
-    mutationFn: api.refreshRadarDrops,
-    onSuccess: (res) => qc.setQueryData(['radar', 'new-drops'], res),
-  });
-  const dismissRadarMut = useMutation({
-    mutationFn: api.dismissRadarDrop,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['radar', 'new-drops'] }),
-  });
-
   const ptr = usePullToRefresh(scrollRef, async () => {
     setRotationSeed((n) => {
       const next = n + 1;
@@ -275,7 +263,7 @@ export function MobileDeskTab({
             : `${fresh.length} New Followed Drops`,
           fresh.length === 1
             ? `${lead.title} (${lead.release_type.toUpperCase()})`
-            : `${lead.artist_name} — ${lead.title} & more`,
+            : `${lead.artist_name}: ${lead.title} & more`,
         );
         for (const r of fresh) seen.add(r.id);
         localStorage.setItem(RADAR_NOTIFIED_KEY, JSON.stringify([...seen].slice(-200)));
@@ -321,45 +309,6 @@ export function MobileDeskTab({
       toastTitle: `Grabbing ${g.tracks.length} tracks`,
       toastSubtitle: g.album_title,
     });
-  };
-
-  const grabRadarDrop = async (rel: RadarRelease) => {
-    if (grabbingRadarId === rel.id) return;
-    setGrabbingRadarId(rel.id);
-    try {
-      const detail = await api.getCatalogAlbum(rel.provider, rel.id);
-      const missingTracks = detail.tracks.filter((t) => !t.local_track_id);
-      const targets = missingTracks.length > 0 ? missingTracks : detail.tracks;
-      if (!targets.length) {
-        pushToast({ title: 'No tracks found for this release', tone: 'error' });
-        return;
-      }
-      hapticMedium();
-      enqueueMut.mutate({
-        items: targets.map((t) => ({
-          target_artist: t.artist_name || rel.artist_name,
-          target_album: detail.album.title,
-          target_track: t.title,
-          target_track_number: t.track_number,
-          target_disc_number: t.disc_number,
-          target_duration_ms: t.duration_ms,
-          target_isrc: t.isrc,
-          catalog_album_id: detail.album.id,
-          catalog_track_id: t.id,
-          cover_url: detail.album.cover_url ?? rel.cover_url,
-        })),
-        toastTitle: `Grabbing ${targets.length} tracks`,
-        toastSubtitle: `${rel.artist_name} · ${rel.title}`,
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Could not grab release',
-        subtitle: (err as Error).message || 'Network or catalog error',
-        tone: 'error',
-      });
-    } finally {
-      setGrabbingRadarId(null);
-    }
   };
 
   const grabRecommendation = async (item: HomeRecommendationItem) => {
@@ -739,7 +688,7 @@ export function MobileDeskTab({
               {offlineItems.length} Queued Offline
             </p>
             <p className="pd-body-sm truncate text-[var(--pd-ink-1)]">
-              {isOnline ? 'PC awake — ready to sync.' : 'Will auto-enqueue when PC wakes.'}
+              {isOnline ? 'PC awake, ready to sync.' : 'Will auto-enqueue when PC wakes.'}
             </p>
           </div>
           {isOnline ? (
@@ -777,7 +726,7 @@ export function MobileDeskTab({
             </span>
           </div>
           <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-            {activeJobs[0].target_track} — {activeJobs[0].target_artist}
+            {activeJobs[0].target_track} · {activeJobs[0].target_artist}
           </p>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
             <div
@@ -834,7 +783,7 @@ export function MobileDeskTab({
                         highlightsUserInteractedRef.current = true;
                       }}
                       style={{ ...highlightsRail.railStyle, overflowAnchor: 'none' }}
-                      className="pd-scrollbar-none -mx-4 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 pb-1"
+                      className="pd-scrollbar-none -mx-4 -my-3 flex snap-x snap-mandatory scroll-pl-4 scroll-pr-4 gap-3 overflow-x-auto px-4 py-3"
                     >
                       {heroCards.map((card) => {
                         const actionGroup = card.actionable
@@ -1100,18 +1049,26 @@ export function MobileDeskTab({
                           return (
                             <div
                               key={`${item.provider}-${item.id}`}
-                              className="relative w-[144px] shrink-0"
+                              style={{
+                                borderRadius: 'var(--r-lg)',
+                                backgroundColor: 'var(--pd-surface-1)',
+                                border: '1px solid var(--pd-hairline)',
+                              }}
+                              className="flex w-[156px] shrink-0 flex-col justify-between gap-2.5 p-2"
                             >
                               <button
                                 type="button"
                                 onClick={() => onOpenCatalogAlbum(item.provider, item.id)}
-                                className="pd-press block w-full text-left"
+                                className="pd-press flex min-w-0 flex-col text-left"
                               >
-                                <div className="relative aspect-square w-full overflow-hidden rounded-[12px]">
+                                <div
+                                  style={{ borderRadius: 'var(--r-sm)' }}
+                                  className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+                                >
                                   <CoverImage
                                     src={item.cover_url}
                                     alt={item.title}
-                                    radius="md"
+                                    radius="sm"
                                     className="h-full w-full"
                                   />
                                   {isAlbumOwned(item) && <OwnedCoverBadge />}
@@ -1128,14 +1085,14 @@ export function MobileDeskTab({
                                   </p>
                                 )}
                               </button>
-                              <button
-                                type="button"
-                                aria-label={
-                                  isQueued
-                                    ? `View active download for ${item.title}`
-                                    : `Grab ${item.title}`
-                                }
+                              <Button
+                                size="md"
+                                variant={isQueued ? 'primary' : 'secondary'}
+                                fullWidth
+                                icon={isQueued ? 'downloading' : 'download'}
+                                loading={isBusy}
                                 disabled={isBusy}
+                                className="min-h-[44px]"
                                 onClick={() => {
                                   if (isQueued) {
                                     onSwitchTab('deck');
@@ -1143,28 +1100,9 @@ export function MobileDeskTab({
                                     void grabRecommendation(item);
                                   }
                                 }}
-                                className="pd-press absolute right-1 top-[96px] z-10 flex h-11 w-11 items-end justify-end p-1"
                               >
-                                <span
-                                  className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-xs ring-1 ring-white/15 ${
-                                    isQueued
-                                      ? 'bg-[var(--pd-accent)] text-[var(--pd-accent-ink)]'
-                                      : 'bg-black/70 text-white'
-                                  }`}
-                                >
-                                  <Icon
-                                    name={
-                                      isBusy
-                                        ? 'progress_activity'
-                                        : isQueued
-                                          ? 'downloading'
-                                          : 'download'
-                                    }
-                                    size={19}
-                                    className={isBusy ? 'animate-spin' : ''}
-                                  />
-                                </span>
-                              </button>
+                                {isQueued ? 'Hunting...' : 'Grab'}
+                              </Button>
                             </div>
                           );
                         })}
@@ -1187,23 +1125,29 @@ export function MobileDeskTab({
                       : finishMode;
                 return (
                   <section key="finish" className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
+                    <div className="flex min-h-[44px] items-center justify-between gap-2">
+                      <h2 className="pd-heading-sm min-w-0 truncate text-[var(--pd-ink-1)]">
                         {activeFinishMode === 'discographies'
                           ? 'Complete Your Discographies'
                           : 'Finish These Records'}
                       </h2>
-                      {activeFinishMode === 'incomplete' && (
-                        <Button
-                          variant="ghost"
-                          size="md"
-                          iconRight="arrow_forward"
-                          className="-mr-2 min-h-[44px]"
-                          onClick={() => onSwitchTab('shelf', 'wanted')}
-                        >
-                          All
-                        </Button>
-                      )}
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        iconRight="arrow_forward"
+                        className="-mr-2 min-h-[44px] shrink-0"
+                        onClick={() => {
+                          if (activeFinishMode === 'incomplete') {
+                            onSwitchTab('studio', 'wanted');
+                          } else if (onOpenExplore) {
+                            onOpenExplore();
+                          } else {
+                            onSwitchTab('dig');
+                          }
+                        }}
+                      >
+                        See all
+                      </Button>
                     </div>
 
                     {incompleteGroups.length > 0 && discographyGaps.length > 0 && (
@@ -1361,131 +1305,8 @@ export function MobileDeskTab({
               }
 
               if (sectionId === 'drops') {
-                if (!isOnline) return null;
-                const dropItems = radar?.releases ?? [];
-                return (
-                  <section key="drops" className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Icon name="podcasts" size={20} className="text-[var(--pd-accent)]" />
-                        <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
-                          {dropItems.length > 0 ? `New Drops (${dropItems.length})` : 'New Drops'}
-                        </h2>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="md"
-                        icon="refresh"
-                        className="min-h-[44px]"
-                        loading={refreshRadarMut.isPending}
-                        onClick={() => refreshRadarMut.mutate()}
-                      >
-                        Refresh
-                      </Button>
-                    </div>
-                    {radarLoading && dropItems.length === 0 ? (
-                      <div className="-mx-4 flex gap-3 overflow-hidden px-4 pb-1">
-                        {Array.from({ length: 3 }).map((_, i) => (
-                          <div key={i} className="w-[144px] shrink-0 space-y-2">
-                            <Skeleton className="aspect-square w-full" radius="md" />
-                            <Skeleton className="h-3.5 w-3/4" radius="sm" />
-                          </div>
-                        ))}
-                      </div>
-                    ) : dropItems.length === 0 ? (
-                      <Card radius="xl" padding="md" className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
-                            {(radar?.followed_artists ?? 0) > 0
-                              ? 'All caught up on new drops'
-                              : 'No recent drops found yet'}
-                          </p>
-                          <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                            Follow artists to catch new releases here.
-                          </p>
-                        </div>
-                        <Button
-                          variant="secondary"
-                          size="md"
-                          icon="refresh"
-                          className="min-h-[44px] shrink-0"
-                          loading={refreshRadarMut.isPending}
-                          onClick={() => refreshRadarMut.mutate()}
-                        >
-                          Check
-                        </Button>
-                      </Card>
-                    ) : (
-                      <div
-                        ref={dropsRail.railRef}
-                        {...dropsRail.railHandlers}
-                        style={dropsRail.railStyle}
-                        className="pd-scrollbar-none -mx-4 flex scroll-pl-4 gap-3 overflow-x-auto px-4 pb-1"
-                      >
-                        {dropItems.map((rel) => (
-                          <div
-                            key={`${rel.provider}-${rel.id}`}
-                            className="relative w-[144px] shrink-0"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => dismissRadarMut.mutate(rel.id)}
-                              aria-label={`Dismiss ${rel.title}`}
-                              className="absolute right-0 top-0 z-10 flex h-11 w-11 items-start justify-end p-1.5"
-                            >
-                              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white">
-                                <Icon name="close" size={16} />
-                              </span>
-                            </button>
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                                className="pd-press block w-full text-left"
-                              >
-                                <div className="relative aspect-square">
-                                  <CoverImage
-                                    src={rel.cover_url}
-                                    alt={rel.title}
-                                    radius="md"
-                                    className="h-full w-full"
-                                  />
-                                </div>
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Grab ${rel.title}`}
-                                disabled={grabbingRadarId === rel.id}
-                                onClick={() => void grabRadarDrop(rel)}
-                                className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-                              >
-                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs ring-1 ring-white/15">
-                                  <Icon
-                                    name={grabbingRadarId === rel.id ? 'progress_activity' : 'download'}
-                                    size={19}
-                                    className={grabbingRadarId === rel.id ? 'animate-spin' : ''}
-                                  />
-                                </span>
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => onOpenCatalogAlbum(rel.provider, rel.id)}
-                              className="mt-1 flex min-h-[44px] w-full flex-col justify-center text-left"
-                            >
-                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                {rel.title}
-                              </p>
-                              <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                                {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                              </p>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                );
+                // New Drops now lives in the Mobile Home top-bar Notifications Bell inbox (and Highlights hero rail)
+                return null;
               }
 
               if (sectionId === 'imports') {

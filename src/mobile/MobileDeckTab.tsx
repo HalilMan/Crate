@@ -801,7 +801,7 @@ export function MobileDeckTab({
   };
 
   return (
-    <div {...ptr.handlers} className="space-y-6">
+    <div {...ptr.handlers} className="space-y-3">
       {ptr.pullDist > 16 && (
         <div className="pd-caption flex items-center justify-center gap-1.5 py-1 text-[var(--pd-ink-2)]">
           <Icon
@@ -888,7 +888,7 @@ export function MobileDeckTab({
             size="lg"
             value={search}
             onValueChange={setSearch}
-            placeholder={studioTelemetry ? 'Filter track or peer…' : 'Filter tracks or albums…'}
+            placeholder={studioTelemetry ? 'Filter track or peer' : 'Filter tracks or albums'}
             wrapperClassName="min-w-0 flex-1"
           />
           <div

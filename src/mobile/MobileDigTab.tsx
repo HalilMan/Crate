@@ -44,6 +44,7 @@ import {
   Card,
   CoverImage,
   EmptyState,
+  HorizontalRail,
   Icon,
   IconButton,
   Input,
@@ -519,13 +520,6 @@ export function MobileDigTab({
     saveRecentSearches([]);
   };
 
-  const { data: radar } = useQuery({
-    queryKey: ['radar', 'new-drops'],
-    queryFn: api.getRadarDrops,
-    enabled: isOnline,
-    staleTime: 1000 * 60 * 5,
-  });
-
   const { data: localArtists = [] } = useQuery({
     queryKey: ['library', 'artists', 'all'],
     queryFn: () => api.getArtists(),
@@ -612,7 +606,6 @@ export function MobileDigTab({
         .slice(0, 6),
     [localArtists],
   );
-  const radarReleases = radar?.releases ?? [];
 
   const isOffline = pcStatus === 'offline';
   const catalogStream = useStreamingCatalogSearch({
@@ -1037,15 +1030,19 @@ export function MobileDigTab({
               setInput(v);
               if (!v) setSubmitted('');
             }}
-            placeholder={
-              effectiveMode === 'peers'
-                ? 'Direct Soulseek file query…'
-                : 'Artist, album, track, or URL…'
-            }
+            placeholder="Search"
             wrapperClassName="min-w-0 flex-1"
           />
-          <Button type="submit" variant="primary" size="lg" className="shrink-0">
-            Go
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            icon="content_paste"
+            onClick={() => void handlePasteLink()}
+            style={{ paddingLeft: '14px', paddingRight: '14px' }}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Paste link
           </Button>
         </div>
 
@@ -1266,147 +1263,78 @@ export function MobileDigTab({
       {effectiveMode === 'catalog' && activeQueryTrimmed.length < 2 && !catalogStream.isStreaming && (
         <div className="space-y-6">
           {recentSearches.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            <section className="space-y-2.5">
+              <div className="flex min-h-[44px] items-center justify-between gap-2">
                 <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Searches</h3>
-                <Button size="lg" variant="ghost" onClick={clearRecentSearches}>
+                <Button
+                  size="md"
+                  variant="ghost"
+                  onClick={clearRecentSearches}
+                  className="-mr-3 min-h-[44px] shrink-0"
+                >
                   Clear
                 </Button>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <HorizontalRail
+                itemCount={recentSearches.length}
+                showArrows={false}
+                gapClassName="gap-2"
+                className="flex-nowrap items-center"
+              >
                 {recentSearches.map((term) => (
                   <button
                     key={term}
                     type="button"
                     onClick={() => runSearchTerm(term, 'catalog')}
-                    style={{
-                      borderRadius: 'var(--r-pill)',
-                      color: 'var(--pd-ink-1)',
-                    }}
-                    className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-4 transition-colors active:bg-[var(--pd-surface-3)]"
+                    className="pd-press inline-flex min-h-[44px] shrink-0 items-center py-1"
                   >
-                    <Icon name="history" size={16} className="text-[var(--pd-ink-3)]" />
-                    <span>{term}</span>
+                    <span
+                      style={{
+                        borderRadius: 'var(--r-pill)',
+                        color: 'var(--pd-ink-1)',
+                      }}
+                      className="pd-body-sm inline-flex h-9 items-center gap-1.5 whitespace-nowrap bg-[var(--pd-surface-2)] px-3.5 transition-colors active:bg-[var(--pd-surface-3)]"
+                    >
+                      <Icon name="history" size={16} className="text-[var(--pd-ink-3)]" />
+                      <span>{term}</span>
+                    </span>
                   </button>
                 ))}
-              </div>
+              </HorizontalRail>
             </section>
           )}
 
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <section className="space-y-2.5">
+            <div className="flex min-h-[36px] items-center justify-between gap-2">
               <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">Quick Dig</h3>
-              {quickDig?.suggestions?.length ? (
-                <span className="pd-caption text-[var(--pd-ink-3)]">{quickDig.vibe_label}</span>
-              ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <HorizontalRail
+              itemCount={quickDigItems.length}
+              showArrows={false}
+              gapClassName="gap-2"
+              className="flex-nowrap items-center"
+            >
               {quickDigItems.map((item) => (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => runSearchTerm(item.query, 'catalog')}
-                  style={{
-                    borderRadius: 'var(--r-pill)',
-                    color: 'var(--pd-ink-1)',
-                  }}
-                  className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 bg-[var(--pd-surface-2)] px-4 transition-colors active:bg-[var(--pd-surface-3)]"
+                  className="pd-press inline-flex min-h-[44px] shrink-0 items-center py-1"
                 >
-                  <Icon name={item.icon} size={16} className="text-[var(--pd-accent)]" />
-                  <span>{item.label}</span>
+                  <span
+                    style={{
+                      borderRadius: 'var(--r-pill)',
+                      color: 'var(--pd-ink-1)',
+                    }}
+                    className="pd-body-sm inline-flex h-9 items-center gap-1.5 whitespace-nowrap bg-[var(--pd-surface-2)] px-3.5 transition-colors active:bg-[var(--pd-surface-3)]"
+                  >
+                    <Icon name={item.icon} size={16} className="text-[var(--pd-accent)]" />
+                    <span>{item.label}</span>
+                  </span>
                 </button>
               ))}
-              {typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText) && (
-                <button
-                  type="button"
-                  onClick={() => void handlePasteLink()}
-                  style={{
-                    borderRadius: 'var(--r-pill)',
-                    color: 'var(--pd-accent)',
-                    backgroundColor: 'var(--pd-accent-soft)',
-                  }}
-                  className="pd-press pd-body-sm inline-flex min-h-[44px] items-center gap-1.5 px-4 font-medium"
-                >
-                  <Icon name="content_paste" size={16} />
-                  <span>Paste link</span>
-                </button>
-              )}
-            </div>
+            </HorizontalRail>
           </section>
-
-          {isOnline && radarReleases.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">New Drops</h3>
-                <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">
-                  {radarReleases.length}
-                </span>
-              </div>
-              <div className={digLayout === 'list' ? 'divide-y divide-[var(--pd-hairline)]' : 'grid grid-cols-2 gap-x-3 gap-y-4'}>
-                {radarReleases.slice(0, 6).map((rel) =>
-                  digLayout === 'list' ? (
-                    <button
-                      key={`${rel.provider}-${rel.id}`}
-                      type="button"
-                      onClick={() =>
-                        onOpenCatalogAlbum(rel.provider, rel.id, null, {
-                          title: rel.title,
-                          artistName: rel.artist_name,
-                          coverUrl: rel.cover_url,
-                          year: rel.release_date ? rel.release_date.slice(0, 4) : null,
-                        })
-                      }
-                      className="pd-press flex min-h-[58px] w-full items-center gap-3 py-2 text-left"
-                    >
-                      <CoverImage
-                        src={rel.cover_url}
-                        alt={rel.title}
-                        radius="sm"
-                        className="h-11 w-11 shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                          {rel.title}
-                        </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                        </p>
-                      </div>
-                    </button>
-                  ) : (
-                    <button
-                      key={`${rel.provider}-${rel.id}`}
-                      type="button"
-                      onClick={() =>
-                        onOpenCatalogAlbum(rel.provider, rel.id, null, {
-                          title: rel.title,
-                          artistName: rel.artist_name,
-                          coverUrl: rel.cover_url,
-                          year: rel.release_date ? rel.release_date.slice(0, 4) : null,
-                        })
-                      }
-                      className="pd-press min-w-0 text-left"
-                    >
-                      <div className="relative aspect-square w-full">
-                        <CoverImage
-                          src={rel.cover_url}
-                          alt={rel.title}
-                          radius="md"
-                          className="aspect-square w-full"
-                        />
-                      </div>
-                      <p className="pd-body-sm mt-2 truncate font-medium text-[var(--pd-ink-1)]">
-                        {rel.title}
-                      </p>
-                      <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                        {rel.artist_name} · {rel.days_ago === 0 ? 'Today' : `${rel.days_ago}d ago`}
-                      </p>
-                    </button>
-                  ),
-                )}
-              </div>
-            </section>
-          )}
 
           {isOnline && topActiveArtists.length > 0 && (
             <section className="space-y-3">
@@ -1494,7 +1422,6 @@ export function MobileDigTab({
           )}
 
           {recentSearches.length === 0 &&
-            radarReleases.length === 0 &&
             topActiveArtists.length === 0 && (
               <EmptyState
                 icon="search"

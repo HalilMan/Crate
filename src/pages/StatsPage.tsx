@@ -28,6 +28,7 @@ import {
   EmptyState,
   HorizontalRail,
   Icon,
+  IconButton,
   Segmented,
   Skeleton,
 } from '../ui';
@@ -729,69 +730,93 @@ export function StatsPage({
             aria-label="Stats time range"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size={controlSize}
-            icon="sell"
-            onClick={() => setGenreModalOpen(true)}
+          <div
+            className={
+              isMobile
+                ? 'flex w-full min-w-0 items-center gap-2'
+                : 'flex flex-wrap items-center gap-2'
+            }
           >
-            Genres
-          </Button>
-
-          <div ref={exportMenuRef} className="relative">
-            <Button
-              variant="secondary"
-              size={controlSize}
-              icon="download"
-              loading={exportingFormat !== null}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-              onClick={() => setExportMenuOpen((v) => !v)}
-            >
-              Export
-            </Button>
-
-            {exportMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Export listening history"
-                style={{ borderRadius: 'var(--r-lg)' }}
-                className="pd-glass pd-pop-in absolute right-0 top-[calc(100%+6px)] z-50 min-w-[210px] p-2"
+            {isMobile ? (
+              <IconButton
+                variant="secondary"
+                size="lg"
+                pill
+                icon="sell"
+                label="Genres"
+                onClick={() => setGenreModalOpen(true)}
+                className="shrink-0"
+              />
+            ) : (
+              <Button
+                variant="secondary"
+                size={controlSize}
+                icon="sell"
+                onClick={() => setGenreModalOpen(true)}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleExport('listenbrainz_json')}
-                  style={{ borderRadius: 'var(--r-sm)' }}
-                  className="pd-press flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[13px] font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
-                >
-                  <Icon name="data_object" size={18} className="text-[var(--pd-accent)]" />
-                  <span>ListenBrainz JSON</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleExport('csv')}
-                  style={{ borderRadius: 'var(--r-sm)' }}
-                  className="pd-press flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[13px] font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
-                >
-                  <Icon name="table_chart" size={18} className="text-[var(--pd-ink-2)]" />
-                  <span>CSV Spreadsheet</span>
-                </button>
-              </div>
+                Genres
+              </Button>
             )}
-          </div>
 
-          <Button
-            variant="primary"
-            size={controlSize}
-            icon="auto_awesome"
-            disabled={!stats}
-            onClick={() => setWrappedOpen(true)}
-          >
-            Wrapped
-          </Button>
+            <div ref={exportMenuRef} className={isMobile ? 'relative min-w-0 flex-1' : 'relative'}>
+              <Button
+                variant="secondary"
+                size={controlSize}
+                icon="download"
+                fullWidth={isMobile}
+                loading={exportingFormat !== null}
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                style={isMobile ? { paddingLeft: '12px', paddingRight: '12px' } : undefined}
+                className={isMobile ? 'whitespace-nowrap' : undefined}
+                onClick={() => setExportMenuOpen((v) => !v)}
+              >
+                Export
+              </Button>
+
+              {exportMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Export listening history"
+                  style={{ borderRadius: 'var(--r-lg)' }}
+                  className="pd-glass pd-pop-in absolute right-0 top-[calc(100%+6px)] z-50 min-w-[210px] p-2"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleExport('listenbrainz_json')}
+                    style={{ borderRadius: 'var(--r-sm)' }}
+                    className="pd-press flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[13px] font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
+                  >
+                    <Icon name="data_object" size={18} className="text-[var(--pd-accent)]" />
+                    <span>ListenBrainz JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleExport('csv')}
+                    style={{ borderRadius: 'var(--r-sm)' }}
+                    className="pd-press flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-2.5 text-left text-[13px] font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
+                  >
+                    <Icon name="table_chart" size={18} className="text-[var(--pd-ink-2)]" />
+                    <span>CSV Spreadsheet</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <Button
+              variant="primary"
+              size={controlSize}
+              icon="auto_awesome"
+              fullWidth={isMobile}
+              disabled={!stats}
+              style={isMobile ? { paddingLeft: '12px', paddingRight: '12px' } : undefined}
+              className={isMobile ? 'min-w-0 flex-1 whitespace-nowrap' : undefined}
+              onClick={() => setWrappedOpen(true)}
+            >
+              Wrapped
+            </Button>
           </div>
         </div>
       </header>
@@ -833,35 +858,62 @@ export function StatsPage({
           {/* 1. Hero Metrics Row */}
           <section
             aria-label="Key listening and collector metrics"
+            data-testid="stats-kpi-grid"
             className={
               isMobile
-                ? 'grid grid-cols-1 gap-3'
+                ? 'grid grid-cols-2 gap-2.5'
                 : 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4'
             }
           >
-            <Card surface="surface-2" padding="md" className="flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2">
-                <span className="pd-caption text-[var(--pd-ink-2)]">Listening Time</span>
-                <Icon name="headphones" size={18} className="text-[var(--pd-accent)]" />
+            <Card
+              surface="surface-2"
+              padding={isMobile ? 'sm' : 'md'}
+              className={`flex min-w-0 flex-col justify-between ${isMobile ? 'min-h-[112px] p-3.5' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="pd-caption truncate text-[var(--pd-ink-2)]">Listening Time</span>
+                <Icon name="headphones" size={17} className="shrink-0 text-[var(--pd-accent)]" />
               </div>
-              <p className="pd-display-md pd-tabular mt-2 text-[var(--pd-ink-1)]">
+              <p
+                className={`pd-tabular font-bold tracking-tight text-[var(--pd-ink-1)] ${
+                  isMobile ? 'mt-2 text-[22px] leading-tight' : 'pd-display-md mt-2'
+                }`}
+                style={isMobile ? { fontFamily: 'var(--pd-font-display)' } : undefined}
+              >
                 {formatDuration(stats.listening.total_listening_minutes)}
               </p>
-              <p className="pd-caption pd-tabular mt-1 text-[var(--pd-ink-3)]">
+              <p
+                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] ${
+                  isMobile ? 'pd-micro' : 'pd-caption'
+                }`}
+              >
                 {stats.listening.unique_artists.toLocaleString()} artists ·{' '}
                 {stats.listening.unique_albums.toLocaleString()} albums
               </p>
             </Card>
 
-            <Card surface="surface-2" padding="md" className="flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2">
-                <span className="pd-caption text-[var(--pd-ink-2)]">Total Plays</span>
-                <Icon name="play_circle" size={18} className="text-[var(--pd-accent)]" />
+            <Card
+              surface="surface-2"
+              padding={isMobile ? 'sm' : 'md'}
+              className={`flex min-w-0 flex-col justify-between ${isMobile ? 'min-h-[112px] p-3.5' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="pd-caption truncate text-[var(--pd-ink-2)]">Total Plays</span>
+                <Icon name="play_circle" size={17} className="shrink-0 text-[var(--pd-accent)]" />
               </div>
-              <p className="pd-display-md pd-tabular mt-2 text-[var(--pd-ink-1)]">
+              <p
+                className={`pd-tabular font-bold tracking-tight text-[var(--pd-ink-1)] ${
+                  isMobile ? 'mt-2 text-[22px] leading-tight' : 'pd-display-md mt-2'
+                }`}
+                style={isMobile ? { fontFamily: 'var(--pd-font-display)' } : undefined}
+              >
                 {stats.listening.total_plays.toLocaleString()}
               </p>
-              <p className="pd-caption pd-tabular mt-1 text-[var(--pd-ink-3)]">
+              <p
+                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] ${
+                  isMobile ? 'pd-micro' : 'pd-caption'
+                }`}
+              >
                 {stats.listening.recorded_plays.toLocaleString()} Crate
                 {stats.listening.external_plays > 0
                   ? ` · ${stats.listening.external_plays.toLocaleString()} Noctis`
@@ -873,18 +925,31 @@ export function StatsPage({
               type="button"
               onClick={onOpenMastering}
               style={{ borderRadius: 'var(--r-lg)' }}
-              className="pd-press group flex flex-col justify-between bg-[var(--pd-surface-2)] p-4 text-left transition-colors hover:bg-[var(--pd-surface-3)] cursor-pointer"
+              className={`pd-press group flex min-w-0 flex-col justify-between bg-[var(--pd-surface-2)] text-left transition-colors hover:bg-[var(--pd-surface-3)] cursor-pointer ${
+                isMobile ? 'min-h-[112px] p-3.5' : 'p-4'
+              }`}
             >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="pd-caption text-[var(--pd-ink-2)]">Upgrades Completed</span>
-                <Icon name="upgrade" size={18} className="text-[var(--pd-ok)]" />
+              <div className="flex w-full items-center justify-between gap-1.5">
+                <span className="pd-caption truncate text-[var(--pd-ink-2)]">
+                  {isMobile ? 'Upgrades' : 'Upgrades Completed'}
+                </span>
+                <Icon name="upgrade" size={17} className="shrink-0 text-[var(--pd-ok)]" />
               </div>
-              <p className="pd-display-md pd-tabular mt-2 text-[var(--pd-ink-1)]">
+              <p
+                className={`pd-tabular font-bold tracking-tight text-[var(--pd-ink-1)] ${
+                  isMobile ? 'mt-2 text-[22px] leading-tight' : 'pd-display-md mt-2'
+                }`}
+                style={isMobile ? { fontFamily: 'var(--pd-font-display)' } : undefined}
+              >
                 {stats.collector.upgrades_completed.total_upgrades.toLocaleString()}
               </p>
-              <p className="pd-caption mt-1 flex items-center gap-1 text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)]">
-                <span>MP3 to Verified FLAC</span>
-                <Icon name="arrow_forward" size={14} />
+              <p
+                className={`mt-1 flex items-center gap-1 truncate text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)] ${
+                  isMobile ? 'pd-micro' : 'pd-caption'
+                }`}
+              >
+                <span className="truncate">{isMobile ? 'To FLAC' : 'MP3 to Verified FLAC'}</span>
+                <Icon name="arrow_forward" size={13} className="shrink-0" />
               </p>
             </button>
 
@@ -892,23 +957,32 @@ export function StatsPage({
               type="button"
               onClick={onOpenMastering}
               style={{ borderRadius: 'var(--r-lg)' }}
-              className="pd-press group flex flex-col justify-between bg-[var(--pd-surface-2)] p-4 text-left transition-colors hover:bg-[var(--pd-surface-3)] cursor-pointer"
+              className={`pd-press group flex min-w-0 flex-col justify-between bg-[var(--pd-surface-2)] text-left transition-colors hover:bg-[var(--pd-surface-3)] cursor-pointer ${
+                isMobile ? 'min-h-[112px] p-3.5' : 'p-4'
+              }`}
             >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="pd-caption text-[var(--pd-ink-2)]">Vault Shield</span>
-                <Icon name="verified_user" size={18} className="text-[var(--pd-warn)]" />
+              <div className="flex w-full items-center justify-between gap-1.5">
+                <span className="pd-caption truncate text-[var(--pd-ink-2)]">Vault Shield</span>
+                <Icon name="verified_user" size={17} className="shrink-0 text-[var(--pd-warn)]" />
               </div>
-              <p className="pd-display-md pd-tabular mt-2 text-[var(--pd-ink-1)]">
+              <p
+                className={`pd-tabular font-bold tracking-tight text-[var(--pd-ink-1)] ${
+                  isMobile ? 'mt-2 text-[22px] leading-tight' : 'pd-display-md mt-2'
+                }`}
+                style={isMobile ? { fontFamily: 'var(--pd-font-display)' } : undefined}
+              >
                 {(
                   stats.collector.fakes_blocked.total_fakes_blocked +
                   stats.collector.corrupted_files_healed.healed_count
                 ).toLocaleString()}
               </p>
-              <p className="pd-caption pd-tabular mt-1 flex items-center gap-1 text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)]">
-                <span>
-                  {stats.collector.fakes_blocked.total_fakes_blocked} fakes blocked ·{' '}
-                  {stats.collector.corrupted_files_healed.healed_count} healed
-                </span>
+              <p
+                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)] ${
+                  isMobile ? 'pd-micro' : 'pd-caption'
+                }`}
+              >
+                {stats.collector.fakes_blocked.total_fakes_blocked} blocked ·{' '}
+                {stats.collector.corrupted_files_healed.healed_count} healed
               </p>
             </button>
           </section>

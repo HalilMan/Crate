@@ -29,6 +29,21 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
  * - Clean accent focus ring on outer shell via `:focus-within` (`.pd-input-shell`)
  * - Scroll-aware CSS `mask-image` edge fade when text overflows so characters never hard-clip mid-letter.
  */
+let placeholderMeasureCtx: CanvasRenderingContext2D | null = null;
+
+function isPlaceholderOverflowing(el: HTMLInputElement): boolean {
+  if (!el.placeholder || el.clientWidth <= 0) return false;
+  if (typeof document === 'undefined') return false;
+  if (!placeholderMeasureCtx) {
+    placeholderMeasureCtx = document.createElement('canvas').getContext('2d');
+  }
+  if (!placeholderMeasureCtx) return false;
+  const cs = window.getComputedStyle(el);
+  placeholderMeasureCtx.font = `${cs.fontWeight || '400'} ${cs.fontSize || '14px'} ${cs.fontFamily || 'sans-serif'}`;
+  const width = placeholderMeasureCtx.measureText(el.placeholder).width;
+  return width > el.clientWidth - 2;
+}
+
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   {
     size = 'md',
@@ -73,6 +88,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       setOverflowRight(false);
       return;
     }
+    if (!el.value && el.placeholder) {
+      setOverflowLeft(false);
+      setOverflowRight(isPlaceholderOverflowing(el));
+      return;
+    }
     const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
     if (maxScroll <= 2) {
       setOverflowLeft(false);
@@ -94,7 +114,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       window.cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [rest.value, rest.defaultValue, measureOverflow]);
+  }, [rest.value, rest.defaultValue, rest.placeholder, measureOverflow]);
 
   const hasLeading = Boolean(icon || leading);
 

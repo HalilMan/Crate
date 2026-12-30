@@ -491,7 +491,7 @@ pub async fn select_job_candidate(
         let Some(next) = next else {
             return Ok((
                 StatusCode::BAD_REQUEST,
-                "No more saved candidates — click Pick Source to run a new search",
+                "No more saved candidates, click Pick Source to run a new search",
             )
                 .into_response());
         };
@@ -882,7 +882,7 @@ pub async fn trash_and_repick_job(
                      imported_path = NULL,
                      explicit_pick = 0,
                      candidates_json = ?2,
-                     error_msg = 'Previous import trashed — pick another Soulseek source',
+                     error_msg = 'Previous import trashed, pick another Soulseek source',
                      updated_at = ?3
                  WHERE id = ?1",
                 params![id_upd, updated_candidates_json, now],

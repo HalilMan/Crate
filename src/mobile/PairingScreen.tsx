@@ -90,7 +90,7 @@ export function PairingScreen({
       setCameraReady(false);
       setScanError(null);
       if (!navigator.mediaDevices?.getUserMedia) {
-        setScanError('Live camera unavailable — use Photo Scan instead.');
+        setScanError('Live camera unavailable, use Photo Scan instead.');
         return;
       }
       try {
@@ -127,7 +127,7 @@ export function PairingScreen({
                 if (parsed) {
                   if (parsed.url) setUrlInput(parsed.url);
                   if (parsed.token) setTokenInput(parsed.token);
-                  setStatusMsg({ tone: 'ok', text: 'QR code scanned — tap Connect.' });
+                  setStatusMsg({ tone: 'ok', text: 'QR code scanned, tap Connect.' });
                   stopCamera();
                   return;
                 }
@@ -138,7 +138,7 @@ export function PairingScreen({
         };
         rafId = window.requestAnimationFrame(tick);
       } catch {
-        setScanError('Camera permission denied or unavailable — use Photo Scan or paste below.');
+        setScanError('Camera permission denied or unavailable, use Photo Scan or paste below.');
       }
     };
 
@@ -176,7 +176,7 @@ export function PairingScreen({
       }
       if (parsed.url) setUrlInput(parsed.url);
       if (parsed.token) setTokenInput(parsed.token);
-      setStatusMsg({ tone: 'ok', text: 'QR code decoded — ready to connect.' });
+      setStatusMsg({ tone: 'ok', text: 'QR code decoded, ready to connect.' });
     } catch {
       // user cancelled camera
     }
@@ -221,7 +221,7 @@ export function PairingScreen({
         setSaving(false);
         setStatusMsg({
           tone: 'err',
-          text: `${res.error ?? 'PC offline'} — you can still tap "Save Offline Mode" below.`,
+          text: `${res.error ?? 'PC offline'}. You can still tap "Save Offline Mode" below.`,
         });
         return;
       }

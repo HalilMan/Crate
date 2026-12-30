@@ -57,7 +57,7 @@ export function humanizeJobError(
   if (lower.includes('only one concurrent operation') || lower.includes('concurrent operation')) {
     summary = 'Peer busy, try again shortly';
   } else if (lower.includes('timed out') || lower.includes('timeout')) {
-    summary = 'Connection timed out — try again or pick another peer';
+    summary = 'Connection timed out, try again or pick another peer';
   } else if (
     lower.includes('no matching') ||
     lower.includes('no candidates') ||
@@ -132,7 +132,7 @@ export function humanizeJobError(
   const isLong = withoutPrefix.length > 84 || safeRaw.includes('\n');
   const shortened = isLong ? `${withoutPrefix.slice(0, 81).trimEnd()}…` : withoutPrefix;
   return {
-    summary: shortened || 'Transfer failed — try again or pick another source',
+    summary: shortened || 'Transfer failed, try again or pick another source',
     raw: safeRaw,
     showDetails: studioTelemetry && (isLong || withoutPrefix !== cleaned),
   };

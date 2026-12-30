@@ -248,7 +248,7 @@ function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => voi
         </div>
       ) : candidates.length === 0 ? (
         <p className="pd-body-sm py-6 text-center text-[var(--pd-ink-2)]">
-          No candidates yet — try editing the query above (strip punctuation or artist).
+          No candidates yet, try editing the query above (strip punctuation or artist).
         </p>
       ) : (
         <div className="space-y-2">

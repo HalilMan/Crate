@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface FastScrollBucket {
@@ -16,18 +16,13 @@ export function letterKeyForText(raw?: string | null): string {
   return '#';
 }
 
-export function yearBucketForItem(year?: number | null, mtimeSec?: number | null): string {
+export function yearBucketForItem(year?: number | null): string {
   if (year && Number.isFinite(year) && year >= 1900 && year <= 2100) {
     if (year >= 2020) return String(year);
     const decade = Math.floor(year / 10) * 10;
     return `${decade}s`;
   }
-  if (mtimeSec && Number.isFinite(mtimeSec) && mtimeSec > 0) {
-    const d = new Date(mtimeSec * 1000);
-    const y = d.getFullYear();
-    if (y >= 1970 && y <= 2100) return String(y);
-  }
-  return '—';
+  return 'Other';
 }
 
 export function buildLetterBuckets<T>(
@@ -65,119 +60,162 @@ export function buildYearBuckets<T>(
       out.push({ label, index: i });
     }
   }
-  // Keep at most 14 readable pills along the rail on 780px mobile screens
-  if (out.length <= 14) return out;
-  const step = out.length / 14;
-  const sampled: FastScrollBucket[] = [];
-  for (let s = 0; s < 14; s++) {
-    const pick = out[Math.min(out.length - 1, Math.round(s * step))];
-    if (pick && !sampled.some((x) => x.label === pick.label)) {
-      sampled.push(pick);
-    }
-  }
-  return sampled;
+  return out;
 }
 
+/**
+ * Hidden-at-rest right-edge touch scrubber thumb for Mobile Library.
+ * - Zero layout impact (0px margin/padding reserved).
+ * - Fades in cleanly only while scrolling or pressing/dragging the right edge.
+ * - Pops out a floating indicator bubble ONLY while actively dragging AND when
+ *   `mode` is `'alpha'` (A-Z) or `'year'` (chronological Year).
+ * - When `mode === 'smooth'` (e.g. Recently Added), acts as a pure smooth scroll thumb
+ *   with no index label bubble.
+ */
 export function FastScrollRail({
+  scrollRef,
   buckets,
-  mode = 'alpha',
+  mode = 'smooth',
   onJump,
 }: {
+  scrollRef?: RefObject<HTMLElement | null>;
   buckets: FastScrollBucket[];
-  mode?: 'alpha' | 'year';
-  onJump: (bucket: FastScrollBucket) => void;
+  mode?: 'alpha' | 'year' | 'smooth';
+  onJump?: (bucket: FastScrollBucket) => void;
 }) {
-  const railRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [activeBucket, setActiveBucket] = useState<FastScrollBucket | null>(null);
+  const [scrollRatio, setScrollRatio] = useState(0);
+  const [scrollable, setScrollable] = useState(false);
+  const [activeLabel, setActiveLabel] = useState<string | null>(null);
   const [bubbleTopPx, setBubbleTopPx] = useState<number>(0);
-  const lastLabelRef = useRef<string | null>(null);
-  const fadeTimerRef = useRef<number | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const lastBucketLabelRef = useRef<string | null>(null);
 
-  const displayBuckets = useMemo(() => {
-    if (buckets.length <= 27) return buckets;
-    return buckets.slice(0, 27);
-  }, [buckets]);
-
-  useEffect(() => {
-    return () => {
-      if (fadeTimerRef.current != null) window.clearTimeout(fadeTimerRef.current);
-    };
+  const scheduleHide = useCallback(() => {
+    if (hideTimerRef.current != null) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      setVisible(false);
+    }, 1050);
   }, []);
 
-  const selectAtClientY = useCallback(
+  useEffect(() => {
+    const el = scrollRef?.current;
+    if (!el) return;
+
+    const syncMetrics = (showThumb: boolean) => {
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      const canScroll = maxScroll > 160;
+      setScrollable(canScroll);
+      if (!canScroll) {
+        setVisible(false);
+        return;
+      }
+      const nextRatio = Math.min(1, Math.max(0, el.scrollTop / maxScroll));
+      setScrollRatio(nextRatio);
+      if (showThumb) {
+        setVisible(true);
+        scheduleHide();
+      }
+    };
+
+    syncMetrics(false);
+    const onScroll = () => syncMetrics(true);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(() => syncMetrics(false));
+    ro.observe(el);
+
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      ro.disconnect();
+      if (hideTimerRef.current != null) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [scrollRef, scheduleHide]);
+
+  const scrubToClientY = useCallback(
     (clientY: number) => {
-      const rail = railRef.current;
-      if (!rail || displayBuckets.length === 0) return;
-      const rect = rail.getBoundingClientRect();
+      const track = trackRef.current;
+      const scroller = scrollRef?.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
       if (rect.height <= 0) return;
+
       const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-      const idx = Math.min(
-        displayBuckets.length - 1,
-        Math.floor(ratio * displayBuckets.length),
-      );
-      const bucket = displayBuckets[idx];
-      if (!bucket) return;
+      setScrollRatio(ratio);
 
-      const clampedY = Math.min(
-        window.innerHeight - 160,
-        Math.max(120, clientY),
-      );
+      const clampedY = Math.min(window.innerHeight - 150, Math.max(120, clientY));
       setBubbleTopPx(clampedY);
-      setActiveBucket(bucket);
 
-      if (lastLabelRef.current !== bucket.label) {
-        lastLabelRef.current = bucket.label;
-        onJump(bucket);
+      if (mode !== 'smooth' && buckets.length >= 2) {
+        const idx = Math.min(buckets.length - 1, Math.floor(ratio * buckets.length));
+        const bucket = buckets[idx];
+        if (bucket) {
+          setActiveLabel(bucket.label);
+          if (lastBucketLabelRef.current !== bucket.label) {
+            lastBucketLabelRef.current = bucket.label;
+            onJump?.(bucket);
+          }
+          return;
+        }
+      }
+
+      // Smooth proportional scroll when no index buckets apply (e.g. Recently Added)
+      setActiveLabel(null);
+      if (scroller) {
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        scroller.scrollTop = ratio * maxScroll;
       }
     },
-    [displayBuckets, onJump],
+    [scrollRef, mode, buckets, onJump],
   );
 
-  if (displayBuckets.length < 2 || typeof document === 'undefined') return null;
+  if (!scrollable || typeof document === 'undefined') return null;
+
+  const showThumb = visible || dragging;
 
   return createPortal(
     <>
       <div
-        ref={railRef}
+        ref={trackRef}
         role="slider"
-        aria-label={mode === 'year' ? 'Fast scroll by year' : 'Fast scroll A to Z'}
-        aria-valuetext={activeBucket?.label ?? displayBuckets[0]?.label}
-        aria-valuemin={0}
-        aria-valuemax={displayBuckets.length - 1}
-        aria-valuenow={
-          activeBucket
-            ? Math.max(0, displayBuckets.findIndex((b) => b.label === activeBucket.label))
-            : 0
+        aria-label={
+          mode === 'year'
+            ? 'Scroll by year'
+            : mode === 'alpha'
+              ? 'Scroll A to Z'
+              : 'Scroll position'
         }
-        data-testid="mobile-fast-scroll-rail"
+        aria-valuetext={activeLabel ?? `${Math.round(scrollRatio * 100)}%`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(scrollRatio * 100)}
+        data-testid="mobile-touch-scrubber"
+        data-visible={showThumb ? 'true' : 'false'}
         style={{
-          top: 'calc(var(--p1a-safe-top, 0px) + 172px)',
+          top: 'calc(var(--p1a-safe-top, 0px) + 140px)',
           bottom:
             'calc(var(--p1a-nav-h, 68px) + var(--p1a-safe-bottom, 0px) + var(--p1a-mini-offset, 0px) + 20px)',
           touchAction: 'none',
-          backgroundColor: dragging
-            ? 'color-mix(in srgb, var(--pd-surface-2) 86%, transparent)'
-            : 'color-mix(in srgb, var(--pd-surface-1) 65%, transparent)',
-          border: '1px solid var(--pd-hairline)',
         }}
-        className="fixed right-1 z-[45] flex w-[24px] select-none flex-col items-center justify-between rounded-full py-2 backdrop-blur-sm transition-colors"
+        className="fixed right-0 z-[45] w-5 select-none"
         onPointerDown={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (fadeTimerRef.current != null) {
-            window.clearTimeout(fadeTimerRef.current);
-            fadeTimerRef.current = null;
+          if (hideTimerRef.current != null) {
+            window.clearTimeout(hideTimerRef.current);
+            hideTimerRef.current = null;
           }
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           setDragging(true);
-          lastLabelRef.current = null;
-          selectAtClientY(e.clientY);
+          setVisible(true);
+          lastBucketLabelRef.current = null;
+          scrubToClientY(e.clientY);
         }}
         onPointerMove={(e) => {
           if (!dragging) return;
           e.preventDefault();
-          selectAtClientY(e.clientY);
+          scrubToClientY(e.clientY);
         }}
         onPointerUp={(e) => {
           if (!dragging) return;
@@ -187,50 +225,50 @@ export function FastScrollRail({
             // ignore
           }
           setDragging(false);
-          fadeTimerRef.current = window.setTimeout(() => {
-            setActiveBucket(null);
-            lastLabelRef.current = null;
-          }, 550);
+          setActiveLabel(null);
+          lastBucketLabelRef.current = null;
+          scheduleHide();
         }}
         onPointerCancel={() => {
           setDragging(false);
-          setActiveBucket(null);
-          lastLabelRef.current = null;
+          setActiveLabel(null);
+          lastBucketLabelRef.current = null;
+          scheduleHide();
         }}
       >
-        {displayBuckets.map((b) => {
-          const isCurrent = activeBucket?.label === b.label;
-          return (
-            <span
-              key={b.label}
-              className={`pd-tabular leading-none transition-transform ${
-                mode === 'year' ? 'text-[8.5px]' : 'text-[10px]'
-              } ${
-                isCurrent
-                  ? 'scale-125 font-bold text-[var(--pd-accent)]'
-                  : 'font-semibold text-[var(--pd-ink-3)]'
-              }`}
-            >
-              {mode === 'year' && b.label.length === 4 ? b.label.slice(2) : b.label}
-            </span>
-          );
-        })}
+        <div
+          aria-hidden="true"
+          style={{
+            top: `calc(${scrollRatio * 100}% - ${scrollRatio * 44}px)`,
+            borderRadius: 'var(--r-pill)',
+            backgroundColor: dragging
+              ? 'var(--pd-accent)'
+              : 'color-mix(in srgb, var(--pd-ink-2) 60%, transparent)',
+            opacity: showThumb ? 1 : 0,
+            transition: dragging
+              ? 'background-color 120ms ease, width 120ms ease'
+              : 'opacity 240ms ease, background-color 150ms ease, width 150ms ease',
+          }}
+          className={`pointer-events-none absolute right-1 h-11 ${
+            dragging ? 'w-1.5 shadow-md' : 'w-1'
+          }`}
+        />
       </div>
 
-      {activeBucket && (
+      {dragging && activeLabel && (
         <div
           aria-live="polite"
           data-testid="mobile-fast-scroll-bubble"
           style={{
-            top: `${bubbleTopPx - 28}px`,
-            right: '40px',
+            top: `${bubbleTopPx - 26}px`,
+            right: '28px',
             borderRadius: 'var(--r-lg)',
             boxShadow: 'var(--pd-shadow-lg)',
           }}
-          className="pd-glass pointer-events-none fixed z-[75] flex h-14 min-w-[56px] items-center justify-center px-3.5"
+          className="pd-glass pointer-events-none fixed z-[75] flex h-[52px] min-w-[52px] items-center justify-center px-3.5"
         >
           <span className="pd-display-sm pd-tabular font-bold text-[var(--pd-accent)]">
-            {activeBucket.label}
+            {activeLabel}
           </span>
         </div>
       )}

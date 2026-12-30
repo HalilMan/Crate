@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { App as CapApp } from '@capacitor/app';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useBackendWebSocket } from '../api/ws';
 import type { DownloadJob } from '../api/types';
@@ -49,8 +51,12 @@ import {
   type MobileSettingsSection,
 } from './MobileSheets';
 import { MobileShelfTab, type MobileShelfSub } from './MobileShelfTab';
+import { MobileStudioTab, type MobileStudioSub } from './MobileStudioTab';
+import { MobileNewDropsSheet } from './MobileNewDropsSheet';
 import { StatsPage } from '../pages/StatsPage';
 import { PairingScreen } from './PairingScreen';
+
+const RADAR_INBOX_SEEN_KEY = 'crate.radar.inbox.seen.v1';
 
 class MobileViewErrorBoundary extends Component<
   { children: ReactNode; onReset: () => void },
@@ -93,13 +99,14 @@ class MobileViewErrorBoundary extends Component<
   }
 }
 
-type MobileRootTab = 'desk' | 'dig' | 'shelf' | 'deck';
+type MobileRootTab = 'desk' | 'dig' | 'shelf' | 'studio' | 'deck';
 
 type MobileView =
   | { tab: 'desk' }
   | { tab: 'explore' }
   | { tab: 'dig' }
   | { tab: 'shelf'; sub: MobileShelfSub; decade?: number | null }
+  | { tab: 'studio'; sub: MobileStudioSub }
   | { tab: 'stats' }
   | { tab: 'deck' }
   | { tab: 'settings'; section?: MobileSettingsSection }
@@ -117,13 +124,23 @@ type MobileView =
 
 function rootViewForMobileTab(
   tab: MobileRootTab,
-  shelfSub: MobileShelfSub = 'albums',
+  sub?: MobileShelfSub | MobileStudioSub,
 ): MobileView {
-  return tab === 'shelf' ? { tab: 'shelf', sub: shelfSub } : { tab };
+  if (tab === 'shelf') {
+    const shelfSub: MobileShelfSub =
+      sub === 'artists' || sub === 'songs' ? sub : 'albums';
+    return { tab: 'shelf', sub: shelfSub };
+  }
+  if (tab === 'studio') {
+    const studioSub: MobileStudioSub = sub === 'wanted' ? 'wanted' : 'lab';
+    return { tab: 'studio', sub: studioSub };
+  }
+  return { tab };
 }
 
 function viewScrollKey(tab: MobileRootTab, view: MobileView, depth: number): string {
   if (view.tab === 'shelf') return `${tab}:root:shelf:${view.sub}`;
+  if (view.tab === 'studio') return `${tab}:root:studio:${view.sub}`;
   if (view.tab === 'desk' || view.tab === 'dig' || view.tab === 'deck') {
     return `${tab}:root:${view.tab}`;
   }
@@ -143,6 +160,8 @@ function viewHeaderTitle(view: MobileView): string {
       return 'Search';
     case 'shelf':
       return 'Library';
+    case 'studio':
+      return 'Studio';
     case 'stats':
       return 'Stats';
     case 'deck':
@@ -191,7 +210,21 @@ export function MobileShell() {
     desk: [{ tab: 'desk' }],
     dig: [{ tab: 'dig' }],
     shelf: [{ tab: 'shelf', sub: 'albums' }],
+    studio: [{ tab: 'studio', sub: 'lab' }],
     deck: [{ tab: 'deck' }],
+  });
+  const [dropsSheetOpen, setDropsSheetOpen] = useState(false);
+  const [seenDropIds, setSeenDropIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(RADAR_INBOX_SEEN_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      // ignore
+    }
+    return [];
   });
   const stack = tabStacks[activeTab];
   const [scrolled, setScrolled] = useState(false);
@@ -301,6 +334,37 @@ export function MobileShell() {
 
   useBackendWebSocket({ enabled: hydrated && isPaired && isOnline });
 
+  const { data: radarData } = useQuery({
+    queryKey: ['radar', 'new-drops'],
+    queryFn: api.getRadarDrops,
+    enabled: hydrated && isPaired && isOnline,
+  });
+
+  const hasUnseenDrops = useMemo(() => {
+    const releases = radarData?.releases ?? [];
+    if (releases.length === 0) return false;
+    const seenSet = new Set(seenDropIds);
+    return releases.some((r) => !seenSet.has(r.id));
+  }, [radarData?.releases, seenDropIds]);
+
+  const openDropsSheet = useCallback(() => {
+    const releases = radarData?.releases ?? [];
+    if (releases.length > 0) {
+      setSeenDropIds((prev) => {
+        const nextSet = new Set(prev);
+        for (const r of releases) nextSet.add(r.id);
+        const next = [...nextSet].slice(-200);
+        try {
+          localStorage.setItem(RADAR_INBOX_SEEN_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }
+    setDropsSheetOpen(true);
+  }, [radarData?.releases]);
+
   const { data: jobs = [] } = useLiveDownloadJobs();
   const activeCount = jobs.filter((j) =>
     ['queued', 'awaiting_selection', 'searching', 'downloading', 'verifying', 'importing'].includes(
@@ -405,18 +469,20 @@ export function MobileShell() {
   );
 
   const switchRootTab = useCallback(
-    (tab: MobileRootTab, shelfSub?: MobileShelfSub) => {
+    (tab: MobileRootTab, sub?: MobileShelfSub | MobileStudioSub) => {
       saveCurrentScroll();
       const curTab = activeTabRef.current;
 
       // Tapping the already-active tab resets it cleanly back to its root view
-      if (tab === curTab && !shelfSub) {
+      if (tab === curTab && !sub) {
         const root = rootViewForMobileTab(tab);
         const curStack = tabStacksRef.current[tab];
         const top = curStack[curStack.length - 1];
         const isNonDefaultShelfSub =
           tab === 'shelf' && top?.tab === 'shelf' && top.sub !== 'albums';
-        if (curStack.length > 1 || isNonDefaultShelfSub) {
+        const isNonDefaultStudioSub =
+          tab === 'studio' && top?.tab === 'studio' && top.sub !== 'lab';
+        if (curStack.length > 1 || isNonDefaultShelfSub || isNonDefaultStudioSub) {
           scheduleScrollRestore(tab, root, 1, true);
           setTabStacks((prev) => ({ ...prev, [tab]: [root] }));
         } else {
@@ -425,11 +491,19 @@ export function MobileShell() {
         return;
       }
 
-      if (tab === 'shelf' && shelfSub) {
-        const nextView: MobileView = { tab: 'shelf', sub: shelfSub };
+      if (tab === 'shelf' && (sub === 'albums' || sub === 'artists' || sub === 'songs')) {
+        const nextView: MobileView = { tab: 'shelf', sub };
         scheduleScrollRestore('shelf', nextView, 1);
         setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
         setActiveTab('shelf');
+        return;
+      }
+
+      if (tab === 'studio' && (sub === 'lab' || sub === 'wanted')) {
+        const nextView: MobileView = { tab: 'studio', sub };
+        scheduleScrollRestore('studio', nextView, 1);
+        setTabStacks((prev) => ({ ...prev, studio: [nextView] }));
+        setActiveTab('studio');
         return;
       }
 
@@ -678,7 +752,7 @@ export function MobileShell() {
                 type="button"
                 onClick={openSettings}
                 className="pd-press inline-flex min-h-[44px] items-center px-1"
-                aria-label="PC offline — open connection settings"
+                aria-label="PC offline, open connection settings"
               >
                 <span
                   style={{
@@ -722,6 +796,29 @@ export function MobileShell() {
                   </span>
                 </button>
               )}
+            {!isSettings && !isDetailView && currentView.tab === 'desk' && (
+              <button
+                type="button"
+                onClick={openDropsSheet}
+                aria-label={
+                  hasUnseenDrops ? 'New Drops notifications (unread)' : 'New Drops notifications'
+                }
+                className="pd-press relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)] hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name="notifications" size={22} filled={dropsSheetOpen} />
+                {hasUnseenDrops && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="mobile-drops-unread-dot"
+                    style={{
+                      backgroundColor: 'var(--pd-accent)',
+                      boxShadow: '0 0 0 2px var(--pd-surface-0)',
+                    }}
+                    className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full"
+                  />
+                )}
+              </button>
+            )}
             {isDetailView && headerAction ? (
               <IconButton
                 icon="more_vert"
@@ -783,7 +880,7 @@ export function MobileShell() {
             >
               <Icon name="warning" size={20} filled className="shrink-0 text-[var(--pd-err)]" />
               <span className="pd-body-sm font-medium text-[var(--pd-ink-1)]">
-                Access token rejected (401) — tap to Re-Pair
+                Access token rejected (401), tap to Re-Pair
               </span>
             </button>
           )}
@@ -791,11 +888,13 @@ export function MobileShell() {
             key={
               currentView.tab === 'shelf'
                 ? `shelf-${currentView.sub ?? 'albums'}`
-                : currentView.tab === 'settings'
-                  ? `settings-${currentView.section ?? 'index'}`
-                  : 'id' in currentView
-                    ? `${currentView.tab}-${currentView.id}`
-                    : currentView.tab
+                : currentView.tab === 'studio'
+                  ? `studio-${currentView.sub ?? 'lab'}`
+                  : currentView.tab === 'settings'
+                    ? `settings-${currentView.section ?? 'index'}`
+                    : 'id' in currentView
+                      ? `${currentView.tab}-${currentView.id}`
+                      : currentView.tab
             }
             onReset={() => switchRootTab('desk')}
           >
@@ -876,6 +975,23 @@ export function MobileShell() {
                 onOpenCert={setCertTarget}
               />
             )}
+            {currentView.tab === 'studio' && (
+              <MobileStudioTab
+                scrollRef={mainScrollRef}
+                sub={currentView.sub}
+                onChangeSub={(sub) => {
+                  saveCurrentScroll();
+                  const nextView: MobileView = { tab: 'studio', sub };
+                  scheduleScrollRestore('studio', nextView, 1);
+                  setTabStacks((prev) => ({ ...prev, studio: [nextView] }));
+                }}
+                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+                  pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
+                }
+                onOpenCert={setCertTarget}
+              />
+            )}
             {currentView.tab === 'stats' && (
               <StatsPage
                 isMobile
@@ -888,7 +1004,7 @@ export function MobileShell() {
                   setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
                   setActiveTab('shelf');
                 }}
-                onOpenMastering={() => switchRootTab('shelf', 'lab')}
+                onOpenMastering={() => switchRootTab('studio', 'lab')}
               />
             )}
             {currentView.tab === 'deck' && (
@@ -1012,12 +1128,13 @@ export function MobileShell() {
           }}
           className="p1a-bottom-nav fixed bottom-0 left-0 right-0 z-30 flex items-center"
         >
-          <div className="mx-auto flex h-full w-full max-w-lg items-center">
+          <div className="mx-auto flex h-full w-full max-w-lg items-center px-1">
             {(
               [
                 { id: 'desk', label: 'Home', icon: 'home', badge: 0, warn: false },
                 { id: 'dig', label: 'Search', icon: 'search', badge: 0, warn: false },
                 { id: 'shelf', label: 'Library', icon: 'library_music', badge: 0, warn: false },
+                { id: 'studio', label: 'Studio', icon: 'graphic_eq', badge: 0, warn: false },
                 {
                   id: 'deck',
                   label: 'Downloads',
@@ -1035,9 +1152,9 @@ export function MobileShell() {
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => switchRootTab(id)}
-                  className="flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1"
+                  className="flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5"
                 >
-                  <div className="relative flex h-8 w-14 items-center justify-center">
+                  <div className="relative flex h-8 w-12 items-center justify-center">
                     <span
                       aria-hidden="true"
                       style={{
@@ -1052,7 +1169,7 @@ export function MobileShell() {
                     />
                     <Icon
                       name={icon}
-                      size={24}
+                      size={22}
                       filled={active}
                       className="relative z-10"
                       style={{ color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)' }}
@@ -1064,7 +1181,7 @@ export function MobileShell() {
                           backgroundColor: warn ? 'var(--pd-warn)' : 'var(--pd-accent)',
                           color: warn ? '#141416' : 'var(--pd-accent-ink)',
                         }}
-                        className="pd-micro pd-tabular absolute right-[6px] top-[2px] z-20 inline-flex h-[18px] min-w-[18px] items-center justify-center px-1 text-[11px] leading-none"
+                        className="pd-micro pd-tabular absolute right-[2px] top-[1px] z-20 inline-flex h-[18px] min-w-[18px] items-center justify-center px-1 text-[10.5px] leading-none"
                       >
                         {badge > 99 ? '99+' : badge}
                       </span>
@@ -1074,7 +1191,7 @@ export function MobileShell() {
                     style={{
                       color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
                     }}
-                    className={`text-[12px] leading-tight transition-colors ${
+                    className={`whitespace-nowrap text-[11px] leading-tight transition-colors ${
                       active ? 'font-semibold' : 'font-medium'
                     }`}
                   >
@@ -1087,6 +1204,13 @@ export function MobileShell() {
         </nav>
       )}
 
+      <MobileNewDropsSheet
+        open={dropsSheetOpen}
+        onClose={() => setDropsSheetOpen(false)}
+        onOpenCatalogAlbum={(provider, id, localAlbumId, seed) =>
+          pushView({ tab: 'album_catalog', provider, id, localAlbumId, seed })
+        }
+      />
       <MobilePickSourceSheet job={activePickerJob} onClose={closeAnyPicker} />
       <MobileCertSheet cert={certTarget} onClose={() => setCertTarget(null)} />
       <WhatsNewModal />
