@@ -1028,6 +1028,85 @@ pub async fn get_onboarding_detect(
     .into_response()
 }
 
+#[derive(Debug, Deserialize)]
+pub struct OpenExternalUrlBody {
+    pub url: String,
+}
+
+pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("URL must be between 1 and 2048 characters");
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL contains invalid control characters");
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Malformed URL")?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err("Only http:// and https:// URLs are allowed");
+    }
+    if parsed.host_str().map(|h| h.is_empty()).unwrap_or(true) {
+        return Err("URL must include a valid host");
+    }
+    Ok(parsed.to_string())
+}
+
+/// POST /api/v1/system/open-url
+/// Strictly direct loopback only: opens a validated http/https URL in the OS default browser.
+pub async fn open_external_url(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
+    Json(body): Json<OpenExternalUrlBody>,
+) -> Response {
+    if let Some(denied) = ensure_local_only(&st, &headers, peer, "External browser opener") {
+        return denied;
+    }
+
+    let safe_url = match validate_external_url(&body.url) {
+        Ok(u) => u,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "invalid_url", "message": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    #[cfg(target_os = "windows")]
+    let launch_res = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &safe_url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    };
+
+    #[cfg(target_os = "linux")]
+    let launch_res = std::process::Command::new("xdg-open")
+        .arg(&safe_url)
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let launch_res = std::process::Command::new("open")
+        .arg(&safe_url)
+        .spawn();
+
+    match launch_res {
+        Ok(_) => Json(serde_json::json!({ "ok": true, "url": safe_url })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "error": "opener_failed",
+                "message": format!("Failed to launch system browser: {}", e)
+            })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1043,6 +1122,23 @@ mod tests {
     use std::sync::{Arc, RwLock};
     use tokio::sync::broadcast;
     use tower::ServiceExt;
+
+    #[test]
+    fn validate_external_url_allows_http_https_and_rejects_unsafe_schemes() {
+        assert_eq!(
+            validate_external_url("https://discord.gg/xnfAFuZFQu").unwrap(),
+            "https://discord.gg/xnfAFuZFQu"
+        );
+        assert_eq!(
+            validate_external_url("https://github.com/HalilMan/crate/issues").unwrap(),
+            "https://github.com/HalilMan/crate/issues"
+        );
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_external_url("data:text/html,hi").is_err());
+        assert!(validate_external_url("").is_err());
+        assert!(validate_external_url("https://example.com/\nfoo").is_err());
+    }
 
     #[tokio::test]
     async fn diagnostic_report_sanitizes_paths_ips_tokens_and_passwords() {

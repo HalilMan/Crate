@@ -8,6 +8,8 @@ export interface SearchInputProps extends Omit<InputProps, 'icon' | 'trailing' |
   shortcutHint?: string;
   extraTrailing?: ReactNode;
   onClear?: () => void;
+  /** Optional platform accent tint when the input holds a pasted music URL (Spotify / Apple Music / Deezer). */
+  linkAccentColor?: string | null;
 }
 
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
@@ -17,8 +19,12 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     shortcutHint,
     extraTrailing,
     onClear,
+    linkAccentColor,
     placeholder = 'Search…',
     onChange,
+    wrapperStyle,
+    inputStyle,
+    className = '',
     ...rest
   },
   ref,
@@ -27,6 +33,31 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     onValueChange('');
     onClear?.();
   };
+
+  const isLinkStyled = Boolean(linkAccentColor && value.trim().length > 0);
+  const resolvedWrapperStyle = isLinkStyled
+    ? {
+        backgroundColor: `color-mix(in srgb, ${linkAccentColor} 10%, var(--pd-surface-2))`,
+        boxShadow:
+          rest.size === 'lg'
+            ? `inset 0 0 0 1px color-mix(in srgb, ${linkAccentColor} 38%, transparent)`
+            : undefined,
+        border:
+          rest.size === 'lg'
+            ? 'none'
+            : `1px solid color-mix(in srgb, ${linkAccentColor} 38%, transparent)`,
+        ...wrapperStyle,
+      }
+    : wrapperStyle;
+  const resolvedInputStyle = isLinkStyled
+    ? {
+        color: `color-mix(in srgb, ${linkAccentColor} 78%, var(--pd-ink-1))`,
+        textDecoration: 'underline',
+        textDecorationColor: `color-mix(in srgb, ${linkAccentColor} 45%, transparent)`,
+        textUnderlineOffset: '3px',
+        ...inputStyle,
+      }
+    : inputStyle;
 
   const trailingNode = (
     <>
@@ -63,10 +94,13 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     <Input
       ref={ref}
       type="text"
-      icon="search"
+      icon={rest.leading ? undefined : 'search'}
       pill
       value={value}
       placeholder={placeholder}
+      wrapperStyle={resolvedWrapperStyle}
+      inputStyle={resolvedInputStyle}
+      className={isLinkStyled ? `font-medium ${className}` : className}
       onChange={(e) => {
         onValueChange(e.target.value);
         onChange?.(e);

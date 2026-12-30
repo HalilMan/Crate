@@ -9,9 +9,14 @@ import type {
   LocalTrack,
 } from '../api/types';
 import { FixMatchModal } from '../components/FixMatchModal';
-import { InlineAlbumAction } from '../components/InlineDownloadControl';
+import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
-import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import {
+  isSamePlayerTrack,
+  useEffectivePlayback,
+  usePlayerStore,
+  type PlayerTrack,
+} from '../components/MiniPlayerBar';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
@@ -197,8 +202,9 @@ export function ArtistDetailPage({
   const artistLayout = useUiPrefsStore((s) => s.artistLayout);
   const setArtistLayout = useUiPrefsStore((s) => s.setArtistLayout);
   const playTrack = usePlayerStore((s) => s.playTrack);
-  const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
-  const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
+  const { current: effectiveTrack, playing: effectivePlaying } = useEffectivePlayback({
+    tickProgress: false,
+  });
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
@@ -590,8 +596,9 @@ export function ArtistDetailPage({
           ? (mediaUrl(`/api/v1/stream/local/${t.local_track_id}`) ?? '')
           : (t.preview_url?.trim() || `preview://${t.provider}/${t.id}`),
         isPreview: !t.local_track_id,
-        previewProvider: !t.local_track_id ? t.provider : null,
-        previewTrackId: !t.local_track_id ? t.id : null,
+        catalogProvider: t.provider ?? null,
+        catalogId: t.album_id ?? null,
+        catalogTrackId: t.id,
         localTrackId: t.local_track_id ?? null,
         localArtistId: effectiveLocalId,
       })),
@@ -1253,16 +1260,13 @@ export function ArtistDetailPage({
                 <div className="flex flex-col">
                   {visibleTopTracks.map((t, idx) => {
                     const queueItem = topTracksQueue[idx];
-                    const isPlayingRow = Boolean(
-                      queueItem?.srcUrl && currentTrackUrl === queueItem.srcUrl,
-                    );
+                    const isActiveRow = isSamePlayerTrack(effectiveTrack, queueItem);
+                    const isPlayingRow = isActiveRow && effectivePlaying;
                     const prevQueueItem = idx > 0 ? topTracksQueue[idx - 1] : undefined;
-                    const isPrevPlayingRow = Boolean(
-                      prevQueueItem?.srcUrl && currentTrackUrl === prevQueueItem.srcUrl,
-                    );
+                    const isPrevActiveRow = isSamePlayerTrack(effectiveTrack, prevQueueItem);
                     const hideTopSeparator =
-                      isPlayingRow ||
-                      isPrevPlayingRow ||
+                      isActiveRow ||
+                      isPrevActiveRow ||
                       hoveredPopularIdx === idx ||
                       hoveredPopularIdx === idx - 1;
                     const isOwned = Boolean(t.local_track_id);
@@ -1278,10 +1282,6 @@ export function ArtistDetailPage({
                       artist: t.artist_name || artistName,
                       track: t.title,
                     });
-                    const isQueued = Boolean(
-                      optimisticKeys[tKey] ||
-                        (tJob && tJob.status !== 'completed' && tJob.status !== 'failed'),
-                    );
                     const handlePlay = () => {
                       if (queueItem) playTrack(queueItem, topTracksQueue);
                     };
@@ -1309,8 +1309,12 @@ export function ArtistDetailPage({
                               e,
                               [
                                 {
-                                  label: isOwned ? 'Play Track' : 'Play 30s Preview',
-                                  icon: 'play_arrow',
+                                  label: isPlayingRow
+                                    ? 'Pause Track'
+                                    : isOwned
+                                      ? 'Play Track'
+                                      : 'Play 30s Preview',
+                                  icon: isPlayingRow ? 'pause' : 'play_arrow',
                                   onSelect: handlePlay,
                                 },
                                 ...(!isOwned
@@ -1342,7 +1346,7 @@ export function ArtistDetailPage({
                                   icon: 'content_copy',
                                   onSelect: () =>
                                     void copyTextWithToast(
-                                      `${t.artist_name || artistName} — ${t.title}`,
+                                      `${t.artist_name || artistName} - ${t.title}`,
                                       'Copied track',
                                     ),
                                 },
@@ -1357,7 +1361,7 @@ export function ArtistDetailPage({
                             columnGap: '12px',
                           }}
                           className={`group min-h-[56px] cursor-pointer px-4 py-2 transition-colors ${
-                            isPlayingRow
+                            isActiveRow
                               ? 'bg-[var(--pd-accent-soft)]'
                               : 'hover:bg-[var(--pd-surface-3)]/50'
                           }`}
@@ -1365,10 +1369,14 @@ export function ArtistDetailPage({
                           <div className="relative flex h-7 w-7 items-center justify-center">
                             <span
                               className={`pd-caption pd-tabular text-center whitespace-nowrap ${
-                                isPlayingRow
+                                isActiveRow
                                   ? 'font-semibold text-[var(--pd-accent)]'
                                   : 'text-[var(--pd-ink-3)]'
-                              } transition-opacity group-hover:opacity-0`}
+                              } ${
+                                isPlayingRow
+                                  ? 'opacity-0'
+                                  : 'transition-opacity group-hover:opacity-0'
+                              }`}
                             >
                               {idx + 1}
                             </span>
@@ -1379,15 +1387,23 @@ export function ArtistDetailPage({
                                 handlePlay();
                               }}
                               aria-label={
-                                isOwned
-                                  ? `Play ${t.title}`
-                                  : `Play 30s preview of ${t.title}`
+                                isPlayingRow
+                                  ? `Pause ${t.title}`
+                                  : isOwned
+                                    ? `Play ${t.title}`
+                                    : `Play 30s preview of ${t.title}`
                               }
-                              data-pd-tooltip={isOwned ? 'Play' : '30s preview'}
-                              className="pd-press absolute left-1/2 top-1/2 inline-flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full opacity-0 transition-[opacity,background-color] hover:bg-[var(--pd-accent-soft)] group-hover:opacity-100"
+                              data-pd-tooltip={
+                                isPlayingRow ? 'Pause' : isOwned ? 'Play' : '30s preview'
+                              }
+                              className={`pd-press absolute left-1/2 top-1/2 inline-flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[opacity,background-color] hover:bg-[var(--pd-accent-soft)] ${
+                                isPlayingRow
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100'
+                              }`}
                             >
                               <Icon
-                                name="play_arrow"
+                                name={isPlayingRow ? 'pause' : 'play_arrow'}
                                 size={18}
                                 filled
                                 style={{ color: 'var(--pd-accent)' }}
@@ -1410,7 +1426,7 @@ export function ArtistDetailPage({
                           <div className="min-w-0">
                             <p
                               className={`pd-body-md truncate font-medium ${
-                                isPlayingRow ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
+                                isActiveRow ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
                               }`}
                             >
                               {t.title}
@@ -1424,36 +1440,27 @@ export function ArtistDetailPage({
                             className="flex shrink-0 items-center justify-end"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {isOwned ? (
-                              <span
-                                data-pd-tooltip="In your library"
-                                aria-label="In your library"
-                                className="inline-flex h-7 w-7 items-center justify-center"
-                              >
-                                <Icon
-                                  name="check_circle"
-                                  size={18}
-                                  filled
-                                  style={{ color: 'var(--pd-ok)' }}
-                                />
-                              </span>
-                            ) : isQueued ? (
-                              <Badge tone="accent" icon="progress_activity">
-                                Queued
-                              </Badge>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => grabTopTrack(t)}
-                                aria-label={`Grab ${t.title}`}
-                                data-pd-tooltip={`Grab ${t.title}`}
-                                style={{ borderRadius: 'var(--r-sm)' }}
-                                className="pd-press pd-caption inline-flex h-7 cursor-pointer items-center gap-1.5 border border-[var(--pd-hairline-strong)] bg-[var(--pd-surface-2)] px-2.5 font-medium text-[var(--pd-ink-1)] transition-colors hover:bg-[var(--pd-surface-3)]"
-                              >
-                                <Icon name="download" size={16} />
-                                <span>Grab</span>
-                              </button>
-                            )}
+                            <InlineTrackAction
+                              compact
+                              owned={isOwned}
+                              ownedSlot={
+                                <span
+                                  data-pd-tooltip="In your library"
+                                  aria-label="In your library"
+                                  className="inline-flex h-6 w-6 items-center justify-center"
+                                >
+                                  <Icon
+                                    name="check_circle"
+                                    size={18}
+                                    filled
+                                    style={{ color: 'var(--pd-ok)' }}
+                                  />
+                                </span>
+                              }
+                              job={tJob}
+                              optimisticQueued={Boolean(optimisticKeys[tKey])}
+                              onDownload={() => grabTopTrack(t)}
+                            />
                           </div>
 
                           <span className="pd-caption pd-tabular text-right whitespace-nowrap text-[var(--pd-ink-3)]">
@@ -1711,6 +1718,11 @@ export function ArtistDetailPage({
                   t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3';
                 const isSuspect = t.quality_tier === 'suspect';
                 const trackSrcUrl = mediaUrl(`/api/v1/stream/local/${t.id}`) ?? '';
+                const songActive = isSamePlayerTrack(effectiveTrack, {
+                  localTrackId: t.id,
+                  srcUrl: trackSrcUrl,
+                });
+                const songPlaying = songActive && effectivePlaying;
                 const handlePlay = () => {
                   const target = songsQueue[idx];
                   if (target) playTrack(target, songsQueue);
@@ -1736,10 +1748,11 @@ export function ArtistDetailPage({
                     subtitle={t.album_title}
                     duration={fmtMs(t.duration_ms)}
                     hasActions={songsHaveActions}
-                    active={Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl)}
+                    active={songActive}
+                    playing={songPlaying}
                     onPlay={handlePlay}
                     onClick={handlePlay}
-                    playLabel={`Play ${t.title}`}
+                    playLabel={songPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
                     onContextMenu={(e) =>
                       openCrateContextMenu(
                         e,

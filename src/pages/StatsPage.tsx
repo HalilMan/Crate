@@ -26,6 +26,7 @@ import {
   Card,
   CoverImage,
   EmptyState,
+  HorizontalRail,
   Icon,
   Segmented,
   Skeleton,
@@ -112,7 +113,7 @@ function dr14TasteProfile(avgDr14: number | null): {
     return {
       label: 'Dynamic Audiophile',
       tone: 'ok',
-      hint: 'Wide dynamic range — your library breathes with natural headroom.',
+      hint: 'Wide dynamic range, so your library breathes with natural headroom.',
     };
   }
   if (avgDr14 >= 8.0) {
@@ -210,7 +211,9 @@ function ListeningClockChart({ hours }: { hours: ListeningHourBucket[] }) {
                   {fullHours.map((d) => {
                     const x = xScale(d.hour) ?? 0;
                     const y = yScale(d.plays);
-                    const h = Math.max(d.plays > 0 ? 4 : 2, innerH - y);
+                    const h = d.plays > 0 ? Math.max(4, innerH - y) : 2;
+                    const barRadius =
+                      d.plays > 0 ? Math.min(4, barW / 2, h / 2) : 0;
                     const isPeak = peakBucket && d.hour === peakBucket.hour && d.plays > 0;
                     const isHovered = hoveredHour === d.hour;
                     const fill =
@@ -226,7 +229,8 @@ function ListeningClockChart({ hours }: { hours: ListeningHourBucket[] }) {
                         y={innerH - h}
                         width={barW}
                         height={h}
-                        rx={Math.min(4, barW / 2)}
+                        rx={barRadius}
+                        ry={barRadius}
                         fill={fill}
                         className="cursor-pointer transition-[fill,opacity] duration-150"
                         onMouseEnter={() => setHoveredHour(d.hour)}
@@ -346,7 +350,8 @@ function EraDecadeChart({
                     const x = bandX + (xScale.bandwidth() - barW) / 2;
                     const val = metric(d);
                     const y = yScale(val);
-                    const h = Math.max(val > 0 ? 6 : 2, innerH - y);
+                    const h = val > 0 ? Math.max(6, innerH - y) : 2;
+                    const barRadius = val > 0 ? Math.min(6, barW / 2, h / 2) : 0;
                     const isActive = featured?.decade === d.decade;
                     return (
                       <g
@@ -369,11 +374,14 @@ function EraDecadeChart({
                           y={innerH - h}
                           width={barW}
                           height={h}
-                          rx={6}
+                          rx={barRadius}
+                          ry={barRadius}
                           fill={
-                            isActive
-                              ? 'var(--pd-accent)'
-                              : 'color-mix(in srgb, var(--pd-accent) 42%, var(--pd-surface-3))'
+                            val === 0
+                              ? 'var(--pd-surface-3)'
+                              : isActive
+                                ? 'var(--pd-accent)'
+                                : 'color-mix(in srgb, var(--pd-accent) 42%, var(--pd-surface-3))'
                           }
                           className="transition-[fill] duration-150"
                         />
@@ -1291,36 +1299,42 @@ export function StatsPage({
                       Monthly leaders will appear as your local play history grows.
                     </p>
                   ) : (
-                    <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-                      {stats.listening.monthly_top_artists.slice(-6).map((m) => {
-                        const meta = resolveArtistMeta(m.local_artist_id, m.artist_name);
-                        return (
-                          <button
-                            key={m.month}
-                            type="button"
-                            disabled={meta.id == null}
-                            onClick={() => {
-                              if (meta.id != null) onOpenLocalArtist(meta.id, meta.seed);
-                            }}
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className={`flex min-w-[126px] shrink-0 flex-col bg-[var(--pd-surface-1)] p-2.5 text-left transition-colors ${
-                              meta.id != null
-                                ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                                : 'cursor-default'
-                            }`}
-                          >
-                            <span className="pd-micro pd-tabular text-[var(--pd-accent)]">
-                              {formatMonthLabel(m.month)}
-                            </span>
-                            <span className="pd-body-sm mt-1 truncate font-semibold text-[var(--pd-ink-1)]">
-                              {m.artist_name}
-                            </span>
-                            <span className="pd-micro pd-tabular mt-0.5 text-[var(--pd-ink-3)]">
-                              {m.play_count.toLocaleString()} plays
-                            </span>
-                          </button>
-                        );
-                      })}
+                    <div className="mt-3">
+                      <HorizontalRail
+                        itemCount={stats.listening.monthly_top_artists.slice(-6).length}
+                        showArrows={false}
+                        gapClassName="gap-2"
+                      >
+                        {stats.listening.monthly_top_artists.slice(-6).map((m) => {
+                          const meta = resolveArtistMeta(m.local_artist_id, m.artist_name);
+                          return (
+                            <button
+                              key={m.month}
+                              type="button"
+                              disabled={meta.id == null}
+                              onClick={() => {
+                                if (meta.id != null) onOpenLocalArtist(meta.id, meta.seed);
+                              }}
+                              style={{ borderRadius: 'var(--r-sm)' }}
+                              className={`flex min-w-[126px] shrink-0 flex-col bg-[var(--pd-surface-1)] p-2.5 text-left transition-colors ${
+                                meta.id != null
+                                  ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
+                                  : 'cursor-default'
+                              }`}
+                            >
+                              <span className="pd-micro pd-tabular text-[var(--pd-accent)]">
+                                {formatMonthLabel(m.month)}
+                              </span>
+                              <span className="pd-body-sm mt-1 truncate font-semibold text-[var(--pd-ink-1)]">
+                                {m.artist_name}
+                              </span>
+                              <span className="pd-micro pd-tabular mt-0.5 text-[var(--pd-ink-3)]">
+                                {m.play_count.toLocaleString()} plays
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </HorizontalRail>
                     </div>
                   )}
                 </div>
@@ -1526,7 +1540,7 @@ export function StatsPage({
                             >
                               <div className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
                                 <CoverImage
-                                  src={meta.portrait}
+                                  src={meta.portrait ?? (c.image_url ? mediaUrl(c.image_url) : null)}
                                   alt={c.artist}
                                   radius="pill"
                                   fallbackIconName="person"

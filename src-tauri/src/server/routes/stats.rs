@@ -453,6 +453,8 @@ pub struct CollaboratorMvpStat {
     pub artist: String,
     pub artist_key: String,
     pub local_artist_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
     pub collaboration_tracks: i64,
     pub total_plays: i64,
     pub co_credited_with: Vec<String>,
@@ -532,11 +534,13 @@ fn load_rising_obsessions(
 
     let mut out = Vec::new();
     for (artist_key, artist_name, plays_14d, plays_90d) in rows.flatten() {
-        let baseline_14d_avg = (plays_90d as f64 / 90.0) * 14.0;
-        if baseline_14d_avg <= 0.0 {
-            continue;
-        }
-        let velocity_pct = (plays_14d as f64 / baseline_14d_avg) * 100.0;
+        // Strictly separate the prior 76-day baseline window from the current 14-day window
+        // so artists with 0 prior plays never collapse to the synthetic (90/14)*100 = 642.9% flat rate.
+        let prior_76d_plays = (plays_90d - plays_14d).max(0);
+        let prior_14d_avg = (prior_76d_plays as f64 / 76.0) * 14.0;
+        // Laplace-smoothed denominator (+1.0 play per 14d) keeps growth percentages honest,
+        // finite when prior_76d_plays == 0, and strictly differentiated by real play volume.
+        let velocity_pct = ((plays_14d as f64 - prior_14d_avg) / (prior_14d_avg + 1.0)) * 100.0;
         if velocity_pct > 200.0 {
             let local_artist_id = local_artists.get(&artist_key).map(|(id, _)| *id);
             out.push(RisingObsessionStat {
@@ -546,7 +550,7 @@ fn load_rising_obsessions(
                 local_artist_id,
                 plays_14d,
                 plays_90d,
-                baseline_14d_avg: round2(baseline_14d_avg),
+                baseline_14d_avg: round2(prior_14d_avg),
                 velocity_pct: round1(velocity_pct),
             });
         }
@@ -1437,11 +1441,41 @@ fn compute_stats_overview_db(
             i64,
         ) = conn.query_row(
             "SELECT
-                AVG(CASE WHEN dr_score IS NOT NULL AND dr_score > 0 THEN dr_score END),
-                AVG(lufs),
-                AVG(true_peak_db),
-                SUM(CASE WHEN dr_score IS NOT NULL AND dr_score > 0 THEN 1 ELSE 0 END),
-                SUM(CASE WHEN lufs IS NOT NULL THEN 1 ELSE 0 END)
+                AVG(CASE
+                    WHEN dr_score IS NOT NULL
+                     AND dr_score >= 0.5
+                     AND dr_score <= 40.0
+                     AND COALESCE(integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN dr_score
+                END),
+                AVG(CASE
+                    WHEN lufs IS NOT NULL
+                     AND lufs > -70.0
+                     AND lufs < 0.0
+                     AND COALESCE(integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN lufs
+                END),
+                AVG(CASE
+                    WHEN true_peak_db IS NOT NULL
+                     AND true_peak_db > -70.0
+                     AND true_peak_db < 24.0
+                     AND COALESCE(integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN true_peak_db
+                END),
+                SUM(CASE
+                    WHEN dr_score IS NOT NULL
+                     AND dr_score >= 0.5
+                     AND dr_score <= 40.0
+                     AND COALESCE(integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN 1 ELSE 0
+                END),
+                SUM(CASE
+                    WHEN lufs IS NOT NULL
+                     AND lufs > -70.0
+                     AND lufs < 0.0
+                     AND COALESCE(integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN 1 ELSE 0
+                END)
              FROM local_tracks",
             [],
             |r| {
@@ -1574,13 +1608,25 @@ fn compute_stats_overview_db(
             play_count: i64,
             raw_variants: HashSet<String>,
         }
+        let mut alias_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT TRIM(raw_genre), TRIM(canonical_genre) FROM genre_aliases",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for (raw, canon) in rows.flatten() {
+                if !raw.is_empty() && !canon.is_empty() {
+                    alias_map.insert(raw.to_ascii_lowercase(), canon);
+                }
+            }
+        }
+
         let mut gmap: HashMap<String, GenreAcc> = HashMap::new();
         let mut stmt = conn.prepare(
-            "SELECT t.id, t.album_id, TRIM(t.genre) AS raw_g,
-                    COALESCE(ga.canonical_genre, TRIM(t.genre)) AS canon_g,
-                    t.external_play_count
+            "SELECT t.id, t.album_id, t.genre, t.external_play_count
              FROM local_tracks t
-             LEFT JOIN genre_aliases ga ON LOWER(TRIM(t.genre)) = LOWER(TRIM(ga.raw_genre))
              WHERE t.genre IS NOT NULL AND TRIM(t.genre) != ''",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1588,25 +1634,38 @@ fn compute_stats_overview_db(
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(3)?,
             ))
         })?;
-        for (tid, alb_id, raw_g, canon_g, ext_plays) in rows.flatten() {
-            let key = canon_g.to_ascii_lowercase();
+        for (tid, alb_id, raw_genre_str, ext_plays) in rows.flatten() {
             let pe_plays = genre_plays_by_track.get(&tid).copied().unwrap_or(0);
             let total_p = pe_plays + if include_external { ext_plays } else { 0 };
-            let acc = gmap.entry(key).or_insert_with(|| GenreAcc {
-                canonical: canon_g,
-                track_count: 0,
-                album_ids: HashSet::new(),
-                play_count: 0,
-                raw_variants: HashSet::new(),
-            });
-            acc.track_count += 1;
-            acc.album_ids.insert(alb_id);
-            acc.play_count += total_p;
-            acc.raw_variants.insert(raw_g);
+            let mut seen_for_track: HashSet<String> = HashSet::new();
+            for part in raw_genre_str.split(';') {
+                let trimmed = part.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let lookup_key = trimmed.to_ascii_lowercase();
+                let canon_g = alias_map
+                    .get(&lookup_key)
+                    .cloned()
+                    .unwrap_or_else(|| trimmed.to_string());
+                let key = canon_g.to_ascii_lowercase();
+                let acc = gmap.entry(key.clone()).or_insert_with(|| GenreAcc {
+                    canonical: canon_g,
+                    track_count: 0,
+                    album_ids: HashSet::new(),
+                    play_count: 0,
+                    raw_variants: HashSet::new(),
+                });
+                acc.raw_variants.insert(trimmed.to_string());
+                if seen_for_track.insert(key) {
+                    acc.track_count += 1;
+                    acc.album_ids.insert(alb_id);
+                    acc.play_count += total_p;
+                }
+            }
         }
 
         let mut list: Vec<GenreStat> = gmap
@@ -1623,10 +1682,11 @@ fn compute_stats_overview_db(
                 }
             })
             .collect();
+        // Sort strictly by track_count descending so bar lengths always match row order
         list.sort_by(|a, b| {
-            b.play_count
-                .cmp(&a.play_count)
-                .then_with(|| b.track_count.cmp(&a.track_count))
+            b.track_count
+                .cmp(&a.track_count)
+                .then_with(|| b.play_count.cmp(&a.play_count))
                 .then_with(|| a.genre.cmp(&b.genre))
         });
         list.truncate(20);
@@ -1710,6 +1770,7 @@ fn compute_stats_overview_db(
                     artist: acc.display,
                     artist_key: ckey,
                     local_artist_id,
+                    image_url: None,
                     collaboration_tracks: acc.tracks,
                     total_plays: acc.plays,
                     co_credited_with,
@@ -1853,10 +1914,48 @@ pub async fn get_stats_overview(
 ) -> Result<Json<StatsOverviewResponse>, ApiError> {
     let now = Utc::now().timestamp();
     let range = q.range;
-    let res = st
+    let mut res = st
         .db
         .run_read(move |conn| compute_stats_overview_db(conn, range.as_deref(), now))
         .await?;
+
+    // Resolve and SQLite-cache Deezer portraits for top Collaborator MVPs that lack a local artist entry
+    // (or have no local banner). Bounded to top 6 with a tight timeout so Stats stays snappy.
+    let missing_indices: Vec<(usize, String)> = res
+        .collector
+        .collaborator_mvp
+        .iter()
+        .enumerate()
+        .take(6)
+        .filter(|(_, c)| c.local_artist_id.is_none() && c.image_url.is_none())
+        .map(|(i, c)| (i, c.artist.clone()))
+        .collect();
+
+    if !missing_indices.is_empty() {
+        let catalog = st.catalog.clone();
+        let futs = missing_indices.into_iter().map(|(idx, name)| {
+            let cat = catalog.clone();
+            async move {
+                let url = tokio::time::timeout(
+                    std::time::Duration::from_millis(1800),
+                    cat.resolve_artist_portrait_cached(&name),
+                )
+                .await
+                .ok()
+                .flatten();
+                (idx, url)
+            }
+        });
+        let resolved = futures_util::future::join_all(futs).await;
+        for (idx, url) in resolved {
+            if let Some(u) = url {
+                if let Some(slot) = res.collector.collaborator_mvp.get_mut(idx) {
+                    slot.image_url = Some(u);
+                }
+            }
+        }
+    }
+
     Ok(Json(res))
 }
 
@@ -2617,7 +2716,9 @@ mod tests {
         // Align a recent timestamp to 23:15 UTC within the last 2 days so quick-dig at hour=23 hits it
         let recent_day_midnight = (now / 86_400) * 86_400 - 86_400;
         let late_night_ts = recent_day_midnight + 23 * 3600 + 900;
-        let old_forgotten_ts = now - 220 * 86_400;
+        // Anchor Portishead's historical plays around midday (12:00-16:00 UTC) so they never
+        // collide with the 23:00 UTC Late Night Rotation window regardless of wall-clock UTC hour.
+        let old_forgotten_ts = recent_day_midnight - 220 * 86_400 + 12 * 3600;
 
         state
             .db
@@ -2850,5 +2951,167 @@ mod tests {
         assert!(lines[0].starts_with("played_at,played_at_iso,artist_name,"));
         assert!(csv_text.contains("Burial"));
         assert!(csv_text.contains("Portishead"));
+    }
+
+    #[tokio::test]
+    async fn rising_obsessions_differentiates_play_volumes_without_flat_643_bug() {
+        let state = test_stats_state();
+        let now = Utc::now().timestamp();
+        let recent_ts = now - 2 * 86_400;
+
+        state
+            .db
+            .run(move |conn| {
+                // Two brand-new artists with 0 prior plays but DIFFERENT recent play volumes (4 vs 12)
+                for i in 0..4 {
+                    record_play_event_detailed(
+                        conn,
+                        &PlayEventInput {
+                            track_title: format!("Track A {}", i),
+                            artist_name: "Artist Four".to_string(),
+                            listen_duration_ms: Some(180_000),
+                            track_duration_ms: Some(200_000),
+                            played_at: Some(recent_ts + i * 300),
+                            ..Default::default()
+                        },
+                        recent_ts + i * 300,
+                    )?;
+                }
+                for i in 0..12 {
+                    record_play_event_detailed(
+                        conn,
+                        &PlayEventInput {
+                            track_title: format!("Track B {}", i),
+                            artist_name: "Artist Twelve".to_string(),
+                            listen_duration_ms: Some(180_000),
+                            track_duration_ms: Some(200_000),
+                            played_at: Some(recent_ts + 5000 + i * 300),
+                            ..Default::default()
+                        },
+                        recent_ts + 5000 + i * 300,
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let ov = state
+            .db
+            .run_read(move |conn| compute_stats_overview_db(conn, Some("all"), now))
+            .await
+            .unwrap();
+
+        let obs = &ov.listening.rising_obsessions;
+        let a4 = obs.iter().find(|o| o.artist == "Artist Four").expect("Artist Four");
+        let a12 = obs.iter().find(|o| o.artist == "Artist Twelve").expect("Artist Twelve");
+        assert!(
+            a12.velocity_pct > a4.velocity_pct,
+            "12-play obsession ({}) must strictly outrank 4-play obsession ({})",
+            a12.velocity_pct,
+            a4.velocity_pct
+        );
+        assert!(
+            (a4.velocity_pct - 642.9).abs() > 1.0 && (a12.velocity_pct - 642.9).abs() > 1.0,
+            "must never stamp flat synthetic 642.9% velocity"
+        );
+        assert_eq!(a4.baseline_14d_avg, 0.0);
+    }
+
+    #[tokio::test]
+    async fn avg_dr14_excludes_null_zero_and_corrupt_tracks_without_scaling() {
+        let state = test_stats_state();
+        let now = Utc::now().timestamp();
+        state
+            .db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (1, 'A', 'A', ?1)",
+                    params![now],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at) VALUES (1, 1, '/a', 'Alb', 5, ?1)",
+                    params![now],
+                )?;
+                // Two valid tracks: DR 10.0 and DR 12.0 -> avg must be 11.0
+                conn.execute(
+                    "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, title, dr_score, lufs, integrity_status, updated_at)
+                     VALUES (1, 1, 1, '/a/1.flac', '1.flac', ?1, 1000, 'flac', 'T1', 10.0, -10.0, 'ok', ?1),
+                            (2, 1, 1, '/a/2.flac', '2.flac', ?1, 1000, 'flac', 'T2', 12.0, -12.0, 'ok', ?1),
+                            (3, 1, 1, '/a/3.flac', '3.flac', ?1, 1000, 'flac', 'T3', 0.0, -6.0, 'ok', ?1),
+                            (4, 1, 1, '/a/4.flac', '4.flac', ?1, 1000, 'flac', 'T4', NULL, NULL, 'ok', ?1),
+                            (5, 1, 1, '/a/5.flac', '5.flac', ?1, 1000, 'flac', 'T5', 1.4, -5.0, 'corrupt', ?1)",
+                    params![now],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let ov = state
+            .db
+            .run_read(move |conn| compute_stats_overview_db(conn, Some("all"), now))
+            .await
+            .unwrap();
+
+        assert_eq!(ov.collector.sonic_averages.avg_dr14, Some(11.0));
+        assert_eq!(ov.collector.sonic_averages.measured_dr_tracks, 2);
+    }
+
+    #[tokio::test]
+    async fn canonical_genres_splits_semicolon_tags_before_aliasing_and_sorts_by_track_count_desc() {
+        let state = test_stats_state();
+        let now = Utc::now().timestamp();
+        state
+            .db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO genre_aliases (raw_genre, canonical_genre)
+                     VALUES ('Electronica', 'Electronic'), ('Hip Hop', 'Hip-Hop')",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_artists (id, folder_name, display_name, updated_at) VALUES (1, 'A', 'A', ?1)",
+                    params![now],
+                )?;
+                conn.execute(
+                    "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at) VALUES (1, 1, '/a', 'Alb', 6, ?1)",
+                    params![now],
+                )?;
+                // 3 tracks with multi-tag Electronic (low plays), 2 with Rock, 1 with Hip-Hop (huge plays = 99)
+                conn.execute(
+                    "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, title, genre, external_play_count, updated_at)
+                     VALUES (1, 1, 1, '/a/1.flac', '1.flac', ?1, 1000, 'flac', 'T1', 'Electronica; Rock; Ambient', 1, ?1),
+                            (2, 1, 1, '/a/2.flac', '2.flac', ?1, 1000, 'flac', 'T2', 'Electronic; Rock', 1, ?1),
+                            (3, 1, 1, '/a/3.flac', '3.flac', ?1, 1000, 'flac', 'T3', 'Electronic; Electronica', 0, ?1),
+                            (4, 1, 1, '/a/4.flac', '4.flac', ?1, 1000, 'flac', 'T4', 'Hip Hop', 99, ?1)",
+                    params![now],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let ov = state
+            .db
+            .run_read(move |conn| compute_stats_overview_db(conn, Some("all"), now))
+            .await
+            .unwrap();
+
+        let genres = &ov.collector.top_genres;
+        // Must NEVER contain the unsplit combined string
+        assert!(
+            !genres.iter().any(|g| g.genre.contains(';')),
+            "semicolon-delimited genres must be split before aggregation: {:?}",
+            genres
+        );
+        // Must be sorted strictly by track_count DESC: Electronic (3) > Rock (2) > Hip-Hop (1) / Ambient (1)
+        assert_eq!(genres[0].genre, "Electronic");
+        assert_eq!(genres[0].track_count, 3);
+        assert_eq!(genres[1].genre, "Rock");
+        assert_eq!(genres[1].track_count, 2);
+        // Track 4 had 99 plays but only 1 track, so Hip-Hop must sort BELOW Electronic (3) and Rock (2)
+        assert_eq!(genres[2].genre, "Hip-Hop");
+        assert_eq!(genres[2].track_count, 1);
     }
 }

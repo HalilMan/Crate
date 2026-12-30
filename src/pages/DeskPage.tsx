@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { HomeHeroCard } from '../components/HomeHeroCard';
@@ -36,6 +36,7 @@ import {
   Card,
   CoverImage,
   EmptyState,
+  HorizontalRail,
   Icon,
   IconButton,
   OwnedCoverBadge,
@@ -61,95 +62,6 @@ function getSessionRotationSeed(): number {
     sessionRotationSeed = Math.floor(Date.now() / 1000) % 10000;
   }
   return sessionRotationSeed;
-}
-
-function HorizontalRail({
-  children,
-  itemCount,
-}: {
-  children: ReactNode;
-  itemCount: number;
-}) {
-  const railRef = useRef<HTMLDivElement | null>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const updateScroll = useCallback(() => {
-    const el = railRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    const el = railRef.current;
-    if (!el) return;
-    updateScroll();
-    const ro = new ResizeObserver(updateScroll);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [itemCount, updateScroll]);
-
-  const scrollByDir = (dir: -1 | 1) => {
-    const el = railRef.current;
-    if (!el) return;
-    const step = Math.max(240, Math.round(el.clientWidth * 0.8));
-    el.scrollBy({ left: dir * step, behavior: 'smooth' });
-  };
-
-  return (
-    <div className="relative">
-      {canScrollLeft && (
-        <button
-          type="button"
-          aria-label="Scroll left"
-          data-pd-tooltip="Scroll left"
-          onClick={() => scrollByDir(-1)}
-          style={{ borderRadius: 'var(--r-pill)' }}
-          className="pd-glass pd-press absolute left-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center text-[var(--pd-ink-1)] transition-transform hover:scale-105"
-        >
-          <Icon name="chevron_left" size={18} />
-        </button>
-      )}
-      {canScrollRight && (
-        <button
-          type="button"
-          aria-label="Scroll right"
-          data-pd-tooltip="Scroll right"
-          onClick={() => scrollByDir(1)}
-          style={{ borderRadius: 'var(--r-pill)' }}
-          className="pd-glass pd-press absolute right-2 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center text-[var(--pd-ink-1)] transition-transform hover:scale-105"
-        >
-          <Icon name="chevron_right" size={18} />
-        </button>
-      )}
-
-      <div
-        ref={railRef}
-        onScroll={updateScroll}
-        style={
-          canScrollLeft || canScrollRight
-            ? (() => {
-                const mask =
-                  canScrollLeft && canScrollRight
-                    ? 'linear-gradient(to right, transparent 0, black 32px, black calc(100% - 32px), transparent 100%)'
-                    : canScrollLeft
-                      ? 'linear-gradient(to right, transparent 0, black 32px, black 100%)'
-                      : 'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)';
-                return { maskImage: mask, WebkitMaskImage: mask };
-              })()
-            : undefined
-        }
-        className="pd-scrollbar-none flex gap-4 overflow-x-auto pb-1"
-      >
-        {children}
-      </div>
-    </div>
-  );
 }
 
 export function DeskPage({
@@ -498,6 +410,7 @@ export function DeskPage({
     }));
 
     const actionable: HeroCardData[] = [...incompleteGroups]
+      .filter((group) => group.owned_count >= 1 && group.tracks.length >= 1)
       .sort((a, b) => a.tracks.length - b.tracks.length)
       .slice(0, 5)
       .map((group) => ({
@@ -709,7 +622,7 @@ export function DeskPage({
             </div>
           </div>
 
-          <HorizontalRail itemCount={heroCards.length}>
+          <HorizontalRail itemCount={heroCards.length} bleedShadow>
             {heroCards.map((card) => {
               const actionGroup = card.actionable
                 ? missingGroupById.get(card.actionable.catalogAlbumId)

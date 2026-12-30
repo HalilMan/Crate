@@ -297,7 +297,8 @@ export function UnifiedAlbumGroup({
           <div aria-hidden="true" className="mx-3 h-px bg-[var(--pd-hairline)]" />
 
           <div
-            className={mobile ? 'px-1.5 py-1.5' : isCompact ? 'px-2 py-1' : 'px-2 py-1.5'}
+            data-album-group-rows="true"
+            className={mobile ? 'p-1.5' : 'p-2'}
             onMouseLeave={() => setHoveredRowIdx(null)}
           >
             {rows.map((row, idx) => {
@@ -310,6 +311,7 @@ export function UnifiedAlbumGroup({
                 <div
                   role={row.onClick ? 'button' : undefined}
                   tabIndex={row.onClick ? 0 : undefined}
+                  data-album-group-row={isCompact ? 'compact' : 'standard'}
                   onMouseEnter={() => setHoveredRowIdx(idx)}
                   onClick={row.onClick}
                   onContextMenu={row.onContextMenu}
@@ -324,20 +326,20 @@ export function UnifiedAlbumGroup({
                       : undefined
                   }
                   style={{ borderRadius: 'var(--r-sm)' }}
-                  className={`group/row relative flex items-center gap-3 overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${
-                    row.onClick ? 'cursor-pointer' : ''
-                  } ${
+                  className={`group/row relative flex items-center overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${
+                    isCompact ? 'gap-2.5' : 'gap-3'
+                  } ${row.onClick ? 'cursor-pointer' : ''} ${
                     mobile
                       ? isCompact
                         ? hasProgress
-                          ? 'min-h-[46px] px-2.5 pt-1.5 pb-2.5'
-                          : 'min-h-[44px] px-2.5 py-1'
-                        : 'min-h-[54px] px-2.5 py-2'
+                          ? 'min-h-[46px] px-3 pt-1.5 pb-2.5'
+                          : 'min-h-[44px] px-3 py-1.5'
+                        : 'min-h-[54px] px-3 py-2'
                       : isCompact
                         ? hasProgress
-                          ? 'min-h-[40px] px-2.5 pt-2 pb-2.5'
-                          : 'min-h-[36px] px-2.5 py-1'
-                        : 'min-h-[52px] px-2.5 py-2'
+                          ? 'min-h-[40px] px-3 pt-1.5 pb-2'
+                          : 'min-h-[36px] px-3 py-1.5'
+                        : 'min-h-[52px] px-3 py-2'
                   }`}
                 >
                   {/* Optional Leading Slot (e.g. Wanted Track Checkbox) */}
@@ -350,8 +352,12 @@ export function UnifiedAlbumGroup({
                     </div>
                   )}
 
-                  {/* Fixed 44px Left X-Axis Slot matching the 44x44 header cover above */}
-                  <div className="flex w-11 shrink-0 items-center justify-center">
+                  {/* Symmetrical Left Slot: compact 24px (w-6) for track#/dot, standard 40px (w-10) for cover */}
+                  <div
+                    className={`flex shrink-0 items-center justify-center ${
+                      isCompact ? 'w-6' : 'w-10'
+                    }`}
+                  >
                     {isCompact ? (
                       row.trackNumber != null && row.trackNumber > 0 ? (
                         <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">

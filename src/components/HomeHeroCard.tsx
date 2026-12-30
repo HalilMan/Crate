@@ -370,43 +370,17 @@ export function HomeHeroCard({
                   className="transition-[width] duration-300"
                 />
               </div>
-
-              {/* Direct Grab N Missing action pill (stops card propagation, never opens peer picker) */}
-              <div className={isMobile ? '-my-1.5' : ''}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onGrabMissing?.();
-                  }}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                  }}
-                  style={{
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: isQueued
-                      ? useLightInk
-                        ? 'rgba(20, 20, 22, 0.12)'
-                        : 'rgba(255, 255, 255, 0.18)'
-                      : 'var(--pd-accent)',
-                    color: isQueued
-                      ? useLightInk
-                        ? 'var(--pd-ink-1)'
-                        : '#FFFFFF'
-                      : 'var(--pd-accent-ink)',
-                  }}
-                  className={`pd-press pd-micro pd-tabular inline-flex cursor-pointer items-center gap-1.5 px-3 font-semibold transition-opacity hover:opacity-95 ${
-                    isMobile ? 'min-h-[44px]' : 'h-8'
-                  }`}
-                >
-                  <Icon name={isQueued ? 'downloading' : 'download'} size={15} filled />
-                  <span className="whitespace-nowrap">
-                    {isQueued
-                      ? 'Hunting…'
-                      : `Grab ${card.actionable?.missingCount ?? 1} Missing`}
-                  </span>
-                </button>
-              </div>
+              <span
+                className={`pd-micro pd-tabular truncate ${
+                  useLightInk ? 'text-[var(--pd-ink-3)]' : 'text-white/65'
+                }`}
+              >
+                {card.actionable
+                  ? `${card.actionable.missingCount} ${
+                      card.actionable.missingCount === 1 ? 'track' : 'tracks'
+                    } left`
+                  : ''}
+              </span>
             </div>
           </div>
         )}
@@ -461,7 +435,9 @@ export function HomeHeroCard({
       {/* Shared Aligned Y-Axis Title Baseline Zone (identical Y offset across all 5 templates) */}
       <div
         data-hero-title-zone="true"
-        className="relative z-10 mt-auto flex flex-col justify-end pt-3"
+        className={`relative z-10 mt-auto flex flex-col justify-end pt-3 ${
+          card.template === 'actionable' ? 'pr-12' : ''
+        }`}
       >
         <p
           className={`pd-micro pd-tabular truncate ${
@@ -494,6 +470,57 @@ export function HomeHeroCard({
           {card.subtitle}
         </p>
       </div>
+
+      {/* Bottom-right round accent download button on Finish This Record (replaces bulky pill) */}
+      {card.template === 'actionable' && (
+        <button
+          type="button"
+          data-hero-grab-btn="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            onGrabMissing?.();
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+          }}
+          aria-label={
+            isQueued
+              ? 'Hunting missing tracks'
+              : `Grab ${card.actionable?.missingCount ?? 1} missing tracks`
+          }
+          data-pd-tooltip={
+            isMobile
+              ? undefined
+              : isQueued
+                ? 'Hunting missing tracks'
+                : `Grab ${card.actionable?.missingCount ?? 1} missing`
+          }
+          style={{
+            borderRadius: 'var(--r-pill)',
+            backgroundColor: isQueued
+              ? useLightInk
+                ? 'rgba(20, 20, 22, 0.14)'
+                : 'rgba(255, 255, 255, 0.18)'
+              : 'var(--pd-accent)',
+            color: isQueued
+              ? useLightInk
+                ? 'var(--pd-ink-1)'
+                : '#FFFFFF'
+              : 'var(--pd-accent-ink)',
+            boxShadow: isQueued ? undefined : '0 6px 16px rgba(0, 0, 0, 0.28)',
+          }}
+          className={`pd-press absolute bottom-3.5 right-3.5 z-20 inline-flex cursor-pointer items-center justify-center transition-transform hover:scale-105 ${
+            isMobile ? 'h-11 w-11 min-h-[44px] min-w-[44px]' : 'h-10 w-10'
+          }`}
+        >
+          <Icon
+            name={isQueued ? 'progress_activity' : 'download'}
+            size={isMobile ? 22 : 20}
+            filled={!isQueued}
+            className={isQueued ? 'animate-spin' : undefined}
+          />
+        </button>
+      )}
     </div>
   );
 }

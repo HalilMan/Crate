@@ -4,7 +4,12 @@ import { api } from '../api/client';
 import { FixMatchModal } from '../components/FixMatchModal';
 import { InlineAlbumAction, InlineTrackAction } from '../components/InlineDownloadControl';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
-import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
+import {
+  isSamePlayerTrack,
+  useEffectivePlayback,
+  usePlayerStore,
+  type PlayerTrack,
+} from '../components/MiniPlayerBar';
 import { parseTrackArtistCredits } from '../lib/artistCredits';
 import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -114,8 +119,9 @@ export function AlbumDetailPage({
     setFallbackCatalog(null);
   }, [localAlbumId, catalogProvider, catalogId]);
   const playTrack = usePlayerStore((s) => s.playTrack);
-  const { current: effectiveTrack } = useEffectivePlayback({ tickProgress: false });
-  const currentTrackUrl = effectiveTrack?.srcUrl ?? null;
+  const { current: effectiveTrack, playing: effectivePlaying } = useEffectivePlayback({
+    tickProgress: false,
+  });
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
@@ -954,6 +960,13 @@ export function AlbumDetailPage({
                 </span>
               ) : undefined;
 
+              const isRowActive = isSamePlayerTrack(effectiveTrack, {
+                localTrackId: t.local_track_id ?? null,
+                catalogTrackId: t.id,
+                srcUrl: trackSrcUrl,
+              });
+              const isRowPlaying = isRowActive && effectivePlaying;
+
               return (
                 <TrackRow
                   key={t.id}
@@ -962,10 +975,17 @@ export function AlbumDetailPage({
                   subtitle={trackSubtitle}
                   duration={fmtMs(t.duration_ms)}
                   hasActions={catListHasActions}
-                  active={Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl)}
+                  active={isRowActive}
+                  playing={isRowPlaying}
                   muted={!t.local_track_id || job?.status === 'failed'}
                   onPlay={canPlay ? handlePlayThis : undefined}
-                  playLabel={t.local_track_id ? `Play ${t.title}` : `Play 30s preview of ${t.title}`}
+                  playLabel={
+                    isRowPlaying
+                      ? `Pause ${t.title}`
+                      : t.local_track_id
+                        ? `Play ${t.title}`
+                        : `Play 30s preview of ${t.title}`
+                  }
                   onContextMenu={(e) =>
                     openCrateContextMenu(
                       e,
@@ -1228,6 +1248,12 @@ export function AlbumDetailPage({
                 </span>
               ) : undefined;
 
+              const isLocalActive = isSamePlayerTrack(effectiveTrack, {
+                localTrackId: t.id,
+                srcUrl: trackSrcUrl,
+              });
+              const isLocalPlaying = isLocalActive && effectivePlaying;
+
               return (
                 <TrackRow
                   key={t.id}
@@ -1236,9 +1262,10 @@ export function AlbumDetailPage({
                   subtitle={localSubtitle}
                   duration={fmtMs(t.duration_ms)}
                   hasActions={localListHasActions}
-                  active={Boolean(trackSrcUrl && currentTrackUrl === trackSrcUrl)}
+                  active={isLocalActive}
+                  playing={isLocalPlaying}
                   onPlay={handlePlayLocal}
-                  playLabel={`Play ${t.title}`}
+                  playLabel={isLocalPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
                   onContextMenu={(e) =>
                     openCrateContextMenu(
                       e,

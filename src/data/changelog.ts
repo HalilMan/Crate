@@ -318,7 +318,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
     version: '2.0.0',
     date: 'December 2026',
-    headline: 'Platter Dynamic 1 — Complete Crate 2.0 Redesign',
+    headline: 'Platter Dynamic 1: Complete Crate 2.0 Redesign',
     summary:
       'A ground-up visual and architectural overhaul on Desktop and Android: expressive typography, adaptive Dynamic Color, real Home recommendations, unified detail views, frosted chrome, and brand-new vinyl app icons.',
     sections: [
@@ -373,7 +373,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       {
         category: 'Design',
         items: [
-          'Crate v2 Flush Studio Chassis redesign — 3 calibrated themes, Instrument Sans + IBM Plex Mono typography, uniform geometry, global user-select: none, docked Mini Player with volume slider, and docked Tape Deck',
+          'Crate v2 Flush Studio Chassis redesign: 3 calibrated themes, Instrument Sans + IBM Plex Mono typography, uniform geometry, global user-select: none, docked Mini Player with volume slider, and docked Tape Deck',
           'Single unified 44px draggable frameless titlebar (toggleable in Settings)',
           'Switched icon pack to Phosphor Icons, removed raw <select> elements, added custom right-click context menu, and calmed visual hierarchy',
         ],
@@ -404,9 +404,9 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       {
         category: 'Design',
         items: [
-          '4 Surface Themes — Warm Charcoal, Pure OLED Black, Slate Graphite, and Studio Paper Light with WCAG AA contrast across desktop and mobile',
+          '4 Surface Themes: Warm Charcoal, Pure OLED Black, Slate Graphite, and Studio Paper Light with WCAG AA contrast across desktop and mobile',
           '6 Accent Swatches + custom hex picker with automatic button text contrast',
-          'Typography relief — bundled IBM Plex Mono (Soft Tech), Clean Sans, or Classic Mono reserved strictly for specs, codecs, speeds, counts, and paths',
+          'Typography relief: bundled IBM Plex Mono (Soft Tech), Clean Sans, or Classic Mono reserved strictly for specs, codecs, speeds, counts, and paths',
           'UI Density modes (Comfortable / Compact) and toggleable sleeve-art Ambient Cover Glow',
         ],
       },

@@ -3,6 +3,7 @@ import {
   computeZeroOrphanCount,
   getAdaptiveHomeSectionOrder,
   getTimeOfDayBucket,
+  isEligibleActionableHero,
   mixHeroHighlights,
   type HeroCandidatePools,
   type HeroCardData,
@@ -19,6 +20,17 @@ function mkCard(template: HeroTemplateId, idx: number): HeroCardData {
     subtitle: `Subtitle ${idx}`,
     coverUrl: `https://example.com/${template}-${idx}.jpg`,
     toneVar: 'var(--pd-accent)',
+    ...(template === 'actionable'
+      ? {
+          actionable: {
+            catalogAlbumId: `cat-${idx}`,
+            localAlbumId: idx,
+            ownedCount: 4,
+            totalCount: 10,
+            missingCount: 6,
+          },
+        }
+      : {}),
   };
 }
 
@@ -100,6 +112,68 @@ assert.equal(interleaved.length, 5);
 assertInvariants(interleaved, 'twoNonActionable');
 
 // 4. Graceful degradation on fresh/empty and single-template libraries
+// 4a. Actionable hero strictly requires ownedCount >= 1 && missingCount >= 1 (never 0/1 unowned singles)
+assert.equal(
+  isEligibleActionableHero({
+    catalogAlbumId: 'single-0',
+    localAlbumId: null,
+    ownedCount: 0,
+    totalCount: 1,
+    missingCount: 1,
+  }),
+  false,
+  '0/1 unowned single must NEVER qualify as Finish This Record',
+);
+assert.equal(
+  isEligibleActionableHero({
+    catalogAlbumId: 'complete-10',
+    localAlbumId: 5,
+    ownedCount: 10,
+    totalCount: 10,
+    missingCount: 0,
+  }),
+  false,
+  'complete album with 0 missing must not qualify as Finish This Record',
+);
+assert.equal(
+  isEligibleActionableHero({
+    catalogAlbumId: 'partial-12',
+    localAlbumId: 7,
+    ownedCount: 9,
+    totalCount: 12,
+    missingCount: 3,
+  }),
+  true,
+  'partial album with owned >= 1 && missing >= 1 must qualify',
+);
+
+const unownedActionableOnly = mixHeroHighlights(
+  {
+    newDrops: [],
+    actionable: [
+      {
+        ...mkCard('actionable', 99),
+        actionable: {
+          catalogAlbumId: 'unowned-single',
+          localAlbumId: null,
+          ownedCount: 0,
+          totalCount: 1,
+          missingCount: 1,
+        },
+      },
+    ],
+    anniversary: [],
+    rising: [],
+    vault: [mkCard('vault_spotlight', 1)],
+  },
+  { maxCards: 5 },
+);
+assert.equal(
+  unownedActionableOnly.some((c) => c.template === 'actionable'),
+  false,
+  'mixHeroHighlights must filter out 0/1 unowned actionable candidates',
+);
+
 const emptyMixed = mixHeroHighlights(
   { newDrops: [], actionable: [], anniversary: [], rising: [], vault: [] },
   { maxCards: 5 },

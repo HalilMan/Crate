@@ -425,6 +425,7 @@ export function MobileDeskTab({
     }));
 
     const actionable: HeroCardData[] = [...(missing?.groups ?? [])]
+      .filter((group) => group.owned_count >= 1 && group.tracks.length >= 1)
       .sort((a, b) => a.tracks.length - b.tracks.length)
       .slice(0, 5)
       .map((group) => ({

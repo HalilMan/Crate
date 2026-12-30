@@ -356,6 +356,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  openExternalUrl: (url: string) =>
+    apiFetch<{ ok: boolean; url: string }>('/api/v1/system/open-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
   fixAlbumCover: (albumId: number) =>
     apiFetch<{ ok: boolean; cover_path: string; cover_url: string }>(
       `/api/v1/library/albums/${albumId}/fix-cover`,

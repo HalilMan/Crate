@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { ByokProviderId, ByokProviderStatus } from '../api/types';
+import { openExternalUrl } from '../lib/externalUrl';
 import { useEffectiveReduceMotion } from '../lib/liveMedia';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { Badge, Button, Card, Icon, Input, Toggle } from '../ui';
@@ -24,7 +25,7 @@ const BYOK_PROVIDERS: ByokProviderMeta[] = [
     name: 'Fanart.tv',
     icon: 'photo_library',
     subtitle: 'High-resolution artist portraits & album artwork fallbacks',
-    explanation: 'Stored locally in your OS keychain — never written to plain-text config files.',
+    explanation: 'Stored locally in your OS keychain, never written to plain-text config files.',
     docsUrl: 'https://fanart.tv/get-an-api-key/',
     docsLabel: 'Get a free Fanart.tv key',
     placeholder: 'Paste your Fanart.tv personal API key',
@@ -54,7 +55,7 @@ const BYOK_PROVIDERS: ByokProviderMeta[] = [
     name: 'ListenBrainz',
     icon: 'neurology',
     subtitle: 'Open-source similar artists & scrobble sync',
-    explanation: 'Stored locally in your OS keychain — your raw token is never exposed after saving.',
+    explanation: 'Stored locally in your OS keychain. Your raw token is never exposed after saving.',
     docsUrl: 'https://listenbrainz.org/settings/',
     docsLabel: 'Copy your ListenBrainz user token',
     placeholder: 'Paste your ListenBrainz user token',
@@ -65,10 +66,12 @@ interface ByokRowProps {
   meta: ByokProviderMeta;
   status: ByokProviderStatus | undefined;
   reduceMotion: boolean;
+  isFirst: boolean;
+  isLast: boolean;
   onRefresh: () => void;
 }
 
-function ByokProviderRow({ meta, status, reduceMotion, onRefresh }: ByokRowProps) {
+function ByokProviderRow({ meta, status, reduceMotion, isFirst, isLast, onRefresh }: ByokRowProps) {
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -170,7 +173,10 @@ function ByokProviderRow({ meta, status, reduceMotion, onRefresh }: ByokRowProps
   const canTest = draftKey.trim().length > 0 || hasKey;
 
   return (
-    <div className="py-4 first:pt-1 last:pb-1">
+    <div
+      data-byok-row={meta.id}
+      className={`${isFirst ? 'pt-1' : 'pt-4'} ${isLast ? 'pb-1' : 'pb-4'}`}
+    >
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -226,19 +232,18 @@ function ByokProviderRow({ meta, status, reduceMotion, onRefresh }: ByokRowProps
               backgroundColor: 'var(--pd-surface-1)',
               border: '1px solid var(--pd-hairline)',
             }}
-            className="mt-3 space-y-3 p-3.5"
+            className="mt-3.5 mb-1 space-y-3 p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="pd-caption text-[var(--pd-ink-2)]">{meta.explanation}</p>
-              <a
-                href={meta.docsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="pd-caption inline-flex shrink-0 items-center gap-1 font-medium text-[var(--pd-accent)] hover:underline"
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(meta.docsUrl)}
+                className="pd-caption inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--pd-accent)] hover:underline"
               >
                 <span>{meta.docsLabel}</span>
                 <Icon name="open_in_new" size={14} />
-              </a>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -255,7 +260,7 @@ function ByokProviderRow({ meta, status, reduceMotion, onRefresh }: ByokRowProps
                   }}
                   placeholder={
                     hasKey && maskedHint
-                      ? `Saved (${maskedHint}) — enter a new key to replace`
+                      ? `Saved (${maskedHint}), enter a new key to replace`
                       : meta.placeholder
                   }
                   onKeyDown={(e) => {
@@ -376,7 +381,7 @@ export function ByokIntegrationsSection() {
                 </Badge>
               </div>
               <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
-                Syncs scrobbles, live import events, playlists, and lossless upgrade triggers locally with Noctis on loopback — zero cloud account needed.
+                Syncs scrobbles, live import events, playlists, and lossless upgrade triggers locally with Noctis on loopback, with zero cloud account needed.
               </p>
             </div>
           </div>
@@ -452,6 +457,8 @@ export function ByokIntegrationsSection() {
                   meta={meta}
                   status={statusMap.get(meta.id)}
                   reduceMotion={reduceMotion}
+                  isFirst={idx === 0}
+                  isLast={idx === BYOK_PROVIDERS.length - 1}
                   onRefresh={() => void qc.invalidateQueries({ queryKey: ['byok-providers'] })}
                 />
               </div>

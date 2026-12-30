@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { api } from '../api/client';
 import { CHANGELOG_RELEASES } from '../data/changelog';
+import { openExternalUrl } from '../lib/externalUrl';
 import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
 import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
 import {
@@ -1201,7 +1202,7 @@ export function SettingsModal({
                 <div>
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Live Preview</h2>
                   <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
-                    Cabinet Grotesk display &amp; Rethink Sans UI — updates instantaneously with your theme, OLED boost, and font scale.
+                    Cabinet Grotesk display &amp; Rethink Sans UI update instantaneously with your theme, OLED boost, and font scale.
                   </p>
                 </div>
 
@@ -2863,15 +2864,27 @@ export function SettingsModal({
                     size="sm"
                     variant="ghost"
                     icon="open_in_new"
-                    onClick={() =>
-                      window.open(
-                        `https://github.com/${GITHUB_REPO}`,
-                        '_blank',
-                        'noopener,noreferrer',
-                      )
-                    }
+                    onClick={() => void openExternalUrl(`https://github.com/${GITHUB_REPO}`)}
                   >
                     GitHub Repository
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="bug_report"
+                    onClick={() =>
+                      void openExternalUrl(`https://github.com/${GITHUB_REPO}/issues`)
+                    }
+                  >
+                    Issues
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="forum"
+                    onClick={() => void openExternalUrl('https://discord.gg/xnfAFuZFQu')}
+                  >
+                    Join Discord
                   </Button>
                 </div>
               </Card>

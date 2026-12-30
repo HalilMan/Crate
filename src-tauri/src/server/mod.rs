@@ -671,6 +671,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/settings", get(routes::audit::get_settings))
         .route("/api/v1/settings", patch(routes::audit::update_settings))
         .route("/api/v1/system/pick-folder", post(routes::audit::pick_library_folder))
+        .route("/api/v1/system/open-url", post(routes::system::open_external_url))
         .route("/api/v1/system/cleanup-staging", post(routes::audit::cleanup_staging))
         .route(
             "/api/v1/system/diagnostics",

@@ -61,7 +61,10 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 ### 2.3 Locked Viewport Frame & Dynamic `<main>` Bottom Clearance
 - Root mobile shell MUST be `h-[100dvh] w-full overflow-hidden flex flex-col relative` — never scroll `html` or `body`.
 - All horizontal page padding uses `var(--p1a-gutter)` (`16px`).
-- Only `<main>` scrolls (`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pd-scrollbar-none`), hiding native WebView scrollbars so they never appear or steal right-side margin on `360px` phones. Its bottom padding dynamically clears floating chrome so the last row is never obscured:
+- Only `<main>` scrolls (`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pd-scrollbar-none`), hiding native WebView scrollbars so they never appear or steal right-side margin on `360px` phones.
+- **`0px` Invisible Scrollbars (Locked Invariant):** Native scrollbars MUST NEVER take layout width, reserve gutters, or shift page layout anywhere across Mobile or Desktop (`scrollbar-width: none` + `::-webkit-scrollbar { width: 0; height: 0; display: none; }`).
+- **Scroll-Aware Edge-Fade Masks (Locked Invariant):** Every horizontal scrollable rail, chip strip, and overflowing search/filter text input MUST apply smooth CSS `mask-image` edge fades (horizontal rails fade left only when scrolled past start and fade right only when more content remains; overflowing text inputs fade their overflowing right edge so text never hard-clips mid-letter).
+- Its bottom padding dynamically clears floating chrome so the last row is never obscured:
   - **Mini Player inactive:**
     `padding-bottom: calc(var(--p1a-nav-h) + var(--p1a-safe-bottom) + 16px);`
   - **Mini Player active:**

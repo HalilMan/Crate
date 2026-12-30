@@ -595,8 +595,20 @@ pub fn query_library_albums(
                 MAX(t.sample_rate) AS max_sample_rate,
                 COALESCE(MAX(t.codec), '') AS primary_codec,
                 al.album_artist, al.group_key, al.release_date,
-                AVG(CASE WHEN t.dr_score IS NOT NULL AND t.dr_score > 0 THEN t.dr_score END) AS avg_dr14,
-                AVG(CASE WHEN t.lufs IS NOT NULL THEN t.lufs END) AS avg_lufs
+                AVG(CASE
+                    WHEN t.dr_score IS NOT NULL
+                     AND t.dr_score >= 0.5
+                     AND t.dr_score <= 40.0
+                     AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN t.dr_score
+                END) AS avg_dr14,
+                AVG(CASE
+                    WHEN t.lufs IS NOT NULL
+                     AND t.lufs > -70.0
+                     AND t.lufs < 0.0
+                     AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')
+                    THEN t.lufs
+                END) AS avg_lufs
          FROM local_albums al
          JOIN local_artists ar ON ar.id = al.artist_id
          LEFT JOIN local_tracks t ON t.album_id = al.id

@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 use url_intent::{
-    fetch_spotify_oembed, parse_url_intent, ParsedUrlIntent, UrlIntentKind, UrlIntentResolution,
+    fetch_spotify_metadata, parse_url_intent, ParsedUrlIntent, UrlIntentKind, UrlIntentResolution,
     UrlIntentSource,
 };
 
@@ -2106,17 +2106,99 @@ impl CatalogService {
                 }
             },
             UrlIntentSource::Spotify => {
-                if let Ok(oembed) = fetch_spotify_oembed(&self.http, &intent.canonical_url).await {
-                    let clean_title = oembed.title.unwrap_or_default().trim().to_string();
+                if let Ok(meta) =
+                    fetch_spotify_metadata(&self.http, &intent.canonical_url, intent.kind).await
+                {
+                    let clean_title = meta.title.unwrap_or_default().trim().to_string();
+                    let clean_artist = meta
+                        .artist
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
                     if !clean_title.is_empty() {
-                        resp.corrected_query = Some(clean_title.clone());
-                        if let Ok(dz) = self.fetch_deezer_search_singleflight(&clean_title).await {
+                        let search_query = match (intent.kind, clean_artist.as_deref()) {
+                            (UrlIntentKind::Track | UrlIntentKind::Album, Some(artist))
+                                if !normalize_title(&clean_title)
+                                    .contains(&normalize_title(artist)) =>
+                            {
+                                format!("{} {}", artist, clean_title)
+                            }
+                            _ => clean_title.clone(),
+                        };
+                        resp.corrected_query = Some(search_query.clone());
+                        if let Ok(dz) = self.fetch_deezer_search_singleflight(&search_query).await {
                             resp.artists = dz.artists;
                             resp.albums = dz.albums;
                             resp.tracks = dz.tracks;
                         }
+                        if resp.tracks.is_empty()
+                            && resp.albums.is_empty()
+                            && resp.artists.is_empty()
+                            && search_query != clean_title
+                        {
+                            if let Ok(dz) = self.fetch_deezer_search_singleflight(&clean_title).await
+                            {
+                                resp.artists = dz.artists;
+                                resp.albums = dz.albums;
+                                resp.tracks = dz.tracks;
+                            }
+                        }
+
+                        let norm_title = normalize_title(&clean_title);
+                        let norm_artist = clean_artist.as_deref().map(normalize_title);
+
+                        let artist_score = |candidate_artist: &str| -> i32 {
+                            let Some(ref target) = norm_artist else {
+                                return 0;
+                            };
+                            if target.is_empty() {
+                                return 0;
+                            }
+                            let cand = normalize_title(candidate_artist);
+                            if cand == *target {
+                                120
+                            } else if !cand.is_empty()
+                                && (cand.contains(target.as_str())
+                                    || target.contains(cand.as_str()))
+                            {
+                                80
+                            } else {
+                                let sim = fuzzy_similarity(&cand, target);
+                                if sim >= 0.72 {
+                                    (sim * 70.0) as i32
+                                } else {
+                                    -60
+                                }
+                            }
+                        };
+
+                        let title_score = |candidate_title: &str| -> i32 {
+                            let cand = normalize_title(candidate_title);
+                            if cand == norm_title {
+                                100
+                            } else if !norm_title.is_empty()
+                                && (cand.contains(&norm_title) || norm_title.contains(&cand))
+                            {
+                                65
+                            } else {
+                                (fuzzy_similarity(&cand, &norm_title) * 60.0) as i32
+                            }
+                        };
+
                         match intent.kind {
                             UrlIntentKind::Artist => {
+                                if let Some((best_idx, _)) = resp
+                                    .artists
+                                    .iter()
+                                    .enumerate()
+                                    .max_by_key(|(_, a)| title_score(&a.name))
+                                {
+                                    if best_idx > 0 {
+                                        let best = resp.artists.remove(best_idx);
+                                        resp.artists.insert(0, best);
+                                    }
+                                }
                                 if let Some(art) = resp.artists.first() {
                                     resp.url_intent = Some(UrlIntentResolution {
                                         source: UrlIntentSource::Spotify,
@@ -2125,13 +2207,26 @@ impl CatalogService {
                                         id: art.id.clone(),
                                         title: art.name.clone(),
                                         subtitle: Some("Resolved from Spotify".to_string()),
-                                        image_url: art.image_url.clone().or(oembed.thumbnail_url),
+                                        image_url: art.image_url.clone().or(meta.thumbnail_url),
                                         local_id: art.local_artist_id,
                                         album_id: None,
                                     });
                                 }
                             }
                             UrlIntentKind::Album => {
+                                if let Some((best_idx, _)) = resp
+                                    .albums
+                                    .iter()
+                                    .enumerate()
+                                    .max_by_key(|(_, a)| {
+                                        title_score(&a.title) + artist_score(&a.artist_name)
+                                    })
+                                {
+                                    if best_idx > 0 {
+                                        let best = resp.albums.remove(best_idx);
+                                        resp.albums.insert(0, best);
+                                    }
+                                }
                                 if let Some(alb) = resp.albums.first() {
                                     resp.url_intent = Some(UrlIntentResolution {
                                         source: UrlIntentSource::Spotify,
@@ -2140,22 +2235,43 @@ impl CatalogService {
                                         id: alb.id.clone(),
                                         title: alb.title.clone(),
                                         subtitle: Some(alb.artist_name.clone()),
-                                        image_url: alb.cover_url.clone().or(oembed.thumbnail_url),
+                                        image_url: alb.cover_url.clone().or(meta.thumbnail_url),
                                         local_id: alb.local_album_id,
                                         album_id: Some(alb.id.clone()),
                                     });
                                 }
                             }
                             UrlIntentKind::Track => {
-                                if let Some(tr) = resp.tracks.first() {
+                                if let Some((best_idx, _)) = resp
+                                    .tracks
+                                    .iter()
+                                    .enumerate()
+                                    .max_by_key(|(_, t)| {
+                                        let best_art_score = std::iter::once(t.artist_name.as_str())
+                                            .chain(t.artists.iter().map(String::as_str))
+                                            .map(&artist_score)
+                                            .max()
+                                            .unwrap_or(0);
+                                        title_score(&t.title) + best_art_score
+                                    })
+                                {
+                                    if best_idx > 0 {
+                                        let best = resp.tracks.remove(best_idx);
+                                        resp.tracks.insert(0, best);
+                                    }
+                                }
+                                if let Some(tr) = resp.tracks.first().cloned() {
                                     resp.url_intent = Some(UrlIntentResolution {
                                         source: UrlIntentSource::Spotify,
                                         kind: UrlIntentKind::Track,
                                         provider: tr.provider.clone(),
                                         id: tr.id.clone(),
                                         title: tr.title.clone(),
-                                        subtitle: Some(format!("{} · {}", tr.artist_name, tr.album_title)),
-                                        image_url: tr.cover_url.clone().or(oembed.thumbnail_url),
+                                        subtitle: Some(format!(
+                                            "{} · {}",
+                                            tr.artist_name, tr.album_title
+                                        )),
+                                        image_url: tr.cover_url.clone().or(meta.thumbnail_url),
                                         local_id: tr.local_track_id,
                                         album_id: if tr.album_id.is_empty() {
                                             None
@@ -2163,6 +2279,19 @@ impl CatalogService {
                                             Some(tr.album_id.clone())
                                         },
                                     });
+                                    if !tr.album_id.is_empty()
+                                        && !resp.albums.iter().any(|a| a.id == tr.album_id)
+                                    {
+                                        if let Ok(det) = self
+                                            .get_or_fetch_album_detail_cached(
+                                                &tr.provider,
+                                                &tr.album_id,
+                                            )
+                                            .await
+                                        {
+                                            resp.albums.insert(0, det.album);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2263,6 +2392,39 @@ impl CatalogService {
             tr.shared_from_album_id = None;
             tr.shared_from_album_title = None;
         }
+    }
+
+    /// Fast SQLite-cached artist portrait lookup via zero-auth Deezer search.
+    /// Returns a validated portrait URL (never placeholders) when found.
+    pub async fn resolve_artist_portrait_cached(&self, raw_name: &str) -> Option<String> {
+        let name = raw_name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let target_norm = normalize_title(name);
+        if target_norm.is_empty() {
+            return None;
+        }
+        let list = self.resolve_artists_by_name(name, false).await.ok()?;
+        list.iter()
+            .find(|a| {
+                normalize_title(&a.name) == target_norm
+                    && a.image_url
+                        .as_deref()
+                        .map(is_valid_artist_portrait_url)
+                        .unwrap_or(false)
+            })
+            .or_else(|| {
+                list.iter().find(|a| {
+                    let cand = normalize_title(&a.name);
+                    (cand.contains(&target_norm) || target_norm.contains(&cand))
+                        && a.image_url
+                            .as_deref()
+                            .map(is_valid_artist_portrait_url)
+                            .unwrap_or(false)
+                })
+            })
+            .and_then(|a| a.image_url.clone())
     }
 
     pub async fn resolve_artists_by_name(

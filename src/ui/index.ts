@@ -16,6 +16,7 @@ export {
 } from './ContextMenu';
 export { CoverImage, type CoverImageProps, type CoverRadius } from './CoverImage';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
+export { HorizontalRail, type HorizontalRailProps } from './HorizontalRail';
 export { Icon, type IconProps, type IconSize } from './Icon';
 export { IconButton, type IconButtonProps, type IconButtonVariant } from './IconButton';
 export { Input, type InputProps } from './Input';

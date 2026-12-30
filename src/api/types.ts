@@ -1146,6 +1146,7 @@ export interface CollaboratorMvpStat {
   artist: string;
   artist_key: string;
   local_artist_id: number | null;
+  image_url?: string | null;
   collaboration_tracks: number;
   total_plays: number;
   co_credited_with: string[];

@@ -393,18 +393,75 @@ pre,
   box-shadow: var(--pd-glass-shadow);
 }
 
-/* Mobile P1A helpers: hidden scrollbars & top-hairline-only frosted bottom nav */
+/* Global 0px Invisible Scrollbars (Locked P1D + P1A Invariant):
+ * Native scrollbars never reserve layout width, gutters, or cause horizontal shift across tabs. */
+html,
+body,
+*,
+*::before,
+*::after,
 .pd-scrollbar-none,
 .p1a-shell main {
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
 }
 
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar,
 .pd-scrollbar-none::-webkit-scrollbar,
 .p1a-shell main::-webkit-scrollbar {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* Scroll-aware smooth edge-fade masks for overflowing search & filter text inputs */
+.pd-input-field[data-overflow-right="true"]:not([data-overflow-left="true"]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+.pd-input-field[data-overflow-left="true"]:not([data-overflow-right="true"]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 18px,
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 18px,
+    #000 100%
+  );
+}
+
+.pd-input-field[data-overflow-left="true"][data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
 }
 
 .p1a-shell {

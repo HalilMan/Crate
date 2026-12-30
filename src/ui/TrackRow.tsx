@@ -30,6 +30,8 @@ export interface TrackRowProps {
   onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
   /** Highlight row as currently playing or active */
   active?: boolean;
+  /** Whether this row is actively playing right now (flips hover/active icon to pause) */
+  playing?: boolean;
   /** Calm muted styling for missing / unowned / failed tracks */
   muted?: boolean;
   /** Extra classes on root grid container */
@@ -57,6 +59,7 @@ export function TrackRow({
   onClick,
   onContextMenu,
   active = false,
+  playing = false,
   muted = false,
   className = '',
 }: TrackRowProps) {
@@ -95,7 +98,13 @@ export function TrackRow({
                 : muted
                   ? 'text-[var(--pd-ink-3)]/70'
                   : 'text-[var(--pd-ink-3)]'
-            } ${onPlay ? 'transition-opacity group-hover:opacity-0' : ''}`}
+            } ${
+              onPlay
+                ? playing
+                  ? 'opacity-0'
+                  : 'transition-opacity group-hover:opacity-0'
+                : ''
+            }`}
           >
             {trackNumber}
           </span>
@@ -106,12 +115,14 @@ export function TrackRow({
                 e.stopPropagation();
                 onPlay();
               }}
-              aria-label={playLabel}
-              data-pd-tooltip={playLabel}
-              className="pd-press absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full opacity-0 transition-[opacity,background-color] hover:bg-[var(--pd-accent-soft)] group-hover:opacity-100"
+              aria-label={playing ? `Pause ${playLabel.replace(/^Play\s+/i, '')}` : playLabel}
+              data-pd-tooltip={playing ? 'Pause' : playLabel}
+              className={`pd-press absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-[opacity,background-color] hover:bg-[var(--pd-accent-soft)] ${
+                playing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+              }`}
             >
               <Icon
-                name="play_arrow"
+                name={playing ? 'pause' : 'play_arrow'}
                 size={20}
                 filled
                 style={{ color: 'var(--pd-accent)' }}

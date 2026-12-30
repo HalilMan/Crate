@@ -268,7 +268,7 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
     let mut non_silent_24: u64 = 0;
     let mut zero_lsb_24: u64 = 0;
     let mut decoded_frames: u64 = 0;
-    let mut loudness_acc = LoudnessAccumulator::new(channels, sample_rate);
+    let mut loudness_acc: Option<LoudnessAccumulator> = None;
 
     let mut sample_buf_f32: Option<SampleBuffer<f32>> = None;
     let mut sample_buf_i32: Option<SampleBuffer<i32>> = None;
@@ -396,7 +396,10 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
         buf_f.copy_interleaved_ref(decoded);
         let floats = buf_f.samples();
 
-        loudness_acc.push_interleaved(floats);
+        let acc = loudness_acc.get_or_insert_with(|| {
+            LoudnessAccumulator::new(ch_count, spec.rate.max(1))
+        });
+        acc.push_interleaved(floats);
 
         for frame in floats.chunks_exact(ch_count) {
             let sum: f32 = frame.iter().copied().sum();
@@ -455,7 +458,9 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
         None
     };
 
-    let loudness = loudness_acc.finalize();
+    let loudness = loudness_acc
+        .unwrap_or_else(|| LoudnessAccumulator::new(channels, sample_rate))
+        .finalize();
 
     Ok(DecodedAudio {
         codec: detected_codec,

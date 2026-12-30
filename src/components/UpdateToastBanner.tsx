@@ -1,16 +1,11 @@
 import { useEffect, useState } from 'react';
+import { openExternalUrl } from '../lib/externalUrl';
 import { Button, Icon, IconButton } from '../ui';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore } from '../state/updater';
 
 function openExternalUpdateUrl(url: string) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  void openExternalUrl(url);
 }
 
 export function UpdateToastBanner({

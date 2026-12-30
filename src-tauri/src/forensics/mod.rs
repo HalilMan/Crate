@@ -467,6 +467,29 @@ mod tests {
         let dr_dyn = m_dyn.dr_score.expect("dynamic DR14");
         assert!(dr_dyn >= 5.0 && dr_dyn <= 16.0, "expected dynamic DR14 in [5, 16], got {}", dr_dyn);
         assert!(!m_dyn.loudest_window_starts.is_empty());
+
+        // 3. Stereo dynamic track (2 channels) must never apply 10x decimal scaling
+        let mut acc_stereo = loudness::LoudnessAccumulator::new(2, sr);
+        let mut stereo_sig = Vec::with_capacity((sr * 15 * 2) as usize);
+        for b in 0..5 {
+            let amp = if b == 2 || b == 3 { 0.90 } else { 0.25 };
+            for i in 0..(sr * 3) {
+                let t = i as f32 / sr as f32;
+                let env = if (i % (sr / 4)) < (sr / 50) { 1.0 } else { 0.14 };
+                let s = amp * env * (2.0 * PI * 440.0 * t).sin();
+                stereo_sig.push(s);
+                stereo_sig.push(s * 0.95);
+            }
+        }
+        acc_stereo.push_interleaved(&stereo_sig);
+        let m_stereo = acc_stereo.finalize();
+        let dr_stereo = m_stereo.dr_score.expect("stereo DR14");
+        assert!(
+            dr_stereo >= 7.0 && dr_stereo <= 18.0,
+            "expected realistic stereo DR14 in [7, 18], got {}",
+            dr_stereo
+        );
+        assert!(m_stereo.lufs.is_some());
     }
 
     #[test]

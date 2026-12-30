@@ -120,6 +120,23 @@ interface PlayerState {
   stopLocalSilent: () => void;
 }
 
+export function isSamePlayerTrack(
+  a?: Pick<PlayerTrack, 'localTrackId' | 'catalogTrackId' | 'srcUrl'> | null,
+  b?: Pick<PlayerTrack, 'localTrackId' | 'catalogTrackId' | 'srcUrl'> | null,
+): boolean {
+  if (!a || !b) return false;
+  if (a.localTrackId != null && b.localTrackId != null && a.localTrackId === b.localTrackId) {
+    return true;
+  }
+  if (a.catalogTrackId && b.catalogTrackId && a.catalogTrackId === b.catalogTrackId) {
+    return true;
+  }
+  if (a.srcUrl && b.srcUrl && a.srcUrl === b.srcUrl) {
+    return true;
+  }
+  return false;
+}
+
 const initialAudio = readStoredVolume();
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -134,12 +151,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playTrack: (track, queue) => {
     lastLocalTakeoverAt = Date.now();
     const cur = get().current;
-    if (cur?.srcUrl === track.srcUrl) {
+    if (isSamePlayerTrack(cur, track)) {
       set({ playing: !get().playing });
       return;
     }
     if (queue && queue.length > 0) {
-      const idx = queue.findIndex((t) => t.srcUrl === track.srcUrl);
+      const idx = queue.findIndex((t) => isSamePlayerTrack(t, track));
       set({
         current: track,
         queue,

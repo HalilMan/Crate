@@ -76,6 +76,11 @@ export interface MixHeroOptions {
   rotationSeed?: number;
 }
 
+export function isEligibleActionableHero(meta?: HeroActionableMeta | null): boolean {
+  if (!meta) return false;
+  return meta.ownedCount >= 1 && meta.missingCount >= 1;
+}
+
 const POOL_ROTATION_ORDER: readonly HeroTemplateId[] = [
   'new_drop',
   'actionable',
@@ -108,7 +113,10 @@ export function mixHeroHighlights(
 
   const queues: Record<HeroTemplateId, HeroCardData[]> = {
     new_drop: rotateList(pools.newDrops, seed),
-    actionable: rotateList(pools.actionable, seed),
+    actionable: rotateList(
+      pools.actionable.filter((item) => isEligibleActionableHero(item.actionable)),
+      seed,
+    ),
     anniversary: rotateList(pools.anniversary, seed),
     rising_obsession: rotateList(pools.rising, seed),
     vault_spotlight: rotateList(pools.vault, seed),

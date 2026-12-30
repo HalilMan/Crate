@@ -135,6 +135,10 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 
 **Zero Floating Cover Year Badges & Unified Section Arrows:** Never overlay floating year pills (e.g. `2025`) on album or release cover artwork anywhere in the app; place release years cleanly in metadata subtitles or omit them. Every `See all` and `See more` section header action uses the identical `arrow_forward` right-arrow icon and spacing.
 
+**Scroll-Aware Edge-Fade Masks (Locked Invariant):** Every horizontal scrollable rail, chip strip, and overflowing search/filter text input MUST apply smooth CSS `mask-image` edge fades. Horizontal rails fade on the left edge ONLY when scrolled past start (`scrollLeft > 4`) and fade on the right edge ONLY when more content remains (`scrollLeft + clientWidth < scrollWidth - 4`). Overflowing search/filter text inputs fade their overflowing edge(s) smoothly so text never hard-clips mid-letter.
+
+**`0px` Invisible Scrollbars (Locked Invariant):** Native scrollbars MUST NEVER take layout width, reserve gutters, or shift page layout across tabs, modals, drawers, rails, or virtual lists (`scrollbar-width: none; -ms-overflow-style: none;` and `::-webkit-scrollbar { width: 0; height: 0; display: none; }` applied globally).
+
 ### Spacing & Control Height Scale (`4px` base / `8px` rhythm)
 - **Locked Control Heights:**
   - `sm` = `32px` (`h-8`, `px-3`, `12px` text, `18px` icon) — inline row actions, compact filters, header controls.
