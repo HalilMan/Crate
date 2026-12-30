@@ -138,6 +138,7 @@ impl ListeningAffinityIndex {
         self.dirty.store(true, Ordering::Release);
     }
 
+    #[cfg(test)]
     pub fn is_dirty(&self) -> bool {
         self.dirty.load(Ordering::Acquire)
     }
@@ -176,6 +177,7 @@ impl ListeningAffinityIndex {
     }
 
     /// Synchronous helper for direct SQLite connections and unit tests.
+    #[cfg(test)]
     pub fn get_or_load_conn(
         &self,
         conn: &Connection,

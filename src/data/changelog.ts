@@ -21,6 +21,79 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.5.0',
+    date: 'December 2026',
+    headline: 'Editorial Home Hero, Noctis Affinity Search, Soulseek Swap Matrix & Collector\'s Stats',
+    summary:
+      'Brings the 5-template editorial Home Hero rail with a zero-orphan Recently Added grid, Noctis-first listening affinity search ranking, Collector\'s Stats with Crate Wrapped PNG export, an objective Soulseek swap matrix with automatic rollback, pure-Rust Chromaprint duplicate detection, searchable Settings with OS-Keychain BYOK and portable .cratebak backups, and a 5-tab Android Studio navigation shell.',
+    highlights: [
+      {
+        icon: 'auto_awesome',
+        tone: 'accent',
+        title: '5-Template Home Hero & Zero-Orphan Grid',
+        description:
+          'Editorial 5-template hero rail, balanced zero-orphan Recently Added grid, and optional adaptive time-of-day section ordering.',
+      },
+      {
+        icon: 'graphic_eq',
+        tone: 'hires',
+        title: 'Forensics Sweep & Objective Swap Matrix',
+        description:
+          'Blackman-Harris DSP, batch FLAC MD5/CRC integrity sweep, LUFS/LRA/True Peak/DR14 metrics, peer strikes, and automatic .trash/ rollback.',
+      },
+      {
+        icon: 'query_stats',
+        tone: 'ok',
+        title: 'Collector\'s Stats & Crate Wrapped',
+        description:
+          'Local-first SQLite telemetry, Canonical Genres, Collaborator MVPs, Privacy Blur, and local 2x PNG Wrapped card export.',
+      },
+      {
+        icon: 'smartphone',
+        tone: 'warn',
+        title: '5-Tab Android Studio Nav & Bell Inbox',
+        description:
+          'Dedicated Home, Search, Library, Studio, and Downloads tabs, New Drops Bell inbox, A-Z jump rail, and hidden-at-rest scrubber.',
+      },
+    ],
+    sections: [
+      {
+        category: 'New',
+        items: [
+          '5-template editorial Home Hero rail, zero-orphan Recently Added grid, and optional adaptive time-of-day ordering',
+          'Noctis-first listening affinity search ranking and Quick Dig (bounded relevance tie-breaker across local and catalog results)',
+          'Collector\'s Stats page with Canonical Genres (alias rules), Collaborator MVPs, Privacy Blur, and local 2x PNG Crate Wrapped export',
+          'Pure-Rust Chromaprint acoustic duplicate finder with 1-click undoable .trash/ cleanup, edition stacking, dynamic shelves, and batch tag editing',
+          'Searchable Settings overhaul with OS-Keychain BYOK integrations, portable .cratebak backup/restore, OLED True-Black theme, Incognito Listening, font presets, diagnostics export, and 60-second onboarding v2',
+          'Android 5-tab navigation (Home, Search, Library, Studio, Downloads) with New Drops Bell inbox, mobile A-Z jump rail, and hidden-at-rest scrubber',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Batch FLAC MD5 and CRC integrity sweep, best-available ceiling policy, and LUFS/LRA/True Peak/DR14 mastering metrics',
+          'Objective Soulseek swap matrix with automatic .trash/ rollback, peer strikes and shadow-banning, pack coherence, and share health panel',
+          'Keyset-paginated 60fps virtualized Songs view and deferred SQLite migration indexes for fast upgrades from v2.4.0',
+          'Updated slskd transfers.global configuration and race-streaming artist discographies with Spotify/Apple Music/Deezer URL resolution',
+        ],
+      },
+      {
+        category: 'Design',
+        items: [
+          'Locked signature fonts, crisp 24x24 row actions, header health pill, 1-row Library toolbar, and Platter masks/scrollbars polish',
+          'Refined Home, Search, Library, Stats, and Downloads layouts across Obsidian Dark, Paper Light, and OLED True-Black',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Backend stats/search/cover data fixes and cleaner desktop/mobile consistency across all views',
+          'Gated test-only ListeningAffinityIndex helpers for a warning-free Rust build',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.4.0',
     date: 'December 2026',
     headline: 'Sub-150ms Streaming Search, Rounded Panels Shell, Unified Groups & Platter Primitives',

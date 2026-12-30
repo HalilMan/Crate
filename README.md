@@ -5,9 +5,12 @@
 
   <p>
     <a href="https://github.com/HalilMan/crate/releases/latest">
-      <img src="https://img.shields.io/badge/release-v2.3.0-e84855?style=flat-square" alt="Release v2.3.0" />
+      <img src="https://img.shields.io/badge/release-v2.5.0-e84855?style=flat-square" alt="Release v2.5.0" />
     </a>
     <img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20%C2%B7%20Android-27272a?style=flat-square" alt="Platforms: Windows, Linux, Android" />
+    <a href="https://discord.gg/xnfAFuZFQu">
+      <img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Join Crate on Discord" />
+    </a>
     <a href="#legal-notice">
       <img src="https://img.shields.io/badge/license-see%20notice-52525b?style=flat-square" alt="License: See Notice" />
     </a>
@@ -17,6 +20,7 @@
     <a href="#highlights">Highlights</a> &nbsp;&middot;&nbsp;
     <a href="#screenshots">Screenshots</a> &nbsp;&middot;&nbsp;
     <a href="#download--install">Download &amp; Install</a> &nbsp;&middot;&nbsp;
+    <a href="#community--feedback">Community</a> &nbsp;&middot;&nbsp;
     <a href="#tech-stack">Tech Stack</a> &nbsp;&middot;&nbsp;
     <a href="#legal-notice">Legal Notice</a>
   </p>
@@ -25,63 +29,81 @@
 <br />
 
 <p align="center">
-  <img src="docs/screenshots/desktop-home.png" width="100%" alt="Crate desktop Home view in Obsidian Dark showing Highlights, Recommended For You, and Recently Added" />
+  <img src="docs/screenshots/desktop-home.png" width="100%" alt="Crate desktop Home view in Obsidian Dark showing Separated Rounded Panels, editorial Highlights hero rail, and Recently Added" />
 </p>
 
 ---
 
 ## Highlights
 
-- **Lossless Soulseek `PeerCoordinator`**: Serialized per-peer transfer lanes, automatic 429 backoff, progressive query relaxation with Latin transliteration, whole-album pack failover, post-download tag identity gating, auto-resume, and real IGD UPnP port mapping via a managed `slskd` sidecar.
-- **FFT Mastering Forensics**: Decodes FLAC, WAV, ALAC (`.m4a`), AIFF, and Ogg/Vorbis locally with `symphonia` and inspects spectra with `rustfft`. Flags zero-padded 24-bit containers, ultrasonic upsamples, and 128k MP3 transcodes, backed by an interactive **Mastering Certificate** spectrogram, Smart vs. Strict policy, and 1-click **Lossy Upgrade Hunt**.
-- **Live Apple Music Artwork & Instant Discographies**: Supports animated Apple Music album covers, full-bleed artist video banners, 1-click **Fix Match / Apple Music Link** overrides locked across rescans, 150ms hover prefetch, and a SQLite SWR discography engine that merges iTunes and Deezer metadata instantly.
-- **Two-Way Android Companion**: Pairs via QR code over Caddy HTTPS reverse proxy with Phone and PC **Connect** handoff, offline Shelf browsing cache, offline catalog queue, live Mini Player, full-screen player sheet, swipe gestures, haptics, and New Drops alerts.
-- **Noctis Companion Plugin**: Exposes a local Noctis Bridge API (`/api/v1/bridge/*` and `track_imported` WebSocket events) with the included C# **Noctis.Plugins.Crate** (`v1.0.0`) plugin for lossless verification and sync.
-- **Obsidian Dark & Paper Light with OKLCH Dynamic Color**: Paired **Cabinet Grotesk** display typography and **Rethink Sans** UI with tabular numerals, Material Symbols Rounded variable icons, contrast-clamped OKLCH accent colors derived from album artwork, curated swatches, and comfortable or compact density.
+- **Sub-150ms Progressive NDJSON Search & Noctis-First Affinity Ranking**: Streams local SQLite FTS5 trigram and Levenshtein typo-tolerant results alongside Deezer and iTunes lookups in real time. Combines **Noctis-First Listening Affinity** scoring (with strict relevance guardrails), Quick Dig, direct Spotify/Apple Music/Deezer URL resolution, and race-streaming Artist Discographies backed by persistent provider maps.
+- **5-Template Editorial Home Hero**: Separated 16px rounded panels frame a rotating 5-template editorial Hero rail, **Recommended For You**, a balanced zero-orphan **Recently Added** grid, and optional adaptive time-of-day section ordering.
+- **Mastering Forensics & Smart Soulseek Acquisition**: Decodes FLAC, WAV, ALAC (`.m4a`), AIFF, and Ogg/Vorbis locally with `symphonia` and analyzes spectra with Blackman-Harris windowed FFT (`rustfft`). Adds batch **FLAC MD5 & CRC integrity sweeps**, LUFS/LRA/True Peak/DR14 measurements, interactive **Mastering Certificate** spectrograms, a serialized `PeerCoordinator`, and an objective swap matrix with automatic `.trash/` rollback, peer strikes, and shadow-banning.
+- **Library Power-Up**: Live filesystem watcher (non-destructive, never moving your folders), keyset-paginated 60fps virtualized **Songs** view, automatic **Edition Stacking**, dynamic shelves, a pure-Rust **Chromaprint Acoustic Duplicate Finder** with 1-click undoable `.trash/` cleanup, and batch tag editing.
+- **Collector's Stats & `Crate Wrapped`**: Local-first SQLite telemetry powers listening charts, **Canonical Genres** (with user-defined aliasing), **Collaborator MVPs**, a **Privacy Blur** toggle, and crisp local `2x` PNG **Crate Wrapped** exports.
+- **Settings Overhaul & 60-Second Onboarding**: Searchable settings organized across clear sections, OS-Keychain BYOK integrations, portable `.cratebak` backup and restore, **Obsidian Dark**, **Paper Light**, and **OLED True-Black** themes, **Incognito Listening**, curated font presets, sanitized diagnostics, and a streamlined v2 onboarding flow.
+- **Android Companion & Local Noctis Bridge**: Pairs over Caddy HTTPS with QR code, featuring a **5-tab `Home | Search | Library | Studio | Downloads`** bottom bar, a **New Drops** Bell inbox, mobile A-Z jump rail, hidden-at-rest scrubber, two-way Phone and PC playback handoff, and the local Noctis Bridge API (`/api/v1/bridge/*`) with **`Noctis.Plugins.Crate`**.
 
-Additional desk essentials include a live filesystem watcher, SQLite FTS5 indexing (non-destructive, never moving your folders), Spotify/Apple Music/Deezer playlist diff importing, automatic synced `.lrc` lyrics via LRCLIB, New Drops Radar for followed artists, and signed in-app auto-updates.
+Additional essentials include animated Apple Music album covers and artist video banners, 1-click **Fix Match / Apple Music Link** overrides, automatic synced `.lrc` lyrics via LRCLIB, New Drops Radar for followed artists, and signed in-app auto-updates.
 
 ---
 
 ## Screenshots
 
-### Now Playing
-Full-pane desktop stage with blurred ambient cover wash, mathematically centered transport controls, active equalizer indicator, device switcher, Mastering Certificate shortcut, and collapsible **Up Next** queue.
+### Search (`Dig`)
+Aligned **Top Result** and **Songs** bento powered by sub-150ms NDJSON streaming, Noctis-first affinity ranking, and a fading **Albums & Releases** rail.
 
 <p align="center">
-  <img src="docs/screenshots/desktop-now-playing.png" width="100%" alt="Crate desktop Now Playing showing Tame Impala Currents with ambient cover wash and Up Next queue" />
+  <img src="docs/screenshots/desktop-search.png" width="100%" alt="Crate desktop Search view showing aligned Top Result and Songs bento with fading Albums and Releases rail" />
 </p>
 
 ### Mastering & Library Health
-Proportional **Library Health** strip (Hi-Res, Verified Lossless, Lossy Upgrades, and Suspect counts) paired with a grouped **By Album** accordion for batch upgrades and spectral checks.
+Proportional **Library Health** strip (Hi-Res, Verified Lossless, Lossy Upgrades, and Suspect counts), Blackman-Harris DSP and FLAC MD5/CRC integrity sweeps, and unified **By Album** groups for batch upgrades.
 
 <p align="center">
   <img src="docs/screenshots/desktop-mastering.png" width="100%" alt="Crate desktop Mastering page with Library Health bar and expanded album upgrade group" />
 </p>
 
+### Collector's Stats
+Local-first SQLite listening telemetry with activity charts, Top Rotation, Listening Clock, **Canonical Genres** (with alias rules), **Collaborator MVPs**, Monthly #1 Artist Timeline, Rising Obsessions, and `Crate Wrapped` local `2x` PNG export with Privacy Blur.
+
+<p align="center">
+  <img src="docs/screenshots/desktop-stats.png" width="100%" alt="Crate desktop Collector's Stats view showing listening KPIs, Top Rotation, and Listening Clock" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-stats-genres.png" width="100%" alt="Crate desktop Collector's Stats showing Canonical Genres, Collaborator MVPs, Monthly #1 Artist Timeline, and Rising Obsessions" />
+</p>
+
 ### Downloads (Grouped Mode)
-Live FLAC transfer tracking, inline FFT verification states, and collapsed completed album groups with subtle blurred ambient cover strips.
+Live FLAC transfer tracking, inline FFT verification states, share health status, and collapsed completed album groups with subtle blurred ambient cover strips.
 
 <p align="center">
   <img src="docs/screenshots/desktop-downloads.png" width="100%" alt="Crate desktop Downloads in Grouped Mode showing active FLAC progress and collapsed completed album strips" />
 </p>
 
-### Paper Light Theme
-Calibrated daylight palette with artwork-tinted Dynamic Color, artist discography tracking, green owned checkmarks, missing-track counts, and inline album transfer progress.
+### Now Playing
+Full-pane desktop stage with blurred ambient cover wash, centered transport controls, active equalizer indicator, device switcher, Mastering Certificate shortcut, and collapsible **Up Next** panel.
 
 <p align="center">
-  <img src="docs/screenshots/desktop-light.png" width="100%" alt="Crate desktop Paper Light theme on Radiohead Artist Detail with owned checkmarks and missing track badge" />
+  <img src="docs/screenshots/desktop-now-playing.png" width="100%" alt="Crate desktop Now Playing showing Tame Impala Currents with ambient cover wash and Up Next queue" />
+</p>
+
+### Paper Light Theme
+Calibrated daylight palette with artwork-tinted OKLCH Dynamic Color, artist discography tracking, green owned checkmarks, and missing-track indicators.
+
+<p align="center">
+  <img src="docs/screenshots/desktop-light.png" width="100%" alt="Crate desktop Paper Light theme on Radiohead Artist Detail with owned checkmarks and discography tracking" />
 </p>
 
 ### Android Companion
-Native-feeling mobile shell designed for one-handed digging, offline shelf browsing, and seamless playback handoff with your desktop.
+Native-feeling mobile shell designed for one-handed digging, featuring the **5-tab `Home | Search | Library | Studio | Downloads`** navigation bar, **New Drops** Bell inbox, album detail view, and full-screen player sheet.
 
 <table align="center">
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/mobile-home.png" width="100%" alt="Crate mobile Home view" />
+      <img src="docs/screenshots/mobile-home.png" width="100%" alt="Crate mobile Home view with 5-tab navigation bar, Home Hero, and New Drops Bell inbox" />
       <br />
-      <sub><strong>Home</strong></sub>
+      <sub><strong>Home (5-Tab Nav)</strong></sub>
     </td>
     <td align="center" width="33%">
       <img src="docs/screenshots/mobile-album.png" width="100%" alt="Crate mobile Album Detail view" />
@@ -103,8 +125,8 @@ Native-feeling mobile shell designed for one-handed digging, offline shelf brows
 Grab the latest builds from **[GitHub Releases](https://github.com/HalilMan/crate/releases/latest)**:
 
 ### Windows 11 Desktop
-1. Download `Crate_2.3.0_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
-2. Run the NSIS installer and complete the First-Run Setup wizard to select your music library folder and Soulseek credentials.
+1. Download `Crate_2.5.0_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
+2. Run the NSIS installer and complete the 60-second Onboarding wizard to select your music library folder and Soulseek credentials.
 3. Future releases notify automatically inside Crate with 1-click **Install & Restart**.
 
 > Note: Soulseek permits one active session per account. Use **Pause for Nicotine+** in Settings or the System Tray before switching clients.
@@ -138,10 +160,17 @@ Crate includes **`Noctis.Plugins.Crate`** (`v1.0.0`) under [`noctis-plugin/`](no
 
 ---
 
+## Community & Feedback
+
+- **Discord**: Join the Crate community for releases, tips, setup help, and feature discussion at **[discord.gg/xnfAFuZFQu](https://discord.gg/xnfAFuZFQu)**.
+- **Bug Reports & Feature Requests**: Open an issue on **[GitHub Issues](https://github.com/HalilMan/crate/issues)** with your OS, Crate version, and sanitized diagnostics report from Settings when applicable.
+
+---
+
 ## Tech Stack
 
-- **Desktop Core & Backend**: Rust, Tauri v2 (`linux-ksni` tray, updater, autostart, single-instance), Axum + WebSockets, SQLite (`rusqlite` with WAL + FTS5), `symphonia`, `rustfft`, `lofty`, `notify`, `igd-next`, managed `slskd` sidecar.
-- **Frontend & Mobile**: React 19, TypeScript, Tailwind CSS v4, TanStack Query, Zustand, Capacitor 7 (Android).
+- **Desktop Core & Backend**: Rust, Tauri v2 (`linux-ksni` tray, updater, autostart, single-instance), Axum + WebSockets, SQLite (`rusqlite` with WAL + FTS5), `symphonia`, `rustfft`, `ebur128`, `chromaprint-next`, `lofty`, `keyring`, `notify`, `igd-next`, managed `slskd` sidecar.
+- **Frontend & Mobile**: React 19, TypeScript, Tailwind CSS v4, TanStack Query, TanStack Virtual, Visx, Zustand, Capacitor 7 (Android).
 - **Companion Plugin**: C# / .NET 10 (`Noctis.Plugins.Crate`).
 
 ### Local Development
@@ -153,13 +182,17 @@ pnpm typecheck
 pnpm ui-check
 pnpm build
 
+# Run frontend unit assertions
+node scripts/test-home-hero.ts
+node scripts/test-edition-stacking.ts
+node scripts/test-search-affinity.ts
+
 # Optional: run the standalone showcase mock server (generic sample dataset)
 node scripts/showcase-mock.mjs
 
 # Backend Rust tests and desktop release build
-cd src-tauri
-cargo test
-cargo build --release
+cargo test --manifest-path src-tauri/Cargo.toml --offline
+cargo build --manifest-path src-tauri/Cargo.toml --release
 ```
 
 To build platform bundles locally:

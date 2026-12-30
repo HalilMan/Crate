@@ -19,7 +19,7 @@ import { URL } from 'node:url';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 48120);
 const LIBRARY_ROOT = '/Users/alex/Music';
-const SHOWCASE_VERSION = '2.3.0';
+const SHOWCASE_VERSION = '2.5.0';
 
 const DATA = {
   "artists": {
@@ -5154,6 +5154,44 @@ const server = http.createServer(async (req, res) => {
       })
       .slice(0, isAppleUrl ? 1 : 20)
       .map(toCatalogAlbumResult);
+    const matchedTracks = [];
+    for (const k of Object.keys(DATA.albums)) {
+      const a = DATA.albums[k];
+      for (const tr of a.tracks || []) {
+        const hit =
+          !q ||
+          isAppleUrl ||
+          tr.title.toLowerCase().includes(q) ||
+          (tr.artist || a.artist).toLowerCase().includes(q) ||
+          a.title.toLowerCase().includes(q);
+        if (!hit) continue;
+        const locAlb = albumByKey.get(k);
+        const locTr = locAlb
+          ? localTracks.find((lt) => lt.album_id === locAlb.id && lt.track_number === tr.trackNumber)
+          : null;
+        matchedTracks.push({
+          provider: 'deezer',
+          id: String(tr.id),
+          title: tr.title,
+          artist_name: tr.artist || a.artist,
+          album_id: String(a.deezerId),
+          album_title: a.title,
+          cover_url: a.cover,
+          duration_ms: tr.durationMs || 210000,
+          track_number: tr.trackNumber || 1,
+          disc_number: 1,
+          isrc: null,
+          preview_url: null,
+          explicit: false,
+          local_track_id: locTr ? locTr.id : null,
+          local_quality_tier: locTr ? locTr.quality_tier : null,
+          local_codec: locTr ? locTr.codec : null,
+          rank: 900000 - matchedTracks.length * 15000,
+        });
+        if (matchedTracks.length >= 12) break;
+      }
+      if (matchedTracks.length >= 12) break;
+    }
     const urlIntent =
       isAppleUrl && matchedAlbums[0]
         ? {
@@ -5181,7 +5219,7 @@ const server = http.createServer(async (req, res) => {
         corrected_query: null,
         artists: matchedArtists,
         albums: matchedAlbums,
-        tracks: [],
+        tracks: matchedTracks,
         url_intent: urlIntent,
         done: true,
         elapsed_ms: 8,
@@ -5194,7 +5232,7 @@ const server = http.createServer(async (req, res) => {
       corrected_query: null,
       artists: matchedArtists,
       albums: matchedAlbums,
-      tracks: [],
+      tracks: matchedTracks,
       url_intent: urlIntent,
     });
   }

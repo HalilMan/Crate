@@ -2,8 +2,7 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.3.0`** (v2.0.0 P1D redesign + v2.0.1 Windows ICO & tooltip polish + v2.0.2 narrow-width UI, Artist Follow & calm Downloads polish + v2.0.3 unified Artist discographies, Artwork Lightbox & persistent catalog cache + v2.1.0 Platter 1 Adaptive Android overhaul, live adaptive icons, cover-extracted Highlights & catalog reliability fixes + v2.1.1 Android splash/actionbar & adaptive icon safe-zone fix + v2.2.0 animated covers, full-pane Now Playing, live watcher & transfer resilience + v2.3.0 fast discography engine, Fix Match overrides, Noctis Bridge API & Linux ksni tray fix)
-> Release Prep: **`v2.4.0`** (sub-150ms streaming NDJSON search & typo tolerance, separated 16px rounded panels desktop shell, unified album groups across Downloads/Mastering/Wanted, Platter primitives, Beets-style canonical dedup, ListenBrainz similar artists, Apple WebPlayKid fast path, 1-tap Mobile update, redesigned What's New card)
+> Shipped Baseline: **`v2.5.0`** (v2.0.0 P1D redesign + v2.0.1-v2.0.3 polish & discographies + v2.1.0-v2.1.1 P1A Android & adaptive icons + v2.2.0 animated covers & watcher + v2.3.0 Fix Match, Noctis Bridge & Linux ksni + v2.4.0 NDJSON search & rounded panels + v2.5.0 5-template Home Hero, Noctis affinity search, Soulseek swap matrix, batch integrity sweep, Chromaprint duplicates, Collector's Stats & Crate Wrapped, Settings overhaul, and 5-tab Android Studio nav)
 
 ---
 
@@ -91,7 +90,36 @@
 
 ---
 
-## Milestone `v2.3.0` - Fast Discography, Fix Match, Noctis Bridge & Linux Tray Fix ✅ RELEASE PREP
+## Milestone `v2.4.0` - Streaming Search, Rounded Panels & Unified Groups ✅ SHIPPED
+- [x] Axum NDJSON progressive search with FTS5 trigram + Levenshtein typo tolerance, Singleflight coalescing, and direct Spotify/Apple Music/Deezer URL pasting.
+- [x] Separated 16px rounded panels desktop shell with 44px borderless topbar, single-row Up Next header, and narrow-window slide-over drawer.
+- [x] Unified album groups across Downloads, Mastering, and Wanted with Compact Grouped mode, M3E Library Health bar, and persistent view/collapse state.
+- [x] Platter primitives, Beets-style canonical release dedup, ListenBrainz similar artists, Apple WebPlayKid fast path, and 1-tap Mobile update.
+
+---
+
+## Milestone `v2.5.0` - Editorial Home Hero, Affinity Search, Forensics Mastery, Stats & 5-Tab Mobile ✅ SHIPPED
+- [x] **5-Template Editorial Home Hero:** New 5-template hero rail, zero-orphan `Recently Added` grid, and optional adaptive time-of-day ordering.
+- [x] **Noctis-First Listening Affinity Search & Quick Dig:** Bounded relevance tie-breaker combining Noctis and local Crate listening signals with Spotify/Apple Music/Deezer URL resolution and race-streaming artist discographies.
+- [x] **Mastering Forensics & Soulseek Swap Matrix:** Batch FLAC MD5 and CRC integrity sweep, Blackman-Harris DSP, LUFS/LRA/True Peak/DR14 metrics, best-available ceiling, objective swap matrix with automatic `.trash/` rollback, peer strikes and shadow-banning, pack coherence, and share health panel.
+- [x] **Library Power-Up:** Keyset pagination, 60fps virtualized Songs view, edition stacking, dynamic shelves, pure-Rust Chromaprint acoustic duplicate finder with 1-click undoable `.trash/`, batch tag editing, and mobile A-Z rail.
+- [x] **Collector's Stats & `Crate Wrapped`:** Local-first SQLite telemetry, charts, Canonical Genres with aliasing, Collaborator MVPs, Privacy Blur, and local 2x PNG Wrapped export.
+- [x] **Settings Overhaul & 60-Second Onboarding:** Searchable settings, OS-Keychain BYOK integrations, portable `.cratebak` backup and restore, OLED True-Black theme, Incognito Listening, font presets, diagnostics export, and onboarding v2.
+- [x] **Android 5-Tab Studio Nav & Polish:** `Home | Search | Library | Studio | Downloads` bottom navigation, `New Drops` Bell inbox, hidden-at-rest scrubber, Platter masks/scrollbars polish, and locked signature fonts.
+- [x] **Release Bump & Verification:** Bumped version to `2.5.0` across `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, and `android/app/build.gradle` (`versionCode 20105`), updated `README.md` and `src/data/changelog.ts`, and recaptured `2x` Retina showcase screenshots.
+
+---
+
+## Post-`v2.5.0` Roadmap
+- [ ] **Pro Soulseek Phase 1:** Browse Peer Shared Folders (directory tree + queue albums/discographies) and dedicated **Uploads & Share Health** tab inside Downloads.
+- [ ] **`Noctis.Plugins.Crate v1.1`:** Support Noctis API `1.11` with `Ctrl+K` Search integration and native `AlbumPage` status/upgrade hooks.
+- [ ] **Android Offline Pinning:** Pin albums/tracks directly onto the Android device for offline playback on the go.
+- [ ] **`v3.0` Standalone Android:** Evaluate full standalone Android library and playback capabilities.
+- [ ] **Packaging & Ecosystem:** `winget` / `scoop` / `chocolatey` manifests, self-hosted Crate website, and permanent Discord community webhooks (`https://discord.gg/xnfAFuZFQu`).
+
+---
+
+## Milestone `v2.3.0` - Fast Discography, Fix Match, Noctis Bridge & Linux Tray Fix ✅ SHIPPED
 - [x] Blazing-fast discography engine (single-shot iTunes lookup + parallel Deezer merge, persistent provider map, SQLite SWR instant returns, interactive priority lane).
 - [x] 1-click "Fix Match / Apple Music Link" override in Artist & Album menus (locks metadata & live artwork across rescans), 150ms desktop hover prefetch, and local-first discography.
 - [x] Local Noctis Bridge API (`/api/v1/bridge/*` + `track_imported` WS events) and native C# Noctis Companion Plugin (`Noctis.Plugins.Crate` v1.0.0).
@@ -107,23 +135,23 @@
 - [ ] **Noctis Plugin (`Noctis.Plugins.Crate`):** Native missing-track, wishlist, and upgrade integration directly inside Noctis.
 - [ ] **Long-Term Exploration:** Signed macOS desktop build (`.dmg` / universal binary) when needed.
 
-## Milestone `v2.6.0` / `v2.7.0` - Discovery & Personal Listening Stats
-- [ ] **Spotify-style Library-Based Home Recommendations:** Surface personalized album & artist recommendations on Home derived from your owned library, followed artists, and taste profile (similar artists, deep-cut eras, label mates, and lossless discovery rails).
-- [ ] **Persistent Stats Tracking & Stats Page ("Crate Wrapped"):** Track listening, digging, mastering upgrades, and collection growth persistently in SQLite, paired with a dedicated Stats page and seasonal/yearly Crate Wrapped recap.
+## Milestone `v2.6.0` / `v2.7.0` - Future Discovery Exploration (Archived Notes)
+- [ ] Deeper Spotify-style label-mate and era-based discovery rails on top of `v2.5.0` affinity search.
+- [ ] Seasonal/yearly `Crate Wrapped` recap archives building on `v2.5.0` SQLite telemetry.
 
 ---
 
 ## Live Audit Log
 
-### Phase 0 Pre-2.0 Live + Static Audit (`http://localhost:5173` — `900x720`, `1280x800`, `1920x1080`, `390x844`)
+### Phase 0 Pre-2.0 Live + Static Audit (`http://localhost:5173` - `900x720`, `1280x800`, `1920x1080`, `390x844`)
 
-#### P0 — Structural Shell, Breakpoint & Tape Deck Failures
+#### P0 - Structural Shell, Breakpoint & Tape Deck Failures
 - **Scrollbar slides behind sticky titlebar (`src/App.tsx:662-668`, `src/index.css:129-174`)**: Root wrapper uses `min-h-screen` and `<header className="sticky top-0 z-30 h-11">`, so `document.scrollingElement` (`html`/`body`) scrolls the full viewport. The `6px` `::-webkit-scrollbar` runs beside the `44px` titlebar (`clientWidth` drops by `6px` on scrollable routes vs non-scrolling Dig), and `1280x800` Desk measured `1282px` (`+2px` width anomaly). **Fix in v2.0:** Lock root to `h-screen w-screen overflow-hidden flex` and scroll only the inner content pane.
 - **Desktop morphs into `MobileShell` at `< 768px` (`src/App.tsx:1021-1030, 1040`)**: `useShouldUseMobileShell()` returns `isNativeMobile() || window.innerWidth < 768` (`matchMedia('(max-width: 767px)')`). Verified live: `768x720` renders Desktop `<Shell />`; `767x720` rips out Desktop and mounts `<MobileShell />` (`57px` mobile header, `max-w-lg` `512px` body, `58.25px` fixed bottom `<nav>`). `<Shell />` also hides top nav below `640px` (`src/App.tsx:708, 969`). **Fix in v2.0:** Gate `MobileShell` strictly on `Capacitor.isNativePlatform()`.
 - **Tape Deck collapses to `77px` strip & Expand is a no-op (`src/components/TransferDrawer.tsx:746-759, 958`)**: Drawer only sets `max-h-[42vh]` / `max-h-[70vh]` with `flex-auto` body and no explicit height or `min-h`. With 1 job, rendered height is **`77px`** (`40px` header + `37px` row); clicking Expand toggles class to `max-h-[70vh]` while rendered height stays **`77px`**. **Fix in v2.0:** Replace bottom drawer with dedicated full-page `Downloads`.
 - **Duplicate / mismatched Tape Deck icons**: Topbar uses Phosphor `<CassetteTape>` (`src/App.tsx:761`), while Tape Deck header (`src/components/TransferDrawer.tsx:771`), Command Palette (`src/components/CommandPalette.tsx:241`), and Mobile nav (`src/mobile/MobileShell.tsx:456`) use legacy custom SVG `<TransferTapeIcon>`; Desk "Active Hunts" adds a second text-only `Tape Deck (0)` trigger.
 
-#### P1 — DOM Geometry, Height/Radius Drift & Viewport Wrapping
+#### P1 - DOM Geometry, Height/Radius Drift & Viewport Wrapping
 - **Desktop Top Header (`h=44px`) mixes 3 heights & 3 radii**: Back/Forward `26px` (`rounded-[5px]`), center segmented buttons `24px` (`rounded-[4px]` inside `30px` track), `Search Ctrl K` / `Tape Deck` / `Settings` `28px` (`rounded-[6px]`).
 - **Settings Modal (`src/components/SettingsModal.tsx:460, 1181, 1493`)**: `894x692.75px` panel lacks `role="dialog"` / `aria-modal="true"`, mixes **5 radius scales** (`4px`, `6px`, `8px`, `rounded-lg`, `rounded-xl` `12px`) and **9 control heights** (`24px`–`40px`), and renders tiny **`12x12px`** folder-chip remove buttons (`<X className="h-3 w-3" />`).
 - **Mastering Lab row misalignment (`src/pages/ShelfPage.tsx:990-1005`)**: `Suspect · FLAC 16/44.1` badge (`h=24px`) sits inline with `Certificate` / `Source` / `Replace` (`h=28px`, `4px` height mismatch) with uneven horizontal gaps (`12px` vs `12px` vs `6px`).
@@ -131,13 +159,13 @@
 - **`900x720` orphan wraps**: Desk hero telemetry splits into 3 rows (`Wanted` orphaned on row 2, `Dig New Releases` orphaned on row 3); Shelf Collection toolbar wraps `Rescan Disk` (`120x34px`) alone onto a second row.
 - **Broken artwork & metadata edge cases**: `GET /api/v1/artwork/album/196112?size=320` returns HTTP `404` (`Madvillainy 2`); `My Speakers` Album Detail renders `UNKNOWN` eyebrow; artist casing inconsistent (`Nine Vicious` vs `nine vicious`).
 
-#### P2 — Icons, Fonts, Native Inputs & Legacy Leaks (`src/` + `src/mobile/`)
+#### P2 - Icons, Fonts, Native Inputs & Legacy Leaks (`src/` + `src/mobile/`)
 - **Icon library migration pending**: **0** `lucide-react` imports, **33 files** on `@phosphor-icons/react`, and **13 files** still importing legacy v1 SVGs from `src/components/icons/CrateIcons.tsx` (`CrateMarkIcon`, `DeskIcon`, `DigIcon`, `ShelfIcon`, `MasteringOscIcon`, `MasterStampIcon`, `TransferTapeIcon`, `RotaryDialIcon`). All must migrate to **Material Symbols Rounded** (keeping only `Icon1`-`Icon4` vinyl assets).
 - **Native `<select>` & `<input type="checkbox">` leaks**: **0** raw `<select>` elements. **4 real native checkbox leaks**: `src/pages/ShelfPage.tsx:797` (`45` native `16x16px` checkboxes in Wanted Queue paired with custom `18x18px` album-header buttons), `src/components/FirstRunWizardModal.tsx:189`, and `src/mobile/MobileSheets.tsx:455, 499` (`Reduce Motion`, `Auto-check updates`).
 - **Fonts & monospace overuse**: App still loads `Instrument Sans` + `IBM Plex Mono` (`src/index.css:73-74`) instead of PD1 `Cabinet Grotesk` + `Clash Grotesk` (`tabular-nums`). `.font-mono-spec` appears in **30 source files** (784 live DOM nodes on Shelf Collection, 110 on Mobile Lab, 85 on Desktop Lab, 54 on Dig, 46 on Album Detail, 27 on Desk) alongside ALL CAPS eyebrows/badges (`NO JOBS IN THIS VIEW`, `CERT`, `ARCHIVE`, `WANTED`).
 
-#### P1/P2 — Android Mobile Audit (`src/mobile/` + `390x844` Live)
-- **Excessive Haptics (103 call sites across 9 files)**: `hapticTap()`/`hapticMedium()` fire on almost every regular tap — bottom tab switches (`MobileShell.tsx:210`), back button (`294`), settings gear (`316, 327`), filter pills, album/artist taps, and sheet dismissals (`MobileDeckTab.tsx` 23 calls, `MobileDeskTab.tsx` 19, `MobileSheets.tsx` 12, `PairingScreen.tsx` 12, `MobileDetailViews.tsx` 11, `MobileShell.tsx` 9, `MobileDigTab.tsx` 8, `MobileShelfTab.tsx` 8, `MobileSheet.tsx` 1). **Fix in v2.0:** Strip all regular-tap haptics; keep light/medium haptics ONLY on download queued confirm, pull-to-refresh threshold, and destructive confirm.
+#### P1/P2 - Android Mobile Audit (`src/mobile/` + `390x844` Live)
+- **Excessive Haptics (103 call sites across 9 files)**: `hapticTap()`/`hapticMedium()` fire on almost every regular tap - bottom tab switches (`MobileShell.tsx:210`), back button (`294`), settings gear (`316, 327`), filter pills, album/artist taps, and sheet dismissals (`MobileDeckTab.tsx` 23 calls, `MobileDeskTab.tsx` 19, `MobileSheets.tsx` 12, `PairingScreen.tsx` 12, `MobileDetailViews.tsx` 11, `MobileShell.tsx` 9, `MobileDigTab.tsx` 8, `MobileShelfTab.tsx` 8, `MobileSheet.tsx` 1). **Fix in v2.0:** Strip all regular-tap haptics; keep light/medium haptics ONLY on download queued confirm, pull-to-refresh threshold, and destructive confirm.
 - **Legacy v1 logo & icons in Mobile**: `CrateMarkIcon` in `MobileShell.tsx:304` & `PairingScreen.tsx:267`; legacy `DeskIcon`, `DigIcon`, `ShelfIcon`, `TransferTapeIcon`, `RotaryDialIcon`, `MasterStampIcon` across `MobileShell.tsx`, `MobileDeskTab.tsx`, `MobileSheets.tsx`.
 - **Live `390x844` geometry & state bugs**:
   - `MobileDeckTab.tsx:601`: Active filter pill `Active · 0` is `h=28.5px` (`y=74`) vs inactive `30.5px` (`y=73`) due to missing `1px` border; second toolbar mixes `36px` input, `34px` group button, and `24px` `1L`/`2L` toggle.
@@ -153,13 +181,13 @@
 
 ### Desktop (`1280×800` & `900×720`)
 
-#### P0 — Critical
+#### P0 - Critical
 - None. Zero horizontal overflow (`scrollWidth === clientWidth`), zero MiniPlayerBar overlap over scrolled bottom content, and zero dead primary screens across all 13 desktop views (`Home`, `Explore`, `Search`, `Library`, `Wanted`, `Mastering`, `Downloads`, `Album Detail`, `Artist Detail`, `MiniPlayerBar`, `DesktopPlayerModal`, `Settings`, `CommandPalette`).
 
-#### P1 — Locked Rule & Native Control Violations
+#### P1 - Locked Rule & Native Control Violations
 1. **Native HTML `title=` tooltip leaks on `MiniPlayerBar` & Window Chrome**
    - **Files:** `src/components/MiniPlayerBar.tsx:1479, 1489, 1506, 1521, 1557, 1674, 1689` (also `src/App.tsx:912, 945` and `src/components/Titlebar.tsx:101, 110`).
-   - **Evidence (`1280×800` & `900×720`):** 7 rendered controls inside `MiniPlayerBar` expose native browser `title` attributes (`Previous`, `Pause (Space)`, `Next`, `Stop`, `Output Device (PC / Phone)`, `Volume 85% — scroll mouse wheel to adjust`, `Mute`).
+   - **Evidence (`1280×800` & `900×720`):** 7 rendered controls inside `MiniPlayerBar` expose native browser `title` attributes (`Previous`, `Pause (Space)`, `Next`, `Stop`, `Output Device (PC / Phone)`, `Volume 85% - scroll mouse wheel to adjust`, `Mute`).
 2. **Native `<input type="number">` spinner control in `Settings > Downloads & Soulseek`**
    - **File:** `src/components/SettingsModal.tsx:1316` (`Listen Port`, `min=1024`, `max=65535`).
    - **Evidence (`1280×800` & `900×720`):** Renders `role="spinbutton"` (`192×36px`) while all other inputs/controls across all 7 Settings categories are custom primitives.
@@ -168,9 +196,9 @@
    - **Evidence (`1280×800` & `900×720`):** Under the `Artists` section (`2Hollis`, `2slimey`, `Atlus Sound Team`, `B0YG1RL`), artist thumbnails render as square `radius="sm"` tiles instead of strictly circular (`radius="pill"` / `aspect-square rounded-full`).
 4. **`studioTelemetry` OFF leaks raw Soulseek peer usernames on `Downloads` & `Wanted`**
    - **Files:** `src/lib/jobError.ts:9` (`humanizeJobError`), `src/pages/DownloadsPage.tsx:825` (`placeholder="Filter tracks, artists, peers…"`), and `Wanted` error button `aria-label`.
-   - **Evidence (`1280×800` & `900×720`):** With Studio Telemetry OFF, failed job `My Speakers` visibly renders `"Peer edideaur2 stalled — switching peer"`, exposing raw peer username `edideaur2`, and the search placeholder references `peers`.
+   - **Evidence (`1280×800` & `900×720`):** With Studio Telemetry OFF, failed job `My Speakers` visibly renders `"Peer edideaur2 stalled - switching peer"`, exposing raw peer username `edideaur2`, and the search placeholder references `peers`.
 
-#### P2 — Geometry, Alignment & Interaction Polish
+#### P2 - Geometry, Alignment & Interaction Polish
 5. **`Home` Highlights cards truncate subtitles & awkwardly wrap titles in 4-col grid (`1280×800`)**
    - **File:** `src/pages/DeskPage.tsx:185` (`.pd-highlight-card`, `~234×224px` at `1280×800`).
    - **Evidence (`1280×800`):** Card 1 subtitle truncates to `"4 followed artists · All..."`, Card 2 truncates to `"nine vicious · 0/1 ow..."`, Card 4 wraps `"JACKBOYS 2"` awkwardly as `"JACKBOYS"` / `"2"`. (Resolves cleanly at `900×720` in 2×2 layout.)
@@ -193,30 +221,30 @@
 
 ### Mobile (`360×780`, `?mobile=1`)
 
-#### P0 — Critical
+#### P0 - Critical
 1. **`Artist Detail` transparent top bar overlaps scrolled content (no backdrop on scroll)**
    - **File:** `src/mobile/MobileShell.tsx:513-521, 625` (`className={isDetailView ? 'absolute left-0 right-0 top-0 z-30' : ...}` + scroll state sync).
    - **Evidence (`360×780`, `step_82_shot_1_artist_songs_bottom.png`):** `<header>` (`360×57px`) is transparent at `y=0` (expected), but remains transparent with no opaque/frosted backdrop when scrolling `Artist Detail` (`Songs` tab), causing track text (`39 Grey / Days Before Rodeo`) to collide directly behind `← Artist` and `⋮`. (`Album Detail` clips cleanly below `y=57`.)
 
-#### P1 — Accessibility, Touch Floor (`< 44px`) & Interactive Structure
+#### P1 - Accessibility, Touch Floor (`< 44px`) & Interactive Structure
 2. **Invalid nested `<button>` inside track row `<button>` on `Album Detail`**
    - **File:** `src/mobile/MobileDetailViews.tsx:1108, 1271` (`aria-label="Inspect mastering details for ..."`).
    - **Evidence (`360×780`):** Tracks with a mastering badge (e.g., `VELOUR`, `FLORIDA FLOW` on `JACKBOYS 2`) render a `<button>` (`78.8×44px`) nested inside the outer track-row `<button>` (invalid HTML / unpredictable tap dispatch).
 3. **Widespread `< 44px` touch targets across Mobile screens (P1A touch floor violation)**
-   - **`Segmented` tabs (`34px` tall across `Home`, `Search`, `Library`, `Downloads`, `Settings`):** `src/ui/Segmented.tsx:29` — all mobile segmented pills measure `34px` height (`Catalog` `73.4×34`, `Soulseek` `81.2×34`, `Albums` `76.1×34`, `Artists` `69.6×34`, `Wanted` `77.4×34`, `Mastering` `88.9×34`, `All`/`Active`/`Issues`/`Done` `34px`, `Incomplete`/`Discographies` `34px`, and 7 Settings segmented tabs `34px`).
+   - **`Segmented` tabs (`34px` tall across `Home`, `Search`, `Library`, `Downloads`, `Settings`):** `src/ui/Segmented.tsx:29` - all mobile segmented pills measure `34px` height (`Catalog` `73.4×34`, `Soulseek` `81.2×34`, `Albums` `76.1×34`, `Artists` `69.6×34`, `Wanted` `77.4×34`, `Mastering` `88.9×34`, `All`/`Active`/`Issues`/`Done` `34px`, `Incomplete`/`Discographies` `34px`, and 7 Settings segmented tabs `34px`).
    - **`SearchInput` clear button (`24×24px`) & `42px` mobile toolbars:** `src/ui/SearchInput.tsx:44` (`Clear search` is `24×24px`); `src/mobile/MobileDigTab.tsx:768, 779, 806` (`Import playlist` `44×42`, `Switch to list view` `44×42`, `Sort and filter` `32×44`, `All` pill `39.5×44`, search input `42px`); `src/mobile/MobileShelfTab.tsx:495` & `src/mobile/MobileDeckTab.tsx:828, 856` (`42px`-tall inputs & toolbar buttons, Mastering row `220×40.2px`).
    - **`Home` Highlights CTAs (`40px`) & `Recommended For You` label buttons (`34.4px`):** `src/mobile/MobileDeskTab.tsx:600, 629, 1021` (`Complete Record` `165.8×40`, `Upgrade to Lossless` `180.9×40`, `Open Record` `140.1×40`).
    - **`Artist Detail` `See all` button (`32px`):** `src/mobile/MobileDetailViews.tsx:2210, 2229` (`87.5×32px`).
    - **`MobilePlayerSheet` header album button (`16.2px`) & Seek input (`16px`):** `src/mobile/MobilePlayerSheet.tsx:411, 510` (`JACKBOYS 2` `69.5×16.2px`, `.pd-range` `328×16px`).
    - **`Settings` switches (`44×24px`):** `role="switch"` inputs measure `24px` tall (relying on outer `cursor-pointer` row wrapper).
 
-#### P2 — Truncation, Alignment, Telemetry & Copy Polish
+#### P2 - Truncation, Alignment, Telemetry & Copy Polish
 4. **`Settings > Home Layout` section labels truncate with `...` at `360px`**
    - **File:** `src/mobile/MobileSheets.tsx:1000, 1036`.
    - **Evidence (`360×780`, `step_236_shot_1_settings_bottom.png`):** Labels clip to `"Recommended Fo..."` and `"Finish These Reco..."`.
 5. **`Downloads` leaks raw Soulseek peer username when `studioTelemetry` is OFF**
    - **Files:** `src/mobile/MobileDeckTab.tsx:615, 828` & `src/lib/jobError.ts:9`.
-   - **Evidence (`360×780`):** Failed item (`My Speakers`) displays `"Peer edideaur2 stalled — switching peer"`, and filter input says `"Filter track or peer…"`.
+   - **Evidence (`360×780`):** Failed item (`My Speakers`) displays `"Peer edideaur2 stalled - switching peer"`, and filter input says `"Filter track or peer…"`.
 6. **`Search` sibling toolbar height mismatch (`42px` vs `44px`)**
    - **File:** `src/mobile/MobileDigTab.tsx` (top search row).
    - **Evidence (`360×780`):** Search input (`h: 42px, y: 70`) sits beside `Go` button (`h: 44px, y: 69`).
@@ -226,7 +254,7 @@
 8. **`What's New in Crate` modal shows horizontal scrollbar under version pills at `360px`**
    - **File:** `src/components/WhatsNewModal.tsx:77` (`overflow-x-auto pb-1`, missing `pd-scrollbar-none`).
    - **Evidence (`360×780`):** Visible scrollbar renders beneath version pill strip on mobile.
-9. **`PairingScreen` (`src/mobile/PairingScreen.tsx`) — Live Unreachable (Static Check Passed)**
+9. **`PairingScreen` (`src/mobile/PairingScreen.tsx`) - Live Unreachable (Static Check Passed)**
    - **Note:** Non-destructive URL overrides redirected to `Home` because live PC pairing is active (did not click `Disconnect` to preserve live pairing). Static audit of `src/mobile/PairingScreen.tsx` found `0` native `<select>`/checkbox/number-spinner/`title=` leaks and `0` `more_vert` buttons.
 
 #### Mobile Locked Rules Verified Passing (`360×780`)
