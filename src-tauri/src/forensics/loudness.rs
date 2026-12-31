@@ -42,6 +42,7 @@ pub struct LoudnessMetrics {
     pub clipping_detected: bool,
     pub dc_offset: Option<f32>,
     /// Up to 5 distributed 3.0s loudest-peak window start indices (in mono frames)
+    #[allow(dead_code)]
     pub loudest_window_starts: Vec<usize>,
 }
 

@@ -312,12 +312,41 @@ pub async fn download_slskd_binary() -> Result<PathBuf> {
     Ok(bin_path)
 }
 
+fn slskd_pid_path() -> PathBuf {
+    slskd_config_dir().join("slskd.pid")
+}
+
+fn write_managed_slskd_pid(pid: u32) {
+    let path = slskd_pid_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, pid.to_string());
+}
+
+fn read_managed_slskd_pid() -> Option<u32> {
+    std::fs::read_to_string(slskd_pid_path())
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&pid| pid > 0)
+}
+
+fn clear_managed_slskd_pid() {
+    let _ = std::fs::remove_file(slskd_pid_path());
+}
+
+/// Terminates ONLY Crate's managed `slskd` PID tracked in `slskd/slskd.pid` so we never
+/// blanket-kill a user's independent standalone `slskd` instance.
 fn kill_stale_slskd_processes() {
+    let Some(pid) = read_managed_slskd_pid() else {
+        tracing::debug!("No managed slskd.pid found; skipping stale process kill");
+        return;
+    };
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "slskd.exe"])
+            .args(["/F", "/PID", &pid.to_string()])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -326,22 +355,14 @@ fn kill_stale_slskd_processes() {
     }
     #[cfg(unix)]
     {
-        let bin_str = slskd_bin_path().to_string_lossy().to_string();
-        let status = Command::new("pkill")
-            .args(["-TERM", "-f", &bin_str])
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        if status.map(|s| !s.success()).unwrap_or(true) {
-            let _ = Command::new("pkill")
-                .args(["-TERM", "-x", "slskd"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
     }
+    clear_managed_slskd_pid();
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -478,7 +499,7 @@ retention:
 }
 
 pub struct SlskdManager {
-    child: Mutex<Option<Child>>,
+    child: Arc<Mutex<Option<Child>>>,
     paused_by_user: Arc<Mutex<bool>>,
     adopted_external: Mutex<bool>,
     downloading: Arc<AtomicBool>,
@@ -491,7 +512,7 @@ pub struct SlskdManager {
 impl SlskdManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            child: Mutex::new(None),
+            child: Arc::new(Mutex::new(None)),
             paused_by_user: Arc::new(Mutex::new(false)),
             adopted_external: Mutex::new(false),
             downloading: Arc::new(AtomicBool::new(false)),
@@ -646,7 +667,10 @@ impl SlskdManager {
                         match res {
                             Ok(_) => {
                                 *mgr.last_error.lock().unwrap() = None;
-                                let _ = mgr.start_if_ready(&cfg_clone);
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let _ = mgr.start_if_ready(&cfg_clone);
+                                })
+                                .await;
                             }
                             Err(e) => {
                                 tracing::warn!("Failed to download slskd: {}", e);
@@ -675,11 +699,15 @@ impl SlskdManager {
             return Ok(());
         }
 
-        let mut guard = self.child.lock().unwrap();
-        if let Some(ch) = guard.as_mut() {
-            if ch.try_wait().ok().flatten().is_none() {
-                self.ensure_upnp_mapping(cfg);
-                return Ok(());
+        // Check if already running without holding `self.child` across blocking probes/sleeps
+        {
+            let mut guard = self.child.lock().unwrap();
+            if let Some(ch) = guard.as_mut() {
+                if ch.try_wait().ok().flatten().is_none() {
+                    drop(guard);
+                    self.ensure_upnp_mapping(cfg);
+                    return Ok(());
+                }
             }
         }
 
@@ -703,7 +731,7 @@ impl SlskdManager {
                 std::thread::sleep(Duration::from_millis(400));
             }
             ProbeOutcome::PortBusyWrongAuthOrUnhealthy => {
-                tracing::warn!("Stale/unhealthy process on slskd port {}; terminating stale slskd", cfg.slskd_port);
+                tracing::warn!("Stale/unhealthy process on slskd port {}; terminating managed slskd", cfg.slskd_port);
                 kill_stale_slskd_processes();
                 std::thread::sleep(Duration::from_millis(400));
             }
@@ -752,10 +780,13 @@ impl SlskdManager {
 
         match cmd.spawn() {
             Ok(mut child) => {
+                let spawned_pid = child.id();
                 #[cfg(windows)]
                 if let Some(ref job) = self.job_object {
                     job.assign_child(&child);
                 }
+                write_managed_slskd_pid(spawned_pid);
+
                 if let Some(stdout) = child.stdout.take() {
                     let last_error = Arc::clone(&self.last_error);
                     let paused = Arc::clone(&self.paused_by_user);
@@ -801,6 +832,7 @@ impl SlskdManager {
                 if let Some(stderr) = child.stderr.take() {
                     let last_error = Arc::clone(&self.last_error);
                     let paused = Arc::clone(&self.paused_by_user);
+                    let child_slot = Arc::clone(&self.child);
                     std::thread::spawn(move || {
                         use std::io::BufRead;
                         let reader = std::io::BufReader::new(stderr);
@@ -815,11 +847,47 @@ impl SlskdManager {
                                 tail.push(trimmed.to_string());
                             }
                         }
-                        if !tail.is_empty() && !*paused.lock().unwrap() {
+                        if tail.is_empty() || *paused.lock().unwrap() {
+                            return;
+                        }
+                        // Only set last_error from stderr if our child actually exited non-zero.
+                        let mut exited_nonzero = false;
+                        for _ in 0..10 {
+                            let mut g = child_slot.lock().unwrap();
+                            match g.as_mut() {
+                                Some(ch) if ch.id() == spawned_pid => {
+                                    match ch.try_wait() {
+                                        Ok(Some(status)) => {
+                                            exited_nonzero = !status.success();
+                                            break;
+                                        }
+                                        Ok(None) => {
+                                            drop(g);
+                                            std::thread::sleep(Duration::from_millis(25));
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                                _ => {
+                                    // Child was stopped/replaced cleanly
+                                    break;
+                                }
+                            }
+                        }
+                        if exited_nonzero && !*paused.lock().unwrap() {
                             *last_error.lock().unwrap() =
                                 Some(format!("slskd stderr: {}", tail.join(" | ")));
                         }
                     });
+                }
+                let mut guard = self.child.lock().unwrap();
+                if let Some(existing) = guard.as_mut() {
+                    if existing.try_wait().ok().flatten().is_none() {
+                        // Another concurrent start beat us; terminate duplicate child cleanly.
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Ok(());
+                    }
                 }
                 *guard = Some(child);
                 *self.adopted_external.lock().unwrap() = false;
@@ -834,15 +902,20 @@ impl SlskdManager {
 
     pub fn stop(&self) {
         self.clear_upnp_mapping();
-        let mut guard = self.child.lock().unwrap();
-        if let Some(mut ch) = guard.take() {
+        let child_opt = { self.child.lock().unwrap().take() };
+        if let Some(mut ch) = child_opt {
             let _ = ch.kill();
             let _ = ch.wait();
+            clear_managed_slskd_pid();
         }
-        let mut adopted = self.adopted_external.lock().unwrap();
-        if *adopted {
-            kill_stale_slskd_processes();
+        let was_adopted = {
+            let mut adopted = self.adopted_external.lock().unwrap();
+            let prev = *adopted;
             *adopted = false;
+            prev
+        };
+        if was_adopted {
+            kill_stale_slskd_processes();
         }
     }
 

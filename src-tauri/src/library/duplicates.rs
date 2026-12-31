@@ -204,10 +204,18 @@ pub fn compute_audio_file_fingerprint(path: &Path) -> Result<(Vec<u32>, u32, Opt
     let mut actual_sr = sample_rate;
     let mut actual_ch = channels;
     let mut total_fed: usize = 0;
+    let mut sample_buf: Option<SampleBuffer<i16>> = None;
+    let decode_started = std::time::Instant::now();
+    const DECODE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+    const MAX_RESETS: u32 = 16;
+    let mut reset_count: u32 = 0;
 
     loop {
         if total_fed >= max_samples_interleaved {
             break;
+        }
+        if decode_started.elapsed() > DECODE_DEADLINE {
+            anyhow::bail!("fingerprint decode exceeded 15s deadline for {:?}", path);
         }
         let packet = match format.next_packet() {
             Ok(p) => p,
@@ -216,7 +224,14 @@ pub fn compute_audio_file_fingerprint(path: &Path) -> Result<(Vec<u32>, u32, Opt
             {
                 break;
             }
-            Err(SymphoniaError::ResetRequired) => break,
+            Err(SymphoniaError::ResetRequired) => {
+                reset_count += 1;
+                if reset_count > MAX_RESETS {
+                    break;
+                }
+                decoder.reset();
+                continue;
+            }
             Err(_) => break,
         };
         if packet.track_id() != track_id {
@@ -237,9 +252,17 @@ pub fn compute_audio_file_fingerprint(path: &Path) -> Result<(Vec<u32>, u32, Opt
             fp_started = true;
         }
 
-        let mut sample_buf = SampleBuffer::<i16>::new(decoded.capacity() as u64, spec);
-        sample_buf.copy_interleaved_ref(decoded);
-        let samples = sample_buf.samples();
+        let needed_samples = decoded.frames() * spec.channels.count().max(1);
+        if sample_buf
+            .as_ref()
+            .map(|b| b.capacity() < needed_samples)
+            .unwrap_or(true)
+        {
+            sample_buf = Some(SampleBuffer::<i16>::new(decoded.capacity() as u64, spec));
+        }
+        let buf = sample_buf.as_mut().unwrap();
+        buf.copy_interleaved_ref(decoded);
+        let samples = buf.samples();
         let remaining = max_samples_interleaved.saturating_sub(total_fed);
         let slice = if samples.len() > remaining {
             &samples[..remaining]
@@ -631,56 +654,63 @@ pub fn build_duplicate_groups(
     let mut dsu = DisjointSet::new(n);
     let mut pair_sim: HashMap<(usize, usize), (f64, bool)> = HashMap::new(); // (sim, is_acoustic)
 
-    // Pass 1: Acoustic fingerprint matching (sorted by duration for fast O(N*k) sliding window)
-    let mut fp_indices: Vec<usize> = (0..n)
+    // Pass 1: Acoustic fingerprint matching (partition timed vs unknown-duration tracks to avoid O(N^2))
+    let (mut timed_indices, untimed_indices): (Vec<usize>, Vec<usize>) = (0..n)
         .filter(|&i| {
             fingerprints
                 .get(&tracks[i].track_id)
                 .map(|(v, _)| v.len() >= 4)
                 .unwrap_or(false)
         })
-        .collect();
+        .partition(|&i| tracks[i].duration_ms.unwrap_or(0) > 0);
 
-    fp_indices.sort_by_key(|&i| tracks[i].duration_ms.unwrap_or(0));
+    timed_indices.sort_by_key(|&i| tracks[i].duration_ms.unwrap_or(0));
 
-    for pos_a in 0..fp_indices.len() {
-        let i = fp_indices[pos_a];
-        let ti = &tracks[i];
-        let Some((fp_a, hash_a)) = fingerprints.get(&ti.track_id) else {
-            continue;
-        };
-        let dur_a = ti.duration_ms;
-
-        for &j in &fp_indices[(pos_a + 1)..] {
-            let tj = &tracks[j];
-            if let (Some(da), Some(db)) = (dur_a, tj.duration_ms) {
-                if da > 0 && db > 0 && db - da > DUPLICATE_DURATION_TOLERANCE_MS {
-                    break;
-                }
-            }
-            if !durations_within_tolerance(dur_a, tj.duration_ms) {
-                continue;
-            }
-            let Some((fp_b, hash_b)) = fingerprints.get(&tj.track_id) else {
+    let mut compare_bucket = |bucket: &[usize], use_duration_break: bool| {
+        for pos_a in 0..bucket.len() {
+            let i = bucket[pos_a];
+            let ti = &tracks[i];
+            let Some((fp_a, hash_a)) = fingerprints.get(&ti.track_id) else {
                 continue;
             };
+            let dur_a = ti.duration_ms;
 
-            // Fast SimHash pre-filter for full-length tracks (>= 32 frames)
-            if fp_a.len() >= 32 && fp_b.len() >= 32 {
-                let hdist = (*hash_a ^ *hash_b).count_ones();
-                if hdist > 14 {
+            for &j in &bucket[(pos_a + 1)..] {
+                let tj = &tracks[j];
+                if use_duration_break {
+                    if let (Some(da), Some(db)) = (dur_a, tj.duration_ms) {
+                        if da > 0 && db > 0 && db - da > DUPLICATE_DURATION_TOLERANCE_MS {
+                            break;
+                        }
+                    }
+                }
+                if !durations_within_tolerance(dur_a, tj.duration_ms) {
                     continue;
                 }
-            }
+                let Some((fp_b, hash_b)) = fingerprints.get(&tj.track_id) else {
+                    continue;
+                };
 
-            let sim = compute_fingerprint_similarity(fp_a, fp_b);
-            if sim >= ACOUSTIC_SIMILARITY_THRESHOLD {
-                dsu.union(i, j);
-                let key = if i < j { (i, j) } else { (j, i) };
-                pair_sim.insert(key, (sim, true));
+                // Fast SimHash pre-filter for full-length tracks (>= 32 frames)
+                if fp_a.len() >= 32 && fp_b.len() >= 32 {
+                    let hdist = (*hash_a ^ *hash_b).count_ones();
+                    if hdist > 14 {
+                        continue;
+                    }
+                }
+
+                let sim = compute_fingerprint_similarity(fp_a, fp_b);
+                if sim >= ACOUSTIC_SIMILARITY_THRESHOLD {
+                    dsu.union(i, j);
+                    let key = if i < j { (i, j) } else { (j, i) };
+                    pair_sim.insert(key, (sim, true));
+                }
             }
         }
-    }
+    };
+
+    compare_bucket(&timed_indices, true);
+    compare_bucket(&untimed_indices, false);
 
     // Pass 2: Fast normalized tag-fallback for tracks without decoded acoustic fingerprints
     let mut tag_buckets: HashMap<(String, String), Vec<usize>> = HashMap::new();
@@ -854,7 +884,6 @@ pub fn remove_tracks_from_db(conn: &mut Connection, track_ids: &[i64]) -> Result
             affected_artists.insert(art_id);
         }
         tx.execute("DELETE FROM local_tracks WHERE id = ?1", params![tid])?;
-        tx.execute("DELETE FROM tracks_fts WHERE track_id = ?1", params![tid])?;
         let _ = delete_local_entity_fts(&tx, "track", tid);
     }
 
@@ -964,7 +993,7 @@ pub async fn resolve_duplicates(
     }
 
     let resolved_moves: Vec<PlannedMove> = db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let mut out = Vec::new();
             for (keeper_id, remove_id) in plan_pairs {
                 let keeper_path: Option<String> = conn
@@ -1195,6 +1224,16 @@ pub async fn undo_library_trash(
                     ));
                     continue;
                 }
+                if orig_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    errs.push(format!(
+                        "Refusing to restore path with parent traversal: {}",
+                        orig_path.display()
+                    ));
+                    continue;
+                }
                 if orig_path.exists() {
                     errs.push(format!(
                         "Original path already exists, skipping restore: {}",
@@ -1203,6 +1242,35 @@ pub async fn undo_library_trash(
                     continue;
                 }
                 if let Some(parent) = orig_path.parent() {
+                    // Verify nearest existing ancestor canonicalizes under canon_root BEFORE create_dir_all
+                    let mut existing_ancestor: Option<&Path> = Some(parent);
+                    while let Some(anc) = existing_ancestor {
+                        if anc.exists() {
+                            break;
+                        }
+                        existing_ancestor = anc.parent();
+                    }
+                    let Some(anc) = existing_ancestor else {
+                        errs.push(format!(
+                            "Refusing to restore outside library root: {}",
+                            orig_path.display()
+                        ));
+                        continue;
+                    };
+                    let canon_anc = match std::fs::canonicalize(anc) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            errs.push(format!("Failed to verify destination ancestor: {}", e));
+                            continue;
+                        }
+                    };
+                    if !canon_anc.starts_with(&canon_root) {
+                        errs.push(format!(
+                            "Refusing to restore outside library root: {}",
+                            orig_path.display()
+                        ));
+                        continue;
+                    }
                     if let Err(e) = std::fs::create_dir_all(parent) {
                         errs.push(format!("Failed to recreate folder {}: {}", parent.display(), e));
                         continue;
@@ -1543,5 +1611,75 @@ mod tests {
             std::fs::read_dir(lib_root.join(".trash")).unwrap().count(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn undo_library_trash_rejects_out_of_root_paths_without_creating_directories() {
+        let root_tmp = tempfile::tempdir().unwrap();
+        let outside_tmp = tempfile::tempdir().unwrap();
+        let lib_root = root_tmp.path();
+        let db = Database::open(&root_tmp.path().join("undo_escape.db")).unwrap();
+
+        let trash_dir = lib_root.join(".trash");
+        std::fs::create_dir_all(&trash_dir).unwrap();
+        let trashed_a = trash_dir.join("song_a.flac");
+        let trashed_b = trash_dir.join("song_b.flac");
+        std::fs::write(&trashed_a, b"audio-a").unwrap();
+        std::fs::write(&trashed_b, b"audio-b").unwrap();
+
+        let evil_outside_dir = outside_tmp.path().join("must_not_be_created_outside");
+        let evil_outside_file = evil_outside_dir.join("escaped.flac");
+
+        let evil_traversal_dir = lib_root
+            .join("Artist")
+            .join("..")
+            .join("..")
+            .join("must_not_traverse");
+        let evil_traversal_file = evil_traversal_dir.join("escaped2.flac");
+
+        let undo_id = db
+            .run({
+                let entries = vec![
+                    UndoMovedFileEntry {
+                        track_id: 1,
+                        original_path: evil_outside_file.to_string_lossy().to_string(),
+                        trash_path: trashed_a.to_string_lossy().to_string(),
+                        title: "Escaped Outside".to_string(),
+                        artist_name: "Evil".to_string(),
+                        album_title: "Escape".to_string(),
+                        file_size: 7,
+                        copied_sidecars: Vec::new(),
+                    },
+                    UndoMovedFileEntry {
+                        track_id: 2,
+                        original_path: evil_traversal_file.to_string_lossy().to_string(),
+                        trash_path: trashed_b.to_string_lossy().to_string(),
+                        title: "Escaped Traversal".to_string(),
+                        artist_name: "Evil".to_string(),
+                        album_title: "Escape".to_string(),
+                        file_size: 7,
+                        copied_sidecars: Vec::new(),
+                    },
+                ];
+                move |conn| record_undo_entry(conn, "batch_trash", "malicious undo", &entries)
+            })
+            .await
+            .unwrap();
+
+        let res = undo_library_trash(&db, lib_root, Some(undo_id))
+            .await
+            .unwrap();
+        assert_eq!(res.restored_count, 0, "no out-of-root files may be restored");
+        assert_eq!(res.errors.len(), 2);
+        assert!(
+            !evil_outside_dir.exists(),
+            "undo_library_trash must NOT create directories outside library_root before rejecting"
+        );
+        assert!(
+            !evil_outside_file.exists(),
+            "outside file must not exist"
+        );
+        assert!(trashed_a.exists(), "trashed file A must remain in .trash");
+        assert!(trashed_b.exists(), "trashed file B must remain in .trash");
     }
 }

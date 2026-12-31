@@ -35,6 +35,8 @@ pub struct EnqueueItem {
     pub catalog_track_id: Option<String>,
     pub cover_url: Option<String>,
     pub replace_local_track_id: Option<i64>,
+    #[serde(default)]
+    pub replace_reason: Option<String>,
     pub preferred_peer: Option<String>,
     pub preferred_remote_path: Option<String>,
     pub preferred_size: Option<i64>,
@@ -82,7 +84,7 @@ fn row_to_download_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJob> {
 pub async fn list_jobs(State(st): State<AppState>) -> Result<Json<Vec<DownloadJob>>, ApiError> {
     let jobs = st
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                         target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
@@ -161,13 +163,39 @@ pub async fn enqueue_downloads(
                     }
                     _ => None,
                 };
+                let replace_reason: Option<String> = if let Some(tid) = item.replace_local_track_id {
+                    match item.replace_reason.as_deref().map(str::trim) {
+                        Some("corrupt_heal") => Some("corrupt_heal".to_string()),
+                        Some("lossy_upgrade") => Some("lossy_upgrade".to_string()),
+                        _ => {
+                            let integrity: Option<String> = tx
+                                .query_row(
+                                    "SELECT integrity_status FROM local_tracks WHERE id = ?1",
+                                    params![tid],
+                                    |r| r.get(0),
+                                )
+                                .ok()
+                                .flatten();
+                            if matches!(
+                                integrity.as_deref(),
+                                Some("corrupt" | "md5_mismatch" | "truncated")
+                            ) {
+                                Some("corrupt_heal".to_string())
+                            } else {
+                                Some("lossy_upgrade".to_string())
+                            }
+                        }
+                    }
+                } else {
+                    None
+                };
                 tx.execute(
                     "INSERT INTO download_jobs (
                         id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                         target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
-                        replace_local_track_id, status, progress, speed_bps, chosen_peer, chosen_remote_path,
+                        replace_local_track_id, replace_reason, status, progress, speed_bps, chosen_peer, chosen_remote_path,
                         candidates_json, attempts, explicit_pick, created_at, updated_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0.0, 0, ?14, ?15, ?16, 0, ?17, ?18, ?18)",
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0.0, 0, ?15, ?16, ?17, 0, ?18, ?19, ?19)",
                     params![
                         id,
                         item.target_artist,
@@ -181,6 +209,7 @@ pub async fn enqueue_downloads(
                         item.catalog_track_id,
                         item.cover_url,
                         item.replace_local_track_id,
+                        replace_reason,
                         initial_status,
                         item.preferred_peer,
                         item.preferred_remote_path,
@@ -250,8 +279,8 @@ pub async fn delete_job(
         if let Some(sp) = job.staging_path.as_deref() {
             if job.imported_path.as_deref() != Some(sp) {
                 let p = std::path::Path::new(sp);
-                if p.is_file() {
-                    let _ = std::fs::remove_file(p);
+                if tokio::fs::metadata(p).await.map(|m| m.is_file()).unwrap_or(false) {
+                    let _ = tokio::fs::remove_file(p).await;
                 }
             }
         }
@@ -358,7 +387,7 @@ pub struct JobCandidatesResponse {
 async fn load_job_by_id(db: &crate::db::Database, id: &str) -> Result<DownloadJob, ApiError> {
     let id_c = id.to_string();
     let job = db
-        .run(move |conn| {
+        .run_read(move |conn| {
             Ok(conn.query_row(
                 "SELECT id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                         target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
@@ -657,24 +686,71 @@ async fn import_single_suspect_job(
 pub async fn approve_suspect_job(
     State(st): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    let id_guard = id.clone();
+    let now_guard = Utc::now().timestamp();
+    let claimed: usize = st
+        .db
+        .run(move |conn| {
+            let changed = conn.execute(
+                "UPDATE download_jobs SET status = 'importing', updated_at = ?2
+                 WHERE id = ?1 AND status = 'needs_review'",
+                params![id_guard, now_guard],
+            )?;
+            Ok(changed)
+        })
+        .await?;
+    if claimed == 0 {
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Job is not awaiting review or is already importing"
+            })),
+        )
+            .into_response());
+    }
+
     let job = load_job_by_id(&st.db, &id).await?;
     let cfg = st.cfg.read().unwrap().clone();
-    let dest = import_single_suspect_job(&st, &cfg, &job).await?;
+    let dest = match import_single_suspect_job(&st, &cfg, &job).await {
+        Ok(dest) => dest,
+        Err(e) => {
+            let id_restore = id.clone();
+            let now_restore = Utc::now().timestamp();
+            let _ = st
+                .db
+                .run(move |conn| {
+                    conn.execute(
+                        "UPDATE download_jobs SET status = 'needs_review', updated_at = ?2
+                         WHERE id = ?1 AND status = 'importing'",
+                        params![id_restore, now_restore],
+                    )?;
+                    Ok(())
+                })
+                .await;
+            return Err(ApiError(e));
+        }
+    };
     let dest_str = dest.to_string_lossy().to_string();
     let parsed_report = job
         .forensics_json
         .as_deref()
         .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok());
-    let audit_override = parsed_report
-        .as_ref()
-        .map(|rep| (rep.recommended_quality_tier().to_string(), job.forensics_json.clone()));
+    let dest_for_fp = dest.clone();
+    let fp_opt = tokio::task::spawn_blocking(move || {
+        crate::forensics::compute_file_fingerprint(&dest_for_fp).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    let forensics_pair = parsed_report.as_ref().zip(fp_opt.as_ref());
     if upsert_single_local_file(
         st.db.clone(),
         cfg.clone(),
         dest,
         job.replace_local_track_id,
-        audit_override,
+        forensics_pair,
         st.events.clone(),
     )
     .await
@@ -698,7 +774,7 @@ pub async fn approve_suspect_job(
             parsed_report.as_ref(),
             job.replace_local_track_id,
         ));
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(Json(serde_json::json!({ "ok": true })).into_response())
 }
 
 pub async fn approve_all_suspect_jobs(
@@ -706,7 +782,7 @@ pub async fn approve_all_suspect_jobs(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let jobs: Vec<DownloadJob> = st
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                         target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
@@ -726,6 +802,23 @@ pub async fn approve_all_suspect_jobs(
     let mut errors: Vec<String> = Vec::new();
     let mut fallback_full_scan = false;
     for job in jobs {
+        let jid_guard = job.id.clone();
+        let now_guard = Utc::now().timestamp();
+        let claimed: usize = st
+            .db
+            .run(move |conn| {
+                let changed = conn.execute(
+                    "UPDATE download_jobs SET status = 'importing', updated_at = ?2
+                     WHERE id = ?1 AND status = 'needs_review'",
+                    params![jid_guard, now_guard],
+                )?;
+                Ok(changed)
+            })
+            .await
+            .unwrap_or(0);
+        if claimed == 0 {
+            continue;
+        }
         match import_single_suspect_job(&st, &cfg, &job).await {
             Ok(dest) => {
                 approved += 1;
@@ -734,15 +827,20 @@ pub async fn approve_all_suspect_jobs(
                     .forensics_json
                     .as_deref()
                     .and_then(|s| serde_json::from_str::<ForensicsReport>(s).ok());
-                let audit_override = parsed_report
-                    .as_ref()
-                    .map(|rep| (rep.recommended_quality_tier().to_string(), job.forensics_json.clone()));
+                let dest_for_fp = dest.clone();
+                let fp_opt = tokio::task::spawn_blocking(move || {
+                    crate::forensics::compute_file_fingerprint(&dest_for_fp).ok()
+                })
+                .await
+                .ok()
+                .flatten();
+                let forensics_pair = parsed_report.as_ref().zip(fp_opt.as_ref());
                 if upsert_single_local_file(
                     st.db.clone(),
                     cfg.clone(),
                     dest,
                     job.replace_local_track_id,
-                    audit_override,
+                    forensics_pair,
                     st.events.clone(),
                 )
                 .await
@@ -764,7 +862,22 @@ pub async fn approve_all_suspect_jobs(
                         job.replace_local_track_id,
                     ));
             }
-            Err(e) => errors.push(format!("{}: {}", job.target_track, e)),
+            Err(e) => {
+                let jid_restore = job.id.clone();
+                let now_restore = Utc::now().timestamp();
+                let _ = st
+                    .db
+                    .run(move |conn| {
+                        conn.execute(
+                            "UPDATE download_jobs SET status = 'needs_review', updated_at = ?2
+                             WHERE id = ?1 AND status = 'importing'",
+                            params![jid_restore, now_restore],
+                        )?;
+                        Ok(())
+                    })
+                    .await;
+                errors.push(format!("{}: {}", job.target_track, e));
+            }
         }
     }
 
@@ -790,7 +903,7 @@ pub async fn trash_and_repick_job(
     let id_lookup = id.clone();
     let hist_entry: Option<(String, Option<String>, Option<String>)> = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let row = conn.query_row(
                 "SELECT imported_path, source_peer, source_remote_path
                  FROM import_history
@@ -819,7 +932,7 @@ pub async fn trash_and_repick_job(
 
     if let Some(fp_str) = target_file_str {
         let fp = PathBuf::from(&fp_str);
-        if fp.exists() {
+        if tokio::fs::try_exists(&fp).await.unwrap_or(false) {
             let lib_root = PathBuf::from(&cfg.library_path);
             let fp_clone = fp.clone();
             let res = tokio::task::spawn_blocking(move || move_file_to_trash(&fp_clone, &lib_root))
@@ -837,10 +950,16 @@ pub async fn trash_and_repick_job(
         let _ = st
             .db
             .run(move |conn| {
-                conn.execute(
-                    "DELETE FROM local_tracks WHERE file_path = ?1",
-                    params![fp_db],
-                )?;
+                let tid_opt: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM local_tracks WHERE file_path = ?1",
+                        params![fp_db],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(tid) = tid_opt {
+                    crate::library::duplicates::remove_tracks_from_db(conn, &[tid])?;
+                }
                 Ok(())
             })
             .await;
@@ -891,8 +1010,11 @@ pub async fn trash_and_repick_job(
         })
         .await?;
 
-    let _ = scan_library(st.db.clone(), cfg, st.events.clone()).await;
+    st.catalog.invalidate_local_lookup();
     let updated = load_job_by_id(&st.db, &id).await?;
+    let _ = st
+        .events
+        .send(serde_json::json!({ "type": "library_updated", "data": { "source": "trash_and_repick" } }));
     let _ = st
         .events
         .send(serde_json::json!({ "type": "job_updated", "data": { "id": id } }));
@@ -968,7 +1090,7 @@ pub async fn direct_soulseek_search(
 
     let reps: HashMap<String, PeerReputation> = st
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let mut m = HashMap::new();
             let mut st_rep = conn.prepare(
                 "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until
@@ -1016,7 +1138,7 @@ pub async fn direct_soulseek_search(
 
 pub async fn get_slskd_status(State(st): State<AppState>) -> Json<SlskdStatus> {
     let cfg = st.cfg.read().unwrap().clone();
-    let installed = slskd_bin_path().exists();
+    let installed = tokio::fs::try_exists(slskd_bin_path()).await.unwrap_or(false);
     let paused = st.slskd.is_paused();
     let mut running = st.slskd.is_process_running();
     let mut connected = false;
@@ -1065,14 +1187,19 @@ pub async fn get_slskd_status(State(st): State<AppState>) -> Json<SlskdStatus> {
 }
 
 pub async fn pause_slskd(State(st): State<AppState>) -> Json<SlskdStatus> {
-    st.slskd.pause();
+    let slskd = st.slskd.clone();
+    let _ = tokio::task::spawn_blocking(move || slskd.pause()).await;
     let _ = st.events.send(serde_json::json!({ "type": "slskd_status", "data": {} }));
     get_slskd_status(State(st)).await
 }
 
 pub async fn resume_slskd(State(st): State<AppState>) -> Json<SlskdStatus> {
     let cfg = st.cfg.read().unwrap().clone();
-    let _ = st.slskd.resume(&cfg);
+    let slskd = st.slskd.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = slskd.resume(&cfg);
+    })
+    .await;
     let _ = st.events.send(serde_json::json!({ "type": "slskd_status", "data": {} }));
     get_slskd_status(State(st)).await
 }
@@ -1245,7 +1372,7 @@ pub async fn list_peer_reputations(
     let now = Utc::now().timestamp();
     let rows = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until, last_seen
                  FROM peer_reputation

@@ -107,18 +107,18 @@ pub fn load_audit_summary_db(conn: &mut rusqlite::Connection) -> anyhow::Result<
     let corrupted_count = corrupted_tracks.len() as i64;
     let mp3_tracks = query_tracks(
         conn,
-        "LOWER(t.codec) = 'mp3'
+        "t.codec = 'mp3'
          AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')
          AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')",
     )?;
     let lossy_tracks = query_tracks(
         conn,
-        "(LOWER(t.codec) IN ('mp3', 'aac', 'ogg', 'opus', 'wma')
-          OR (LOWER(t.codec) = 'm4a' AND t.bit_depth IS NULL AND COALESCE(t.bitrate_kbps, 0) < 500))
+        "(t.codec IN ('mp3', 'aac', 'ogg', 'opus', 'wma')
+          OR (t.codec = 'm4a' AND t.bit_depth IS NULL AND COALESCE(t.bitrate_kbps, 0) < 500))
          AND COALESCE(t.master_ceiling, '') NOT IN ('confirmed_best', 'lossy_best')
          AND COALESCE(t.integrity_status, '') NOT IN ('corrupt', 'md5_mismatch', 'truncated')",
     )?;
-    let wav_tracks = query_tracks(conn, "LOWER(t.codec) = 'wav'")?;
+    let wav_tracks = query_tracks(conn, "t.codec = 'wav'")?;
     let suspect_tracks = query_tracks(
         conn,
         "t.quality_tier = 'suspect'
@@ -146,7 +146,7 @@ pub fn load_audit_summary_db(conn: &mut rusqlite::Connection) -> anyhow::Result<
 }
 
 pub async fn get_audit_summary(State(st): State<AppState>) -> Result<Json<AuditSummary>, ApiError> {
-    let summary = st.db.run(load_audit_summary_db).await?;
+    let summary = st.db.run_read(load_audit_summary_db).await?;
     Ok(Json(summary))
 }
 
@@ -320,7 +320,7 @@ pub async fn audit_single_track(
     let force = q.force.unwrap_or(false);
     let cached: CachedAuditRow = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             Ok(conn.query_row(
                 "SELECT file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
                  FROM local_tracks WHERE id = ?1",
@@ -395,7 +395,7 @@ pub async fn audit_batch_flacs(
     let force = q.force.unwrap_or(false);
     let targets: Vec<(i64, CachedAuditRow)> = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
                  FROM local_tracks
@@ -467,6 +467,25 @@ pub async fn cancel_integrity_sweep(
     Json(serde_json::json!({ "cancelling": snap.running, "status": snap }))
 }
 
+struct SweepRunningGuard {
+    sweep: std::sync::Arc<crate::server::state::IntegritySweepState>,
+}
+
+impl Drop for SweepRunningGuard {
+    fn drop(&mut self) {
+        self.sweep.running.store(false, Ordering::SeqCst);
+        if let Ok(mut s) = self.sweep.status.write() {
+            if s.running {
+                s.running = false;
+                s.current_file = None;
+                if s.finished_at.is_none() {
+                    s.finished_at = Some(Utc::now().timestamp());
+                }
+            }
+        }
+    }
+}
+
 pub async fn start_integrity_sweep(
     State(st): State<AppState>,
     body: Option<Json<IntegritySweepBody>>,
@@ -486,16 +505,19 @@ pub async fn start_integrity_sweep(
             "status": snap,
         })));
     }
+    let running_guard = SweepRunningGuard {
+        sweep: st.integrity_sweep.clone(),
+    };
     st.integrity_sweep.cancel_requested.store(false, Ordering::SeqCst);
 
     let targets: Vec<(i64, String, CachedAuditRow)> = st
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, filename, file_path, file_size, mtime, first_64kb_hash, integrity_status, audit_json
                  FROM local_tracks
-                 WHERE LOWER(codec) IN ('flac', 'wav', 'alac', 'aiff')
-                 ORDER BY CASE WHEN LOWER(codec) = 'flac' THEN 0 ELSE 1 END, id ASC",
+                 WHERE codec IN ('flac', 'wav', 'alac', 'aiff')
+                 ORDER BY CASE WHEN codec = 'flac' THEN 0 ELSE 1 END, id ASC",
             )?;
             let rows = stmt.query_map([], |r| {
                 Ok((
@@ -649,7 +671,7 @@ pub async fn start_integrity_sweep(
         status.current_file = None;
         status.finished_at = Some(Utc::now().timestamp());
         *sweep.status.write().unwrap() = status.clone();
-        sweep.running.store(false, Ordering::SeqCst);
+        drop(running_guard);
         let _ = events.send(serde_json::json!({
             "type": "integrity_sweep_progress",
             "data": status,
@@ -717,6 +739,12 @@ pub async fn update_settings(
         || body.soulseek_username.is_some()
         || body.soulseek_password.is_some()
         || body.listen_port.is_some()
+        || body.upnp_enabled.is_some()
+        || body.app_icon.is_some()
+        || body.custom_titlebar.is_some()
+        || body.minimize_to_tray_on_close.is_some()
+        || body.filename_template.is_some()
+        || body.local_only_folders.is_some()
         || body.live_media_ytdlp_enabled.is_some()
         || body.upload_slots.is_some()
         || body.upload_speed_limit_kib.is_some();
@@ -876,9 +904,13 @@ pub async fn update_settings(
                 needs_slskd_restart = true;
             }
         }
-        save_config(&cfg)?;
         cfg.clone()
     };
+
+    let cfg_to_save = updated.clone();
+    tokio::task::spawn_blocking(move || save_config(&cfg_to_save))
+        .await
+        .map_err(|e| ApiError(e.into()))??;
 
     if lib_path_changed {
         let _ = st
@@ -921,7 +953,12 @@ pub async fn update_settings(
     }
 
     if needs_slskd_restart && !st.slskd.is_paused() {
-        let _ = st.slskd.restart(&updated);
+        let slskd = st.slskd.clone();
+        let cfg_restart = updated.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = slskd.restart(&cfg_restart);
+        })
+        .await;
     }
 
     Ok(Json(PublicSettings::from(&updated)).into_response())
@@ -934,9 +971,19 @@ pub struct UiZoomBody {
 
 pub async fn set_ui_zoom(
     State(st): State<AppState>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<UiZoomBody>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
     use tauri::Manager;
+    let server_port = st.cfg.read().unwrap().server_port;
+    if !is_direct_local_request(peer, &headers, server_port) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "UI zoom is only available from local desktop" })),
+        )
+            .into_response();
+    }
     let clamped = body.zoom.clamp(0.8, 1.5);
     let mut applied_native = false;
     if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
@@ -946,7 +993,7 @@ pub async fn set_ui_zoom(
             }
         }
     }
-    Json(serde_json::json!({ "applied_native": applied_native, "zoom": clamped }))
+    Json(serde_json::json!({ "applied_native": applied_native, "zoom": clamped })).into_response()
 }
 
 pub async fn get_window_state(
@@ -1082,9 +1129,12 @@ pub async fn regenerate_remote_token(
     let updated = {
         let mut cfg = st.cfg.write().unwrap();
         cfg.remote_api_token = generate_hex_key(32);
-        save_config(&cfg)?;
         cfg.clone()
     };
+    let cfg_to_save = updated.clone();
+    tokio::task::spawn_blocking(move || save_config(&cfg_to_save))
+        .await
+        .map_err(|e| ApiError(e.into()))??;
     Ok(Json(RemotePairingResponse {
         url: updated.remote_public_url,
         token: updated.remote_api_token,

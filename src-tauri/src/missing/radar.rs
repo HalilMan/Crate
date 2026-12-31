@@ -89,7 +89,7 @@ pub fn filter_recent_missing_drops(
 }
 
 async fn load_dismissed_ids(db: &Database) -> HashSet<String> {
-    db.run(|conn| {
+    db.run_read(|conn| {
         let raw: Option<String> = conn
             .query_row(
                 "SELECT payload_json FROM catalog_cache WHERE cache_key = ?1",
@@ -160,7 +160,7 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
 
     let followed: Vec<(i64, String, Option<String>)> = catalog
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let mut st = conn.prepare(
                 "SELECT id, display_name, deezer_id
                  FROM local_artists

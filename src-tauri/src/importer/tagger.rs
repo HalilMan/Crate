@@ -13,6 +13,7 @@ use rusqlite::params;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024; // 10 MiB hard streaming cap
@@ -66,23 +67,30 @@ pub fn validate_cover_url(raw: &str) -> Result<reqwest::Url> {
     Ok(parsed)
 }
 
+fn shared_cover_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(COVER_TIMEOUT)
+            .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("too many cover redirects");
+                }
+                if validate_cover_url(attempt.url().as_str()).is_ok() {
+                    attempt.follow()
+                } else {
+                    attempt.error("cover redirect target blocked")
+                }
+            }))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 pub async fn fetch_validated_cover_bytes(raw_url: &str) -> Result<(Vec<u8>, MimeType)> {
     let url = validate_cover_url(raw_url)?;
-    let client = reqwest::Client::builder()
-        .timeout(COVER_TIMEOUT)
-        .connect_timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                return attempt.error("too many cover redirects");
-            }
-            if validate_cover_url(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("cover redirect target blocked")
-            }
-        }))
-        .build()
-        .context("build cover HTTP client")?;
+    let client = shared_cover_http_client();
 
     let mut res = client
         .get(url)
@@ -401,6 +409,7 @@ pub async fn tag_and_import_file(
                 tier,
             );
             if let Some((bytes, mime)) = cover_data {
+                tag.remove_picture_type(PictureType::CoverFront);
                 let pic = Picture::new_unchecked(
                     PictureType::CoverFront,
                     Some(mime),

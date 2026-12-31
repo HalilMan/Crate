@@ -5,6 +5,7 @@ use futures_util::future::join_all;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
 pub struct ParsedPlaylistTrack {
@@ -53,8 +54,9 @@ pub struct PlaylistImportResponse {
 }
 
 fn parse_iso8601_duration_ms(raw: &str) -> i64 {
-    let re = Regex::new(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$").ok();
-    if let Some(caps) = re.and_then(|r| r.captures(raw.trim())) {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$").unwrap());
+    if let Some(caps) = re.captures(raw.trim()) {
         let h: i64 = caps.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
         let m: i64 = caps.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
         let s: i64 = caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
@@ -64,21 +66,27 @@ fn parse_iso8601_duration_ms(raw: &str) -> i64 {
 }
 
 fn extract_spotify_playlist_id(url: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
     let trimmed = url.trim();
     if let Some(rest) = trimmed.strip_prefix("spotify:playlist:") {
         let id = rest.split(':').next()?.trim();
-        if !id.is_empty() {
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Some(id.to_string());
         }
+        return None;
     }
-    let re = Regex::new(r"open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?(?:embed/)?playlist/([A-Za-z0-9]+)").ok()?;
+    let re = RE.get_or_init(|| {
+        Regex::new(r"open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?(?:embed/)?playlist/([A-Za-z0-9]+)")
+            .unwrap()
+    });
     re.captures(trimmed)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
 }
 
 fn extract_deezer_playlist_id(url: &str) -> Option<String> {
-    let re = Regex::new(r"deezer\.com/(?:[a-z]{2}/)?playlist/(\d+)").ok()?;
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"deezer\.com/(?:[a-z]{2}/)?playlist/(\d+)").unwrap());
     re.captures(url.trim())
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
@@ -154,7 +162,11 @@ fn extract_json_script_by_id(html: &str, id: &str) -> Option<String> {
 }
 
 fn extract_all_ld_json_blocks(html: &str) -> Vec<String> {
-    let re = Regex::new(r#"(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>"#).unwrap();
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>"#)
+            .unwrap()
+    });
     re.captures_iter(html)
         .filter_map(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
         .collect()
@@ -379,6 +391,34 @@ pub fn parse_apple_music_html(html: &str) -> Result<ParsedPlaylist> {
     })
 }
 
+fn shared_playlist_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("too many redirects");
+                }
+                let same_host = attempt
+                    .previous()
+                    .first()
+                    .and_then(|u| u.host_str())
+                    .zip(attempt.url().host_str())
+                    .map(|(orig, next)| orig.eq_ignore_ascii_case(next))
+                    .unwrap_or(false);
+                if same_host && attempt.url().scheme() == "https" {
+                    attempt.follow()
+                } else {
+                    attempt.error("cross-host or non-HTTPS redirect blocked")
+                }
+            }))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 pub async fn import_playlist_from_url(
     catalog: &CatalogService,
     raw_url: &str,
@@ -388,27 +428,7 @@ pub async fn import_playlist_from_url(
         anyhow::bail!("Playlist URL is required");
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                return attempt.error("too many redirects");
-            }
-            let same_host = attempt
-                .previous()
-                .first()
-                .and_then(|u| u.host_str())
-                .zip(attempt.url().host_str())
-                .map(|(orig, next)| orig.eq_ignore_ascii_case(next))
-                .unwrap_or(false);
-            if same_host && attempt.url().scheme() == "https" {
-                attempt.follow()
-            } else {
-                attempt.error("cross-host or non-HTTPS redirect blocked")
-            }
-        }))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()?;
+    let client = shared_playlist_http_client();
 
     let parsed: ParsedPlaylist = if let Some(sp_id) = extract_spotify_playlist_id(url) {
         let embed_url = format!("https://open.spotify.com/embed/playlist/{}", sp_id);

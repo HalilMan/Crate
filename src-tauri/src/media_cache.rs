@@ -2074,7 +2074,10 @@ async fn fetch_ytdlp_backdrop(
     artist: &str,
     album_or_title: &str,
 ) -> Option<CachedMediaEntry> {
-    if !is_ytdlp_available() {
+    let ytdlp_ok = tokio::task::spawn_blocking(is_ytdlp_available)
+        .await
+        .unwrap_or(false);
+    if !ytdlp_ok {
         return None;
     }
     let query = if kind == "artist" {
@@ -2097,6 +2100,7 @@ async fn fetch_ytdlp_backdrop(
     let tmp_path = dir.join(format!(".{}.{}.tmp.mp4", cache_key, uuid::Uuid::new_v4()));
 
     let mut cmd = tokio::process::Command::new("yt-dlp");
+    cmd.kill_on_drop(true);
     cmd.args([
         "--no-playlist",
         "--no-warnings",

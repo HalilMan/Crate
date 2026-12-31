@@ -46,19 +46,30 @@ pub struct PeerCoordinator {
 }
 
 pub struct PeerLaneGuard {
-    _guard: OwnedMutexGuard<()>,
+    guard: Option<OwnedMutexGuard<()>>,
     key: String,
+    lanes: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     active_usernames: Arc<std::sync::Mutex<HashMap<String, usize>>>,
 }
 
 impl Drop for PeerLaneGuard {
     fn drop(&mut self) {
-        let mut active = self.active_usernames.lock().unwrap();
-        if let Some(cnt) = active.get_mut(&self.key) {
-            if *cnt <= 1 {
-                active.remove(&self.key);
-            } else {
-                *cnt -= 1;
+        // Release OwnedMutexGuard first so its Arc<Mutex<()>> refcount drops before pruning idle lanes.
+        self.guard.take();
+        {
+            let mut active = self.active_usernames.lock().unwrap();
+            if let Some(cnt) = active.get_mut(&self.key) {
+                if *cnt <= 1 {
+                    active.remove(&self.key);
+                } else {
+                    *cnt -= 1;
+                }
+            }
+        }
+        let mut lanes = self.lanes.lock().unwrap();
+        if let Some(lane_arc) = lanes.get(&self.key) {
+            if Arc::strong_count(lane_arc) == 1 {
+                lanes.remove(&self.key);
             }
         }
     }
@@ -83,8 +94,9 @@ impl PeerCoordinator {
             *active.entry(key.clone()).or_insert(0) += 1;
         }
         PeerLaneGuard {
-            _guard: guard,
+            guard: Some(guard),
             key,
+            lanes: self.lanes.clone(),
             active_usernames: self.active_usernames.clone(),
         }
     }
@@ -101,6 +113,7 @@ impl PeerCoordinator {
 
 #[derive(Clone)]
 pub struct TransferSnapshotHub {
+    tx: watch::Sender<Arc<Vec<SlskdUserTransfers>>>,
     rx: watch::Receiver<Arc<Vec<SlskdUserTransfers>>>,
     active_transfers: Arc<AtomicUsize>,
     wake: Arc<Notify>,
@@ -108,11 +121,15 @@ pub struct TransferSnapshotHub {
 
 struct ActiveTransferGuard {
     active_transfers: Arc<AtomicUsize>,
+    tx: watch::Sender<Arc<Vec<SlskdUserTransfers>>>,
 }
 
 impl Drop for ActiveTransferGuard {
     fn drop(&mut self) {
-        self.active_transfers.fetch_sub(1, Ordering::AcqRel);
+        if self.active_transfers.fetch_sub(1, Ordering::AcqRel) == 1 {
+            // Clear stale transfer snapshot when last active transfer finishes
+            let _ = self.tx.send(Arc::new(Vec::new()));
+        }
     }
 }
 
@@ -126,6 +143,7 @@ impl TransferSnapshotHub {
         let active_transfers = Arc::new(AtomicUsize::new(0));
         let wake = Arc::new(Notify::new());
 
+        let tx_bg = tx.clone();
         let active_bg = active_transfers.clone();
         let wake_bg = wake.clone();
         tokio::spawn(async move {
@@ -143,7 +161,7 @@ impl TransferSnapshotHub {
                             search_limiter.clone(),
                         );
                         if let Ok(list) = client.get_downloads().await {
-                            let _ = tx.send(Arc::new(list));
+                            let _ = tx_bg.send(Arc::new(list));
                         }
                     }
                 }
@@ -152,6 +170,7 @@ impl TransferSnapshotHub {
         });
 
         Self {
+            tx,
             rx,
             active_transfers,
             wake,
@@ -159,6 +178,8 @@ impl TransferSnapshotHub {
     }
 
     fn register_active(&self) -> (ActiveTransferGuard, watch::Receiver<Arc<Vec<SlskdUserTransfers>>>) {
+        let mut rx = self.rx.clone();
+        let _ = rx.borrow_and_update();
         let prev = self.active_transfers.fetch_add(1, Ordering::AcqRel);
         if prev == 0 {
             self.wake.notify_one();
@@ -166,8 +187,9 @@ impl TransferSnapshotHub {
         (
             ActiveTransferGuard {
                 active_transfers: self.active_transfers.clone(),
+                tx: self.tx.clone(),
             },
-            self.rx.clone(),
+            rx,
         )
     }
 }
@@ -1032,7 +1054,7 @@ async fn update_job_status(
 }
 
 pub async fn load_reputations(db: &Database) -> HashMap<String, PeerReputation> {
-    db.run(|conn| {
+    db.run_read(|conn| {
         let mut map = HashMap::new();
         let mut st = conn.prepare(
             "SELECT username, avg_speed_bps, completed_count, failed_count, stall_count, fake_count, fake_strikes, reject_count, shadow_banned, cooldown_until
@@ -1065,7 +1087,7 @@ pub async fn load_reputations(db: &Database) -> HashMap<String, PeerReputation> 
 }
 
 pub async fn load_rejected_peer_paths(db: &Database) -> HashSet<(String, String)> {
-    db.run(|conn| {
+    db.run_read(|conn| {
         let mut set = HashSet::new();
         let mut st = conn.prepare(
             "SELECT username, remote_path FROM rejected_file_hashes
@@ -1083,7 +1105,7 @@ pub async fn load_rejected_peer_paths(db: &Database) -> HashSet<(String, String)
 
 pub async fn is_file_hash_rejected(db: &Database, file_hash: &str) -> bool {
     let h = file_hash.to_string();
-    db.run(move |conn| {
+    db.run_read(move |conn| {
         let exists: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM rejected_file_hashes WHERE file_hash = ?1",
@@ -1840,6 +1862,7 @@ async fn process_album_batch(
                     let cl_bg = client.clone();
                     let peers_bg = peers.clone();
                     let hub_bg = hub.clone();
+                    let pool_bg = pool.clone();
                     let bad_bg = bad_pack_peers.clone();
                     let job_bg = job.clone();
                     let mut remaining_cands = filter_auto_download_candidates(&cands, &job.target_artist);
@@ -1849,6 +1872,13 @@ async fn process_album_batch(
                     let pack_peer = pack.username.clone();
 
                     bg_handles.push(tokio::spawn(async move {
+                        let mut cutoff_19_8_peers: HashSet<String> = HashSet::new();
+                        let mut deferred_19_8_suspect: Option<(
+                            RankedCandidate,
+                            PathBuf,
+                            ForensicsReport,
+                            Option<String>,
+                        )> = None;
                         let post_res = postprocess_downloaded_file(
                             &db_bg,
                             &cfg_bg,
@@ -1857,14 +1887,18 @@ async fn process_album_batch(
                             &dl,
                             false,
                             !remaining_cands.is_empty(),
-                            &mut HashSet::new(),
-                            &mut None,
+                            &mut cutoff_19_8_peers,
+                            &mut deferred_19_8_suspect,
                         )
                         .await;
 
                         match post_res {
                             Ok(PostProcessOutcome::Completed)
-                            | Ok(PostProcessOutcome::NeedsReview) => {}
+                            | Ok(PostProcessOutcome::NeedsReview) => {
+                                if let Some((_, s_path, _, _)) = deferred_19_8_suspect {
+                                    let _ = tokio::fs::remove_file(s_path).await;
+                                }
+                            }
                             Ok(PostProcessOutcome::RetryCandidate { scope, reason }) => {
                                 if scope == TransferFailureScope::PeerWide {
                                     // Confirmed fake lossless -> fail over remaining album tracks to packs[1]
@@ -1873,7 +1907,8 @@ async fn process_album_batch(
                                 let bad_snap = bad_bg.lock().await.clone();
                                 remaining_cands.retain(|c| !bad_snap.contains(&c.username));
                                 if !remaining_cands.is_empty() {
-                                    if let Err(e) = execute_job_with_candidates(
+                                    let _permit = pool_bg.acquire().await;
+                                    if let Err(e) = execute_job_with_candidates_and_suspect(
                                         &db_bg,
                                         &cfg_bg,
                                         &ev_bg,
@@ -1883,6 +1918,8 @@ async fn process_album_batch(
                                         false,
                                         &peers_bg,
                                         Some(&hub_bg),
+                                        cutoff_19_8_peers,
+                                        deferred_19_8_suspect,
                                     )
                                     .await
                                     {
@@ -1896,6 +1933,9 @@ async fn process_album_batch(
                                         .await;
                                     }
                                 } else {
+                                    if let Some((_, s_path, _, _)) = deferred_19_8_suspect {
+                                        let _ = tokio::fs::remove_file(s_path).await;
+                                    }
                                     mark_non_terminal_jobs_failed(
                                         &db_bg,
                                         &ev_bg,
@@ -1906,6 +1946,9 @@ async fn process_album_batch(
                                 }
                             }
                             Err(e) => {
+                                if let Some((_, s_path, _, _)) = deferred_19_8_suspect {
+                                    let _ = tokio::fs::remove_file(s_path).await;
+                                }
                                 let msg = format!("Post-processing error: {}", e);
                                 mark_non_terminal_jobs_failed(
                                     &db_bg,
@@ -2362,7 +2405,7 @@ async fn run_single_candidate_transfer(
         // Abort immediately if user clicked Pick Source, Next Peer, or Cancel
         let job_id_chk = job.id.clone();
         let current_db_state: Option<(String, Option<String>, Option<String>)> = db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 let row = conn.query_row(
                     "SELECT status, chosen_peer, chosen_remote_path FROM download_jobs WHERE id = ?1",
                     params![job_id_chk],
@@ -2565,20 +2608,26 @@ async fn run_single_candidate_transfer(
     };
     let staging_root = slskd_staging_complete_dir();
     let legacy_root = incoming_dir(Path::new(&cfg.library_path)).join("slskd");
-    let local_dl_path = locate_downloaded_file(
-        &staging_root,
-        &cand.filename,
-        expected_size,
-        Some(transfer_started_sys),
-    )
-    .or_else(|| {
+    let cand_filename = cand.filename.clone();
+    let local_dl_path = tokio::task::spawn_blocking(move || {
         locate_downloaded_file(
-            &legacy_root,
-            &cand.filename,
+            &staging_root,
+            &cand_filename,
             expected_size,
             Some(transfer_started_sys),
         )
-    });
+        .or_else(|| {
+            locate_downloaded_file(
+                &legacy_root,
+                &cand_filename,
+                expected_size,
+                Some(transfer_started_sys),
+            )
+        })
+    })
+    .await
+    .ok()
+    .flatten();
 
     match local_dl_path {
         Some(local_path) => TransferPhaseOutcome::Downloaded(DownloadedStagingFile {
@@ -2640,7 +2689,7 @@ async fn postprocess_downloaded_file(
                 cand.username, cand.codec
             );
             tracing::warn!("{}", reason);
-            let _ = std::fs::remove_file(local_dl_path);
+            let _ = tokio::fs::remove_file(local_dl_path).await;
             record_peer_outcome(db, &cand.username, 0, false, true, false).await;
             if has_more_candidates && !explicit_pick {
                 update_job_status(
@@ -2669,7 +2718,7 @@ async fn postprocess_downloaded_file(
                 cand.filename,
                 reason
             );
-            let _ = std::fs::remove_file(local_dl_path);
+            let _ = tokio::fs::remove_file(local_dl_path).await;
             if has_more_candidates && !explicit_pick {
                 update_job_status(
                     db,
@@ -2691,7 +2740,7 @@ async fn postprocess_downloaded_file(
         }
         Ok(Err(e)) => {
             let reason = format!("DSP worker error: {}", e);
-            let _ = std::fs::remove_file(local_dl_path);
+            let _ = tokio::fs::remove_file(local_dl_path).await;
             return Ok(PostProcessOutcome::RetryCandidate {
                 scope: TransferFailureScope::SingleTrack,
                 reason,
@@ -2860,7 +2909,7 @@ async fn postprocess_downloaded_file(
             }
             if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
                 if prev_path != *local_dl_path {
-                    let _ = std::fs::remove_file(prev_path);
+                    let _ = tokio::fs::remove_file(prev_path).await;
                 }
             }
             update_job_status(
@@ -2880,7 +2929,7 @@ async fn postprocess_downloaded_file(
         VerdictKind::Pass => {
             if let Some((_, prev_path, _, _)) = deferred_19_8_suspect.take() {
                 if prev_path != *local_dl_path {
-                    let _ = std::fs::remove_file(prev_path);
+                    let _ = tokio::fs::remove_file(prev_path).await;
                 }
             }
         }
@@ -2903,7 +2952,7 @@ async fn postprocess_downloaded_file(
                 cand.username,
                 cand.filename
             );
-            let _ = std::fs::remove_file(local_dl_path);
+            let _ = tokio::fs::remove_file(local_dl_path).await;
             if has_more_candidates {
                 update_job_status(
                     db,
@@ -2929,7 +2978,7 @@ async fn postprocess_downloaded_file(
     // when newly downloaded Candidate B scores strictly worse.
     if let Some(existing_id) = job.replace_local_track_id {
         let existing_report_opt: Option<ForensicsReport> = db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 let row = conn.query_row(
                     "SELECT codec, bit_depth, sample_rate, integrity_status, dr_score,
                             fake_24bit, upsampled, soft_high_end, quality_tier, audit_json
@@ -3110,16 +3159,19 @@ async fn postprocess_downloaded_file(
         None,
     )
     .await;
-    let audit_override = Some((
-        report.recommended_quality_tier().to_string(),
-        report_json.clone(),
-    ));
+    let dest_for_fp = imported_dest.clone();
+    let fp_opt = tokio::task::spawn_blocking(move || {
+        crate::forensics::compute_file_fingerprint(&dest_for_fp).ok()
+    })
+    .await
+    .ok()
+    .flatten();
     if upsert_single_local_file(
         db.clone(),
         cfg.clone(),
         imported_dest,
         job.replace_local_track_id,
-        audit_override,
+        fp_opt.as_ref().map(|fp| (&report, fp)),
         events.clone(),
     )
     .await
@@ -3160,10 +3212,40 @@ async fn execute_job_with_candidates(
     events: &broadcast::Sender<serde_json::Value>,
     client: &SlskdClient,
     job: &DownloadJob,
+    candidates: Vec<RankedCandidate>,
+    explicit_pick: bool,
+    peers: &PeerCoordinator,
+    hub: Option<&TransferSnapshotHub>,
+) -> anyhow::Result<Option<String>> {
+    execute_job_with_candidates_and_suspect(
+        db,
+        cfg,
+        events,
+        client,
+        job,
+        candidates,
+        explicit_pick,
+        peers,
+        hub,
+        HashSet::new(),
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_job_with_candidates_and_suspect(
+    db: &Database,
+    cfg: &AppConfig,
+    events: &broadcast::Sender<serde_json::Value>,
+    client: &SlskdClient,
+    job: &DownloadJob,
     mut candidates: Vec<RankedCandidate>,
     explicit_pick: bool,
     peers: &PeerCoordinator,
     hub: Option<&TransferSnapshotHub>,
+    mut cutoff_19_8_peers: HashSet<String>,
+    mut deferred_19_8_suspect: Option<(RankedCandidate, PathBuf, ForensicsReport, Option<String>)>,
 ) -> anyhow::Result<Option<String>> {
     // Re-evaluate `peer_on_cooldown`, `peer_shadow_banned`, and `is_rejected_hash` live
     if !explicit_pick {
@@ -3223,9 +3305,6 @@ async fn execute_job_with_candidates(
     let max_tries = if explicit_pick { 1 } else { candidates.len().min(10) };
     let mut last_error: Option<String> = None;
     let mut first_cand_failed_peer: Option<String> = None;
-    let mut cutoff_19_8_peers: HashSet<String> = HashSet::new();
-    let mut deferred_19_8_suspect: Option<(RankedCandidate, PathBuf, ForensicsReport, Option<String>)> =
-        None;
 
     for idx in 0..max_tries {
         let cand = candidates[idx].clone();
@@ -3271,8 +3350,46 @@ async fn execute_job_with_candidates(
             TransferPhaseOutcome::AbortedByUser => return Ok(first_cand_failed_peer),
             TransferPhaseOutcome::RateLimitedExhausted(msg) => {
                 // Local slskd 429 contention: never mark peer bad, never poison reputation,
-                // and for explicit_pick re-queue gently instead of marking failed!
+                // and for explicit_pick apply capped exponential backoff + max attempts so
+                // persistent 429/daemon errors never trigger an infinite hot loop.
                 if explicit_pick {
+                    let next_attempts = job.attempts.saturating_add(1);
+                    let job_id_inc = job.id.clone();
+                    let now_inc = Utc::now().timestamp();
+                    let _ = db
+                        .run(move |conn| {
+                            conn.execute(
+                                "UPDATE download_jobs SET attempts = ?2, updated_at = ?3 WHERE id = ?1",
+                                params![job_id_inc, next_attempts, now_inc],
+                            )?;
+                            Ok(())
+                        })
+                        .await;
+
+                    if next_attempts >= 5 {
+                        update_job_status(
+                            db,
+                            events,
+                            &job.id,
+                            "failed",
+                            0.0,
+                            0,
+                            Some(&cand.username),
+                            Some(&cand.filename),
+                            Some(&format!(
+                                "Soulseek engine busy after {} attempts: {}",
+                                next_attempts, msg
+                            )),
+                        )
+                        .await;
+                        return Ok(None);
+                    }
+
+                    let exp_factor = 1u64
+                        .checked_shl(next_attempts.min(10) as u32)
+                        .unwrap_or(u64::MAX);
+                    let backoff_secs = 5u64.saturating_mul(exp_factor).min(60);
+                    tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                     update_job_status(
                         db,
                         events,
@@ -3282,7 +3399,10 @@ async fn execute_job_with_candidates(
                         0,
                         Some(&cand.username),
                         Some(&cand.filename),
-                        Some("Soulseek engine busy (429), retrying shortly"),
+                        Some(&format!(
+                            "Soulseek engine busy (429), retry {}/5 in {}s",
+                            next_attempts, backoff_secs
+                        )),
                     )
                     .await;
                     return Ok(None);

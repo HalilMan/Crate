@@ -774,16 +774,7 @@ pub async fn scan_library(
             )?;
         }
 
-        // Rebuild FTS5 indexes cleanly (legacy tracks_fts + trigram library_search_fts)
-        tx.execute("DELETE FROM tracks_fts", [])?;
-        tx.execute(
-            "INSERT INTO tracks_fts (title, artist, album, track_id)
-             SELECT t.title, ar.display_name, al.title, t.id
-             FROM local_tracks t
-             JOIN local_artists ar ON ar.id = t.artist_id
-             JOIN local_albums al ON al.id = t.album_id",
-            [],
-        )?;
+        // Rebuild trigram library_search_fts index cleanly (legacy tracks_fts writes removed)
         crate::db::local_search::rebuild_library_search_fts(&tx)?;
 
         tx.commit()?;
@@ -804,13 +795,14 @@ pub async fn scan_library(
 }
 
 /// Incrementally indexes a single newly imported (or replaced) file into SQLite and FTS5
-/// in milliseconds without walking the entire library folder.
+/// in milliseconds without walking the entire library folder, persisting structured DSP
+/// forensics columns and composite fingerprint when available.
 pub async fn upsert_single_local_file(
     db: Database,
     cfg: AppConfig,
     dest_path: PathBuf,
     replaced_track_id: Option<i64>,
-    audit_override: Option<(String, Option<String>)>,
+    forensics: Option<(&crate::forensics::ForensicsReport, &crate::forensics::FileFingerprint)>,
     events: broadcast::Sender<serde_json::Value>,
 ) -> Result<Option<i64>> {
     let _suppress = crate::library::watcher::begin_library_op_suppression();
@@ -822,6 +814,8 @@ pub async fn upsert_single_local_file(
     let Some(tr) = extracted else {
         return Ok(None);
     };
+
+    let forensics_owned = forensics.map(|(rep, fp)| (rep.clone(), fp.clone()));
 
     let local_only_set: HashSet<String> = cfg
         .local_only_folders
@@ -842,7 +836,6 @@ pub async fn upsert_single_local_file(
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
                 ) {
                     if old_path != tr.file_path {
-                        tx.execute("DELETE FROM tracks_fts WHERE track_id = ?1", params![old_id])?;
                         let _ = crate::db::local_search::delete_local_entity_fts(&tx, "track", old_id);
                         tx.execute("DELETE FROM local_tracks WHERE id = ?1", params![old_id])?;
                         old_album_artist = Some((old_alb, old_art));
@@ -925,17 +918,61 @@ pub async fn upsert_single_local_file(
                 |r| r.get(0),
             )?;
 
-            let (quality_tier, audit_json) = match audit_override {
-                Some((tier, json)) => (tier, json),
-                None => (tr.quality_tier.clone(), None),
+            let (
+                quality_tier,
+                audit_json,
+                first_64kb_hash,
+                integrity_status,
+                lufs,
+                true_peak_db,
+                dr_score,
+                fake_24bit,
+                upsampled,
+                soft_high_end,
+                audit_verified_at,
+                final_mtime,
+                final_file_size,
+            ) = match forensics_owned {
+                Some((rep, fp)) => (
+                    rep.recommended_quality_tier().to_string(),
+                    serde_json::to_string(&rep).ok(),
+                    Some(fp.first_64kb_hash),
+                    rep.integrity_status,
+                    rep.lufs.map(|v| v as f64),
+                    rep.true_peak_db.map(|v| v as f64),
+                    rep.dr_score.map(|v| v as f64),
+                    if rep.fake_24bit == Some(true) { 1i64 } else { 0i64 },
+                    if rep.upsampled == Some(true) { 1i64 } else { 0i64 },
+                    if rep.soft_high_end == Some(true) { 1i64 } else { 0i64 },
+                    Some(now),
+                    fp.mtime,
+                    fp.file_size,
+                ),
+                None => (
+                    tr.quality_tier.clone(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    0i64,
+                    0i64,
+                    0i64,
+                    None,
+                    tr.mtime,
+                    tr.file_size,
+                ),
             };
 
             tx.execute(
                 "INSERT INTO local_tracks (
                     album_id, artist_id, file_path, filename, mtime, file_size,
                     codec, bit_depth, sample_rate, bitrate_kbps, duration_ms,
-                    title, track_number, disc_number, isrc, genre, quality_tier, audit_json, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                    title, track_number, disc_number, isrc, genre, quality_tier, audit_json,
+                    first_64kb_hash, integrity_status, lufs, true_peak_db, dr_score,
+                    fake_24bit, upsampled, soft_high_end, audit_fingerprint_verified_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
                  ON CONFLICT(file_path) DO UPDATE SET
                     album_id = excluded.album_id,
                     artist_id = excluded.artist_id,
@@ -954,14 +991,23 @@ pub async fn upsert_single_local_file(
                     genre = COALESCE(excluded.genre, local_tracks.genre),
                     quality_tier = excluded.quality_tier,
                     audit_json = COALESCE(excluded.audit_json, local_tracks.audit_json),
+                    first_64kb_hash = COALESCE(excluded.first_64kb_hash, local_tracks.first_64kb_hash),
+                    integrity_status = COALESCE(excluded.integrity_status, local_tracks.integrity_status),
+                    lufs = COALESCE(excluded.lufs, local_tracks.lufs),
+                    true_peak_db = COALESCE(excluded.true_peak_db, local_tracks.true_peak_db),
+                    dr_score = COALESCE(excluded.dr_score, local_tracks.dr_score),
+                    fake_24bit = CASE WHEN excluded.audit_fingerprint_verified_at IS NOT NULL THEN excluded.fake_24bit ELSE local_tracks.fake_24bit END,
+                    upsampled = CASE WHEN excluded.audit_fingerprint_verified_at IS NOT NULL THEN excluded.upsampled ELSE local_tracks.upsampled END,
+                    soft_high_end = CASE WHEN excluded.audit_fingerprint_verified_at IS NOT NULL THEN excluded.soft_high_end ELSE local_tracks.soft_high_end END,
+                    audit_fingerprint_verified_at = COALESCE(excluded.audit_fingerprint_verified_at, local_tracks.audit_fingerprint_verified_at),
                     updated_at = excluded.updated_at",
                 params![
                     album_id,
                     artist_id,
                     tr.file_path,
                     tr.filename,
-                    tr.mtime,
-                    tr.file_size,
+                    final_mtime,
+                    final_file_size,
                     tr.codec,
                     tr.bit_depth,
                     tr.sample_rate,
@@ -974,6 +1020,15 @@ pub async fn upsert_single_local_file(
                     tr.genre,
                     quality_tier,
                     audit_json,
+                    first_64kb_hash,
+                    integrity_status,
+                    lufs,
+                    true_peak_db,
+                    dr_score,
+                    fake_24bit,
+                    upsampled,
+                    soft_high_end,
+                    audit_verified_at,
                     now
                 ],
             )?;
@@ -984,21 +1039,6 @@ pub async fn upsert_single_local_file(
                 |r| r.get(0),
             )?;
 
-            let (artist_display, album_title_db): (String, String) = tx.query_row(
-                "SELECT ar.display_name, al.title
-                 FROM local_tracks t
-                 JOIN local_artists ar ON ar.id = t.artist_id
-                 JOIN local_albums al ON al.id = t.album_id
-                 WHERE t.id = ?1",
-                params![track_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-
-            tx.execute("DELETE FROM tracks_fts WHERE track_id = ?1", params![track_id])?;
-            tx.execute(
-                "INSERT INTO tracks_fts (title, artist, album, track_id) VALUES (?1, ?2, ?3, ?4)",
-                params![tr.title, artist_display, album_title_db, track_id],
-            )?;
             let _ = crate::db::local_search::sync_local_artist_fts(&tx, artist_id);
             let _ = crate::db::local_search::sync_local_album_fts(&tx, album_id);
             let _ = crate::db::local_search::sync_local_track_fts(&tx, track_id);
@@ -1072,7 +1112,8 @@ mod tests {
 
     #[tokio::test]
     async fn upsert_single_local_file_indexes_incrementally_and_cleans_replaced_track() {
-        let root = std::env::temp_dir().join(format!("crate_inc_scan_{}", uuid::Uuid::new_v4()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
         let alb_dir = root.join("Test Artist").join("Test Album");
         std::fs::create_dir_all(&alb_dir).unwrap();
 
@@ -1108,12 +1149,28 @@ mod tests {
         cfg.library_path = root.to_string_lossy().to_string();
         let (tx, _) = broadcast::channel(8);
 
+        let rep = crate::forensics::ForensicsReport {
+            verdict: crate::forensics::VerdictKind::Pass,
+            codec: "flac".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            integrity_status: Some("ok".to_string()),
+            lufs: Some(-11.4),
+            true_peak_db: Some(-0.8),
+            dr_score: Some(9.5),
+            fake_24bit: Some(false),
+            upsampled: Some(false),
+            soft_high_end: Some(true),
+            ..Default::default()
+        };
+        let fp = crate::forensics::compute_file_fingerprint(&new_file).unwrap();
+
         let inserted = upsert_single_local_file(
             db.clone(),
             cfg,
             new_file.clone(),
             Some(old_id),
-            Some(("cd_verified".to_string(), Some("{\"verdict\":\"Pass\"}".to_string()))),
+            Some((&rep, &fp)),
             tx,
         )
         .await
@@ -1128,13 +1185,48 @@ mod tests {
             )?;
             assert_eq!(old_exists, 0);
 
-            let (codec, tier): (String, String) = conn.query_row(
-                "SELECT codec, quality_tier FROM local_tracks WHERE id = ?1",
+            struct UpsertRow {
+                codec: String,
+                tier: String,
+                integrity: Option<String>,
+                lufs: Option<f64>,
+                tp: Option<f64>,
+                dr: Option<f64>,
+                fake24: i64,
+                upsampled: i64,
+                soft_hi: i64,
+                hash: Option<String>,
+            }
+            let row = conn.query_row(
+                "SELECT codec, quality_tier, integrity_status, lufs, true_peak_db, dr_score,
+                        fake_24bit, upsampled, soft_high_end, first_64kb_hash
+                 FROM local_tracks WHERE id = ?1",
                 params![inserted],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| {
+                    Ok(UpsertRow {
+                        codec: r.get(0)?,
+                        tier: r.get(1)?,
+                        integrity: r.get(2)?,
+                        lufs: r.get(3)?,
+                        tp: r.get(4)?,
+                        dr: r.get(5)?,
+                        fake24: r.get(6)?,
+                        upsampled: r.get(7)?,
+                        soft_hi: r.get(8)?,
+                        hash: r.get(9)?,
+                    })
+                },
             )?;
-            assert_eq!(codec, "flac");
-            assert_eq!(tier, "cd_verified");
+            assert_eq!(row.codec, "flac");
+            assert_eq!(row.tier, "cd_verified");
+            assert_eq!(row.integrity.as_deref(), Some("ok"));
+            assert!((row.lufs.unwrap() - (-11.4)).abs() < 0.01);
+            assert!((row.tp.unwrap() - (-0.8)).abs() < 0.01);
+            assert!((row.dr.unwrap() - 9.5).abs() < 0.01);
+            assert_eq!(row.fake24, 0);
+            assert_eq!(row.upsampled, 0);
+            assert_eq!(row.soft_hi, 1);
+            assert_eq!(row.hash.as_deref(), Some(fp.first_64kb_hash.as_str()));
 
             let owned: i64 = conn.query_row(
                 "SELECT owned_tracks FROM local_albums WHERE id = 1",
@@ -1144,7 +1236,7 @@ mod tests {
             assert_eq!(owned, 1);
 
             let fts_hits: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM tracks_fts WHERE track_id = ?1",
+                "SELECT COUNT(*) FROM library_search_fts WHERE entity_type = 'track' AND entity_id = ?1",
                 params![inserted],
                 |r| r.get(0),
             )?;
@@ -1152,8 +1244,6 @@ mod tests {
             Ok(())
         })
         .unwrap();
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -71,14 +71,20 @@ pub struct SlskdClient {
     search_limiter: SharedSearchLimiter,
 }
 
-impl SlskdClient {
-    pub fn with_limiter(port: u16, api_key: String, search_limiter: SharedSearchLimiter) -> Self {
-        let http = reqwest::Client::builder()
+fn shared_slskd_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_default()
+    })
+}
+
+impl SlskdClient {
+    pub fn with_limiter(port: u16, api_key: String, search_limiter: SharedSearchLimiter) -> Self {
         Self {
-            http,
+            http: shared_slskd_http_client().clone(),
             base_url: format!("http://127.0.0.1:{}/api/v0", port),
             api_key,
             search_limiter,

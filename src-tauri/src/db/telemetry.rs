@@ -214,8 +214,40 @@ pub fn record_play_event_with_status(
     Ok((outcome.id, outcome.is_new_play))
 }
 
+struct SavepointGuard<'a> {
+    conn: &'a Connection,
+    committed: bool,
+}
+
+impl<'a> SavepointGuard<'a> {
+    fn begin(conn: &'a Connection) -> Result<Self> {
+        conn.execute_batch("SAVEPOINT crate_record_play_event")?;
+        Ok(Self {
+            conn,
+            committed: false,
+        })
+    }
+
+    fn commit(mut self) -> Result<()> {
+        self.conn
+            .execute_batch("RELEASE SAVEPOINT crate_record_play_event")?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for SavepointGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = self.conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT crate_record_play_event; RELEASE SAVEPOINT crate_record_play_event;",
+            );
+        }
+    }
+}
+
 /// Records a play event with full anti-gaming scrobble validation, passive-loop detection,
-/// incognito suppression, and contextual metadata.
+/// incognito suppression, and contextual metadata inside a single SQLite transaction.
 pub fn record_play_event_detailed(
     conn: &Connection,
     input: &PlayEventInput,
@@ -281,6 +313,8 @@ pub fn record_play_event_detailed(
     let played_at_iso = format_played_at_iso(played_at);
     let skip_ratio = compute_skip_ratio(duration_ms, input.track_duration_ms);
 
+    let sp = SavepointGuard::begin(conn)?;
+
     // Dedupe rapid duplicate reports and milestone->final duration updates for the same track
     let dedupe_window_sec: i64 = if is_preview_source(source) { 25 } else { 60 };
     let existing_dup: Option<(i64, i64, i64, String)> = conn
@@ -336,6 +370,7 @@ pub fn record_play_event_detailed(
                 }
             }
         }
+        sp.commit()?;
         return Ok(PlayEventRecordOutcome {
             id: Some(existing_id),
             is_new_play: false,
@@ -440,6 +475,7 @@ pub fn record_play_event_detailed(
         }
     }
 
+    sp.commit()?;
     Ok(PlayEventRecordOutcome {
         id: Some(event_id),
         is_new_play: !is_passive_loop,

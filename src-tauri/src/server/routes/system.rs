@@ -114,14 +114,21 @@ pub async fn update_byok_provider(
         }
     }
 
-    let cfg_snapshot = {
+    let (cfg_snapshot, should_save) = {
         let mut cfg = st.cfg.write().unwrap();
+        let mut changed = false;
         if let Some(enabled) = body.enabled {
             cfg.byok.set_enabled(provider.as_str(), enabled);
-            save_config(&cfg)?;
+            changed = true;
         }
-        cfg.clone()
+        (cfg.clone(), changed)
     };
+    if should_save {
+        let cfg_save = cfg_snapshot.clone();
+        tokio::task::spawn_blocking(move || save_config(&cfg_save))
+            .await
+            .map_err(|e| anyhow::anyhow!("config save task panicked: {}", e))??;
+    }
 
     let status = tokio::task::spawn_blocking(move || read_provider_status(&cfg_snapshot, provider))
         .await
@@ -154,9 +161,12 @@ pub async fn delete_byok_provider(
     let cfg_snapshot = {
         let mut cfg = st.cfg.write().unwrap();
         cfg.byok.set_enabled(provider.as_str(), false);
-        save_config(&cfg)?;
         cfg.clone()
     };
+    let cfg_save = cfg_snapshot.clone();
+    tokio::task::spawn_blocking(move || save_config(&cfg_save))
+        .await
+        .map_err(|e| anyhow::anyhow!("config save task panicked: {}", e))??;
 
     let status = tokio::task::spawn_blocking(move || read_provider_status(&cfg_snapshot, provider))
         .await
@@ -604,7 +614,7 @@ fn read_bounded_entry<R: Read>(reader: R, max_bytes: u64, label: &str) -> anyhow
 }
 
 pub async fn restore_backup_archive(
-    archive_bytes: &[u8],
+    archive_bytes: Bytes,
     db: &Database,
     current_db_path: &Path,
     target_config_path: &Path,
@@ -617,14 +627,13 @@ pub async fn restore_backup_archive(
         anyhow::bail!("Backup archive exceeds maximum allowed size (256 MiB)");
     }
 
-    let bytes_owned = archive_bytes.to_vec();
     let staged_dir = tempfile::tempdir()?;
     let staged_db_path = staged_dir.path().join("music_manager.db");
     let staged_db_path_clone = staged_db_path.clone();
 
     let (restored_tables, restored_cfg_opt) = tokio::task::spawn_blocking(
         move || -> anyhow::Result<(Vec<String>, Option<AppConfig>)> {
-            let mut archive = ZipArchive::new(Cursor::new(bytes_owned))
+            let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
                 .map_err(|_| anyhow::anyhow!("Invalid .cratebak zip archive"))?;
 
             if archive.len() == 0 || archive.len() > 16 {
@@ -769,11 +778,16 @@ pub async fn restore_backup_archive(
         if incoming.soulseek_password.trim().is_empty() {
             incoming.soulseek_password = current_cfg.soulseek_password.clone();
         }
-        if target_config_path.exists() {
-            let cfg_bak = PathBuf::from(format!("{}.bak", target_config_path.display()));
-            let _ = std::fs::copy(target_config_path, cfg_bak);
-        }
-        save_config_to_path(&incoming, target_config_path)?;
+        let target_cfg_owned = target_config_path.to_path_buf();
+        let incoming_save = incoming.clone();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            if target_cfg_owned.exists() {
+                let cfg_bak = PathBuf::from(format!("{}.bak", target_cfg_owned.display()));
+                let _ = std::fs::copy(&target_cfg_owned, cfg_bak);
+            }
+            save_config_to_path(&incoming_save, &target_cfg_owned)
+        })
+        .await??;
         Some(incoming)
     } else {
         None
@@ -829,14 +843,17 @@ pub async fn restore_system_backup(
     let target_db = st.db.path().map(Path::to_path_buf).unwrap_or_else(db_path);
     let target_cfg = config_path();
 
-    match restore_backup_archive(&body, &st.db, &target_db, &target_cfg, &current_cfg).await {
+    match restore_backup_archive(body, &st.db, &target_db, &target_cfg, &current_cfg).await {
         Ok((resp, merged_cfg)) => {
             if let Some(updated_cfg) = merged_cfg {
+                let next_lib = PathBuf::from(&updated_cfg.library_path);
                 if let Ok(mut guard) = st.cfg.write() {
                     *guard = updated_cfg;
                 }
+                let _ = st.library_watcher_tx.send(next_lib);
             }
             st.catalog.invalidate_local_lookup();
+            st.catalog.invalidate_affinity();
             (StatusCode::OK, Json(resp)).into_response()
         }
         Err(err) => (
@@ -1256,7 +1273,7 @@ mod tests {
         save_config_to_path(&dst_cfg, &dst_cfg_path).expect("save initial dst config");
 
         let (res, merged_cfg) = restore_backup_archive(
-            &archive_bytes,
+            Bytes::from(archive_bytes),
             &dst_db,
             &dst_db_path,
             &dst_cfg_path,
@@ -1294,7 +1311,7 @@ mod tests {
             z.finish().unwrap();
         }
         let err_slip = restore_backup_archive(
-            bad_zip_slip.get_ref(),
+            Bytes::from(bad_zip_slip.into_inner()),
             &dst_db,
             &dst_db_path,
             &dst_cfg_path,
@@ -1317,7 +1334,7 @@ mod tests {
             z.finish().unwrap();
         }
         let err_magic = restore_backup_archive(
-            bad_magic.get_ref(),
+            Bytes::from(bad_magic.into_inner()),
             &dst_db,
             &dst_db_path,
             &dst_cfg_path,

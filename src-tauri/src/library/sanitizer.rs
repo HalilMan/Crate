@@ -29,7 +29,11 @@ pub fn sanitize_windows_component(input: &str) -> String {
     if WINDOWS_RESERVED.contains(&stem) {
         format!("_{}", safe)
     } else if safe.len() > 120 {
-        safe.chars().take(120).collect::<String>().trim().to_string()
+        safe.chars()
+            .take(120)
+            .collect::<String>()
+            .trim_end_matches(['.', ' '])
+            .to_string()
     } else {
         safe
     }

@@ -959,22 +959,24 @@ fn compute_stats_overview_db(
         .collect();
     {
         let mut stmt = conn.prepare(
-            "SELECT CAST(strftime('%H', played_at_iso) AS INTEGER) AS hr,
+            "SELECT strftime('%H', played_at_iso) AS hr,
                     COUNT(*),
                     COALESCE(SUM(MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0))), 0)
              FROM play_events
              WHERE is_passive_loop = 0 AND played_at >= ?1 AND LENGTH(played_at_iso) >= 13
-             GROUP BY hr",
+             GROUP BY strftime('%H', played_at_iso)",
         )?;
         let rows = stmt.query_map(params![cutoff_val], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
         })?;
-        for (hr, plays, dur_ms) in rows.flatten() {
-            if (0..24).contains(&hr) {
-                let slot = &mut hours[hr as usize];
-                slot.plays = plays;
-                slot.total_duration_ms = dur_ms;
-                slot.total_minutes = round1(dur_ms as f64 / 60_000.0);
+        for (hr_str, plays, dur_ms) in rows.flatten() {
+            if let Some(hr) = hr_str.as_deref().and_then(|s| s.parse::<usize>().ok()) {
+                if hr < 24 {
+                    let slot = &mut hours[hr];
+                    slot.plays = plays;
+                    slot.total_duration_ms = dur_ms;
+                    slot.total_minutes = round1(dur_ms as f64 / 60_000.0);
+                }
             }
         }
     }
@@ -992,22 +994,24 @@ fn compute_stats_overview_db(
         .collect();
     {
         let mut stmt = conn.prepare(
-            "SELECT CAST(strftime('%w', played_at_iso) AS INTEGER) AS dw,
+            "SELECT strftime('%w', played_at_iso) AS dw,
                     COUNT(*),
                     COALESCE(SUM(MAX(COALESCE(listen_duration_ms, 0), COALESCE(duration_listened_ms, 0))), 0)
              FROM play_events
              WHERE is_passive_loop = 0 AND played_at >= ?1 AND LENGTH(played_at_iso) >= 10
-             GROUP BY dw",
+             GROUP BY strftime('%w', played_at_iso)",
         )?;
         let rows = stmt.query_map(params![cutoff_val], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
         })?;
-        for (dw, plays, dur_ms) in rows.flatten() {
-            if (0..7).contains(&dw) {
-                let slot = &mut dow[dw as usize];
-                slot.plays = plays;
-                slot.total_duration_ms = dur_ms;
-                slot.total_minutes = round1(dur_ms as f64 / 60_000.0);
+        for (dw_str, plays, dur_ms) in rows.flatten() {
+            if let Some(dw) = dw_str.as_deref().and_then(|s| s.parse::<usize>().ok()) {
+                if dw < 7 {
+                    let slot = &mut dow[dw];
+                    slot.plays = plays;
+                    slot.total_duration_ms = dur_ms;
+                    slot.total_minutes = round1(dur_ms as f64 / 60_000.0);
+                }
             }
         }
     }
@@ -1409,6 +1413,7 @@ fn compute_stats_overview_db(
                  FROM download_jobs dj
                  LEFT JOIN local_tracks lt ON lt.file_path = dj.imported_path
                  WHERE dj.replace_local_track_id IS NOT NULL
+                   AND dj.replace_reason = 'corrupt_heal'
                    AND dj.status = 'completed'
                    AND (lt.integrity_status = 'ok'
                         OR COALESCE(dj.forensics_json, '') LIKE '%\"integrity_status\":\"ok\"%')",
@@ -2817,12 +2822,12 @@ mod tests {
                     )?;
                 }
 
-                // Collector telemetry: 1 completed upgrade (healed), 2 rejected hashes, 3 fake strikes
+                // Collector telemetry: 1 completed corrupt heal, 2 rejected hashes, 3 fake strikes
                 conn.execute(
                     "INSERT INTO download_jobs (
                         id, target_artist, target_album, target_track, replace_local_track_id,
-                        status, imported_path, forensics_json, created_at, updated_at
-                     ) VALUES ('upg-1', 'Burial', 'Untrue', 'Archangel', 99, 'completed',
+                        replace_reason, status, imported_path, forensics_json, created_at, updated_at
+                     ) VALUES ('upg-1', 'Burial', 'Untrue', 'Archangel', 99, 'corrupt_heal', 'completed',
                         '/lib/burial/untrue/2.flac', '{\"integrity_status\":\"ok\"}', ?1, ?1)",
                     params![now],
                 )?;
@@ -3113,5 +3118,56 @@ mod tests {
         // Track 4 had 99 plays but only 1 track, so Hip-Hop must sort BELOW Electronic (3) and Rock (2)
         assert_eq!(genres[2].genre, "Hip-Hop");
         assert_eq!(genres[2].track_count, 1);
+    }
+
+    #[tokio::test]
+    async fn corrupted_files_healed_counts_corrupt_heal_and_ignores_lossy_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("stats_healed.db")).unwrap();
+        let now = Utc::now().timestamp();
+
+        db.run(move |conn| {
+            // 1. Clean MP3 -> FLAC lossy upgrade: must count toward upgrades_completed, NOT corrupted_files_healed
+            conn.execute(
+                "INSERT INTO download_jobs (
+                    id, target_artist, target_album, target_track, replace_local_track_id,
+                    replace_reason, status, imported_path, forensics_json, created_at, updated_at
+                 ) VALUES ('job-lossy', 'Radiohead', 'Kid A', 'Idioteque', 10, 'lossy_upgrade',
+                    'completed', '/lib/rh/kida/08.flac', '{\"integrity_status\":\"ok\"}', ?1, ?1)",
+                params![now],
+            )?;
+            // 2. Corrupt file heal: must count toward corrupted_files_healed
+            conn.execute(
+                "INSERT INTO download_jobs (
+                    id, target_artist, target_album, target_track, replace_local_track_id,
+                    replace_reason, status, imported_path, forensics_json, created_at, updated_at
+                 ) VALUES ('job-corrupt', 'Burial', 'Untrue', 'Archangel', 11, 'corrupt_heal',
+                    'completed', '/lib/burial/untrue/02.flac', '{\"integrity_status\":\"ok\"}', ?1, ?1)",
+                params![now],
+            )?;
+            // 3. Legacy NULL replace_reason row: must NOT falsely inflate corrupted_files_healed
+            conn.execute(
+                "INSERT INTO download_jobs (
+                    id, target_artist, target_album, target_track, replace_local_track_id,
+                    replace_reason, status, imported_path, forensics_json, created_at, updated_at
+                 ) VALUES ('job-legacy', 'Portishead', 'Dummy', 'Roads', 12, NULL,
+                    'completed', '/lib/ph/dummy/08.flac', '{\"integrity_status\":\"ok\"}', ?1, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let ov = db
+            .run_read(move |conn| compute_stats_overview_db(conn, Some("all"), now))
+            .await
+            .unwrap();
+
+        assert_eq!(ov.collector.upgrades_completed.total_upgrades, 3);
+        assert_eq!(
+            ov.collector.corrupted_files_healed.healed_count, 1,
+            "only replace_reason = 'corrupt_heal' jobs should count as healed corrupted files"
+        );
     }
 }

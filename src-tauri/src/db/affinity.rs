@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 pub const MIN_AFFINITY_LISTEN_MS: i64 = 30_000;
@@ -117,7 +117,9 @@ pub struct SearchAffinityResponse {
 #[derive(Clone)]
 pub struct ListeningAffinityIndex {
     cache: Arc<RwLock<Arc<ListeningAffinityMap>>>,
-    dirty: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+    loaded_gen: Arc<AtomicU64>,
+    reload_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for ListeningAffinityIndex {
@@ -130,17 +132,24 @@ impl ListeningAffinityIndex {
     pub fn new() -> Self {
         Self {
             cache: Arc::new(RwLock::new(Arc::new(ListeningAffinityMap::default()))),
-            dirty: Arc::new(AtomicBool::new(true)),
+            generation: Arc::new(AtomicU64::new(1)),
+            loaded_gen: Arc::new(AtomicU64::new(0)),
+            reload_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
     pub fn invalidate(&self) {
-        self.dirty.store(true, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    #[cfg(test)]
+    pub fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
     pub fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::Acquire)
+        self.loaded_gen.load(Ordering::Acquire) != self.generation.load(Ordering::Acquire)
     }
 
     pub fn snapshot(&self) -> Arc<ListeningAffinityMap> {
@@ -150,10 +159,32 @@ impl ListeningAffinityIndex {
             .unwrap_or_else(|_| Arc::new(ListeningAffinityMap::default()))
     }
 
-    /// Returns the warm RAM snapshot if clean; otherwise recomputes from SQLite on the
-    /// dedicated WAL reader connection and updates the RAM cache.
+    /// Commits a computed affinity map ONLY if `generation` has not advanced since `sampled_gen`,
+    /// preventing stale in-flight reloads from clobbering a newer invalidation.
+    pub(crate) fn commit_if_current(&self, sampled_gen: u64, map: ListeningAffinityMap) -> (Arc<ListeningAffinityMap>, bool) {
+        let arc = Arc::new(map);
+        if self.generation.load(Ordering::Acquire) == sampled_gen {
+            if let Ok(mut guard) = self.cache.write() {
+                *guard = Arc::clone(&arc);
+            }
+            self.loaded_gen.store(sampled_gen, Ordering::Release);
+            (arc, true)
+        } else {
+            // A newer invalidation occurred while we were reloading — do not mark clean or clobber.
+            (arc, false)
+        }
+    }
+
+    /// Returns the warm RAM snapshot if clean; otherwise coalesces concurrent reloads via
+    /// `reload_lock`, recomputes on the dedicated WAL reader connection, and commits only if
+    /// no newer invalidation arrived mid-flight.
     pub async fn get_or_load(&self, db: &Database) -> Arc<ListeningAffinityMap> {
-        if !self.dirty.load(Ordering::Acquire) {
+        if self.loaded_gen.load(Ordering::Acquire) == self.generation.load(Ordering::Acquire) {
+            return self.snapshot();
+        }
+        let _guard = self.reload_lock.lock().await;
+        let sampled_gen = self.generation.load(Ordering::Acquire);
+        if self.loaded_gen.load(Ordering::Acquire) == sampled_gen {
             return self.snapshot();
         }
         let now_ts = Utc::now().timestamp();
@@ -162,12 +193,12 @@ impl ListeningAffinityIndex {
             .await
         {
             Ok(map) => {
-                let arc = Arc::new(map);
-                if let Ok(mut guard) = self.cache.write() {
-                    *guard = Arc::clone(&arc);
+                let (arc, committed) = self.commit_if_current(sampled_gen, map);
+                if committed {
+                    arc
+                } else {
+                    self.snapshot()
                 }
-                self.dirty.store(false, Ordering::Release);
-                arc
             }
             Err(e) => {
                 tracing::warn!(error = %e, "failed to compute listening affinity map");
@@ -183,15 +214,12 @@ impl ListeningAffinityIndex {
         conn: &Connection,
         now_ts: i64,
     ) -> Result<Arc<ListeningAffinityMap>> {
-        if !self.dirty.load(Ordering::Acquire) {
+        let sampled_gen = self.generation.load(Ordering::Acquire);
+        if self.loaded_gen.load(Ordering::Acquire) == sampled_gen {
             return Ok(self.snapshot());
         }
         let map = compute_listening_affinity_map(conn, now_ts)?;
-        let arc = Arc::new(map);
-        if let Ok(mut guard) = self.cache.write() {
-            *guard = Arc::clone(&arc);
-        }
-        self.dirty.store(false, Ordering::Release);
+        let (arc, _) = self.commit_if_current(sampled_gen, map);
         Ok(arc)
     }
 }
@@ -1045,5 +1073,65 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn generation_counter_prevents_stale_reload_from_clobbering_concurrent_invalidation() {
+        let index = ListeningAffinityIndex::new();
+        assert!(index.is_dirty());
+
+        // 1. Initial load at gen 1 commits cleanly
+        let gen1 = index.current_generation();
+        let mut map1 = ListeningAffinityMap {
+            active_source: "crate".to_string(),
+            ..Default::default()
+        };
+        map1.artist_scores.insert("radiohead".to_string(), 0.75);
+        let (_, committed1) = index.commit_if_current(gen1, map1);
+        assert!(committed1);
+        assert!(!index.is_dirty());
+        assert_eq!(index.snapshot().artist_scores.get("radiohead"), Some(&0.75));
+
+        // 2. Invalidate -> gen 2; reload A samples gen 2 before running SQLite read
+        index.invalidate();
+        assert!(index.is_dirty());
+        let sampled_a = index.current_generation();
+        assert_eq!(sampled_a, gen1 + 1);
+
+        // 3. Concurrent Noctis sync invalidates again -> gen 3 WHILE reload A is in flight
+        index.invalidate();
+        assert_eq!(index.current_generation(), gen1 + 2);
+
+        // 4. Stale reload A finishes with gen-2 data -> MUST NOT overwrite cache or clear dirty!
+        let mut stale_map = ListeningAffinityMap {
+            active_source: "stale".to_string(),
+            ..Default::default()
+        };
+        stale_map.artist_scores.insert("stale_artist".to_string(), 0.5);
+        let (_, committed_stale) = index.commit_if_current(sampled_a, stale_map);
+        assert!(
+            !committed_stale,
+            "stale reload must be rejected after concurrent invalidation"
+        );
+        assert!(
+            index.is_dirty(),
+            "index must stay dirty so the newer invalidation is not lost"
+        );
+        assert!(
+            !index.snapshot().artist_scores.contains_key("stale_artist"),
+            "stale reload must not clobber cached snapshot"
+        );
+
+        // 5. Fresh reload B at gen 3 commits cleanly and marks index clean
+        let sampled_b = index.current_generation();
+        let mut fresh_map = ListeningAffinityMap {
+            active_source: "noctis".to_string(),
+            ..Default::default()
+        };
+        fresh_map.artist_scores.insert("burial".to_string(), 0.99);
+        let (_, committed_fresh) = index.commit_if_current(sampled_b, fresh_map);
+        assert!(committed_fresh);
+        assert!(!index.is_dirty());
+        assert_eq!(index.snapshot().artist_scores.get("burial"), Some(&0.99));
     }
 }

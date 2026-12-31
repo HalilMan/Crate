@@ -129,7 +129,7 @@ fn score_field(q_norm: &str, q_words: &[&str], field_norm: &str) -> f64 {
     }
 
     let field_words: Vec<&str> = field_norm.split_whitespace().collect();
-    if field_words.iter().any(|&fw| fw == q_norm) {
+    if field_words.contains(&q_norm) {
         return 0.95;
     }
     if field_words.iter().any(|&fw| fw.starts_with(q_norm)) {
@@ -317,40 +317,9 @@ pub fn delete_local_entity_fts(conn: &Connection, entity_type: &str, entity_id: 
     Ok(())
 }
 
-fn ensure_fts_populated_if_needed(conn: &Connection) {
-    // O(1) existence probe instead of full FTS5 table scan on every search.
-    let has_fts: bool = conn
-        .query_row("SELECT 1 FROM library_search_fts LIMIT 1", [], |r| {
-            r.get::<_, i64>(0)
-        })
-        .is_ok();
-    if has_fts {
-        return;
-    }
-    let has_rows: bool = conn
-        .query_row(
-            "SELECT 1 FROM local_artists LIMIT 1",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .is_ok()
-        || conn
-            .query_row("SELECT 1 FROM local_albums LIMIT 1", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .is_ok()
-        || conn
-            .query_row("SELECT 1 FROM local_tracks LIMIT 1", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .is_ok();
-    if has_rows {
-        let _ = rebuild_library_search_fts(conn);
-    }
-}
-
 /// Fast local library search (<5ms) pairing SQLite FTS5 trigram candidate retrieval
 /// (top 200 matches in <2ms) with Rust Damerau-Levenshtein similarity re-ranking.
+/// Strictly read-only so it always succeeds on `run_read` (`PRAGMA query_only = ON`).
 pub fn search_local_library(
     conn: &Connection,
     raw_query: &str,
@@ -362,8 +331,6 @@ pub fn search_local_library(
     if q.is_empty() {
         return Ok(LocalSearchHits::default());
     }
-
-    ensure_fts_populated_if_needed(conn);
 
     let mut artist_ids: HashSet<i64> = HashSet::new();
     let mut album_ids: HashSet<i64> = HashSet::new();
@@ -418,7 +385,14 @@ pub fn search_local_library(
             }
         }
         if let Ok(mut st) = conn.prepare(
-            "SELECT id FROM local_tracks WHERE LOWER(title) LIKE ?1 LIMIT 80",
+            "SELECT t.id
+             FROM local_tracks t
+             JOIN local_artists ar ON ar.id = t.artist_id
+             JOIN local_albums al ON al.id = t.album_id
+             WHERE LOWER(t.title) LIKE ?1
+                OR LOWER(ar.display_name) LIKE ?1
+                OR LOWER(al.title) LIKE ?1
+             LIMIT 80",
         ) {
             if let Ok(rows) = st.query_map(params![&like_pat], |r| r.get::<_, i64>(0)) {
                 for id in rows.flatten() {

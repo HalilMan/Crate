@@ -200,6 +200,81 @@ fn row_to_local_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalTrack> {
     })
 }
 
+pub(crate) struct LocalTrackLookupIndex {
+    by_norm_path: std::collections::HashMap<String, i64>,
+    by_meta: std::collections::HashMap<(String, String), Vec<(i64, String)>>,
+}
+
+impl LocalTrackLookupIndex {
+    pub(crate) fn load(conn: &Connection) -> anyhow::Result<Self> {
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.file_path, ar.display_name, t.title, al.title
+             FROM local_tracks t
+             JOIN local_artists ar ON ar.id = t.artist_id
+             JOIN local_albums al ON al.id = t.album_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut by_norm_path = std::collections::HashMap::new();
+        let mut by_meta: std::collections::HashMap<(String, String), Vec<(i64, String)>> =
+            std::collections::HashMap::new();
+        for (id, file_path, artist_name, title, album_title) in rows.flatten() {
+            let norm_path = normalize_fs_path(&file_path);
+            if !norm_path.is_empty() {
+                by_norm_path.entry(norm_path).or_insert(id);
+            }
+            let norm_artist = normalize_title(&artist_name);
+            let norm_title = normalize_title(&title);
+            if !norm_artist.is_empty() && !norm_title.is_empty() {
+                by_meta
+                    .entry((norm_artist, norm_title))
+                    .or_default()
+                    .push((id, normalize_title(&album_title)));
+            }
+        }
+        Ok(Self {
+            by_norm_path,
+            by_meta,
+        })
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        file_path: Option<&str>,
+        artist: Option<&str>,
+        title: Option<&str>,
+        album: Option<&str>,
+    ) -> Option<i64> {
+        if let Some(raw_path) = file_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let norm_target = normalize_fs_path(raw_path);
+            if let Some(&id) = self.by_norm_path.get(&norm_target) {
+                return Some(id);
+            }
+        }
+
+        let norm_artist = artist.map(normalize_title).unwrap_or_default();
+        let norm_title = title.map(normalize_title).unwrap_or_default();
+        if norm_artist.is_empty() || norm_title.is_empty() {
+            return None;
+        }
+        let norm_album = album.map(normalize_title).unwrap_or_default();
+        let candidates = self.by_meta.get(&(norm_artist, norm_title))?;
+        if !norm_album.is_empty() {
+            if let Some((id, _)) = candidates.iter().find(|(_, al)| *al == norm_album) {
+                return Some(*id);
+            }
+        }
+        candidates.first().map(|(id, _)| *id)
+    }
+}
+
 fn resolve_local_track(
     conn: &Connection,
     file_path: Option<&str>,
@@ -358,7 +433,7 @@ pub async fn ping(
 
     let active_downloads: i64 = st
         .db
-        .run(|conn| {
+        .run_read(|conn| {
             let count: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM download_jobs
                  WHERE status IN ('queued', 'searching', 'downloading', 'verifying', 'importing', 'awaiting_selection')",
@@ -718,19 +793,26 @@ pub async fn noctis_sync(
             }
 
             // High-Water Mark Delta reconciliation for Noctis historical PlayCount, BPM, and MusicalKey
+            // Pre-load local track lookup maps once (O(N + M)) instead of per-track SQL scans (O(M * N)).
+            let lookup_index = if body.tracks.is_empty() {
+                None
+            } else {
+                Some(LocalTrackLookupIndex::load(&tx)?)
+            };
             let mut tracks_synced: usize = 0;
             let mut external_plays_added: i64 = 0;
             for item in &body.tracks {
-                let matched = resolve_local_track(
-                    &tx,
-                    item.file_path.as_deref(),
-                    item.artist.as_deref(),
-                    item.title.as_deref(),
-                    item.album.as_deref(),
-                )?;
+                let matched_id = lookup_index.as_ref().and_then(|idx| {
+                    idx.resolve(
+                        item.file_path.as_deref(),
+                        item.artist.as_deref(),
+                        item.title.as_deref(),
+                        item.album.as_deref(),
+                    )
+                });
 
-                let track_key = if let Some(ref tr) = matched {
-                    format!("local::{}", tr.id)
+                let track_key = if let Some(tid) = matched_id {
+                    format!("local::{}", tid)
                 } else if let Some(tp) = item
                     .file_path
                     .as_deref()
@@ -770,7 +852,7 @@ pub async fn noctis_sync(
                     )?;
                 }
 
-                if let Some(ref tr) = matched {
+                if let Some(tid) = matched_id {
                     let bpm_clean = item.bpm.filter(|b| b.is_finite() && *b > 0.0 && *b < 400.0);
                     let key_clean = item
                         .musical_key
@@ -793,7 +875,7 @@ pub async fn noctis_sync(
                              genre = COALESCE(NULLIF(TRIM(genre), ''), ?4),
                              updated_at = ?5
                          WHERE id = ?6",
-                        params![delta, bpm_clean, key_clean, genre_clean, now, tr.id],
+                        params![delta, bpm_clean, key_clean, genre_clean, now, tid],
                     )?;
                     external_plays_added += delta;
                     tracks_synced += 1;
@@ -851,7 +933,7 @@ pub async fn track_status(
 
     let (track_opt, active_job) = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let track = resolve_local_track(
                 conn,
                 q.path.as_deref(),
@@ -1016,14 +1098,25 @@ pub async fn upgrade_track(
                 None
             };
 
+            let replace_reason: Option<&'static str> = matched.as_ref().map(|t| {
+                if matches!(
+                    t.integrity_status.as_deref(),
+                    Some("corrupt" | "md5_mismatch" | "truncated")
+                ) {
+                    "corrupt_heal"
+                } else {
+                    "lossy_upgrade"
+                }
+            });
+
             let id = uuid::Uuid::new_v4().to_string();
             conn.execute(
                 "INSERT INTO download_jobs (
                     id, target_artist, target_album, target_track, target_track_number, target_disc_number,
                     target_duration_ms, target_isrc, catalog_album_id, catalog_track_id, cover_url,
-                    replace_local_track_id, status, progress, speed_bps, attempts, explicit_pick,
+                    replace_local_track_id, replace_reason, status, progress, speed_bps, attempts, explicit_pick,
                     created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?10, 'queued', 0.0, 0, 0, 0, ?11, ?11)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?10, ?11, 'queued', 0.0, 0, 0, 0, ?12, ?12)",
                 params![
                     id,
                     target_artist,
@@ -1035,6 +1128,7 @@ pub async fn upgrade_track(
                     matched.as_ref().and_then(|t| t.isrc.clone()),
                     cover_url,
                     replace_local_track_id,
+                    replace_reason,
                     now,
                 ],
             )?;
@@ -1729,5 +1823,76 @@ mod tests {
         assert_eq!(legacy_hwm, 22);
         assert_eq!(bpm, Some(116.0));
         assert_eq!(mkey.as_deref(), Some("F# minor"));
+    }
+
+    #[test]
+    fn local_track_lookup_index_resolves_normalized_paths_and_metadata_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("bridge_lookup.db")).unwrap();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, updated_at)
+                 VALUES (1, 'Madvillain', 'Madvillain', 1),
+                        (2, 'Burial', 'Burial', 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at)
+                 VALUES (10, 1, 'D:\\Music\\Madvillain\\Madvillainy', 'Madvillainy', 1, 1),
+                        (20, 2, 'D:\\Music\\Burial\\Untrue', 'Untrue', 1, 1),
+                        (21, 2, 'D:\\Music\\Burial\\Untrue Deluxe', 'Untrue Deluxe', 1, 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_tracks (id, album_id, artist_id, file_path, filename, mtime, file_size, codec, title, updated_at)
+                 VALUES (100, 10, 1, 'D:\\Music\\Madvillain\\Madvillainy\\01 Accordion.flac', '01 Accordion.flac', 1, 1000, 'flac', 'Accordion', 1),
+                        (200, 20, 2, 'D:\\Music\\Burial\\Untrue\\02 Archangel.flac', '02 Archangel.flac', 1, 1000, 'flac', 'Archangel', 1),
+                        (201, 21, 2, 'D:\\Music\\Burial\\Untrue Deluxe\\02 Archangel.flac', '02 Archangel.flac', 1, 1000, 'flac', 'Archangel', 1)",
+                [],
+            )?;
+
+            let idx = super::LocalTrackLookupIndex::load(conn)?;
+
+            // Case-insensitive + slash-normalized + \\?\ prefix path match
+            assert_eq!(
+                idx.resolve(
+                    Some("d:/music/madvillain/madvillainy/01 accordion.flac"),
+                    None,
+                    None,
+                    None
+                ),
+                Some(100)
+            );
+            assert_eq!(
+                idx.resolve(
+                    Some(r"\\?\D:\Music\Madvillain\Madvillainy\01 Accordion.flac"),
+                    None,
+                    None,
+                    None
+                ),
+                Some(100)
+            );
+
+            // Fallback normalized (artist, title, album) lookup disambiguates album editions
+            assert_eq!(
+                idx.resolve(
+                    Some("Z:/moved/elsewhere/archangel.flac"),
+                    Some("burial"),
+                    Some("Archangel"),
+                    Some("Untrue Deluxe")
+                ),
+                Some(201)
+            );
+            assert_eq!(
+                idx.resolve(None, Some("Burial"), Some("Archangel"), Some("Untrue")),
+                Some(200)
+            );
+            assert_eq!(
+                idx.resolve(Some("Z:/missing.flac"), Some("Unknown"), Some("Nope"), None),
+                None
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 }

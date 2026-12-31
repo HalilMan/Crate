@@ -37,7 +37,10 @@ async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
         let prev = st.mobile_ws_count.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             let snapshot = {
-                let mut guard = st.remote_player.write().unwrap();
+                let mut guard = st
+                    .remote_player
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner());
                 guard.mobile_connected = true;
                 guard.server_now_ms = Utc::now().timestamp_millis();
                 guard.clone()
@@ -84,7 +87,10 @@ async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
         let prev = st.mobile_ws_count.fetch_sub(1, Ordering::SeqCst);
         if prev <= 1 {
             let snapshot = {
-                let mut guard = st.remote_player.write().unwrap();
+                let mut guard = st
+                    .remote_player
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner());
                 guard.mobile_connected = false;
                 guard.server_now_ms = Utc::now().timestamp_millis();
                 guard.clone()
@@ -650,7 +656,6 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/soulseek/search", post(routes::downloads::direct_soulseek_search))
         .route("/api/v1/soulseek/health", get(routes::downloads::get_soulseek_health))
-        .route("/api/soulseek/status", get(routes::downloads::get_slskd_status))
         .route("/api/v1/slskd/status", get(routes::downloads::get_slskd_status))
         .route("/api/v1/slskd/pause", post(routes::downloads::pause_slskd))
         .route("/api/v1/slskd/resume", post(routes::downloads::resume_slskd))
@@ -1265,6 +1270,65 @@ mod tests {
         bad_req.extensions_mut().insert(ConnectInfo(lo));
         let bad_res = app.oneshot(bad_req).await.unwrap();
         assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn remote_player_prev_with_out_of_range_queue_index_never_panics_or_poisons_lock() {
+        let st = test_state(true);
+        let app = build_router(st.clone());
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51019);
+
+        // 1. Report state with wildly out-of-range queue_index (999 for a 2-track queue) -> must clamp to 1
+        let report_body = serde_json::json!({
+            "device": "desktop",
+            "playing": true,
+            "position_ms": 500,
+            "duration_ms": 180000,
+            "queue_index": 999,
+            "track": {
+                "title": "Track B",
+                "artist": "Artist",
+                "srcUrl": "/api/v1/stream/local/2"
+            },
+            "queue": [
+                { "title": "Track A", "artist": "Artist", "srcUrl": "/api/v1/stream/local/1" },
+                { "title": "Track B", "artist": "Artist", "srcUrl": "/api/v1/stream/local/2" }
+            ]
+        });
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/report")
+            .header("host", "127.0.0.1:48120")
+            .header("content-type", "application/json")
+            .body(Body::from(report_body.to_string()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(lo));
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 1024 * 64).await.unwrap();
+        let reported: routes::player::RemotePlayerState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reported.queue_index, 1, "report_remote_player must clamp out-of-range queue_index");
+
+        // 2. Even if state somehow holds an out-of-range queue_index directly, "prev" must NOT panic or poison lock
+        {
+            let mut guard = st.remote_player.write().unwrap();
+            guard.queue_index = 42;
+            guard.position_ms = 500;
+        }
+        let prev_body = serde_json::json!({ "command": "prev", "source_device": "mobile" });
+        let mut prev_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
+            .header("content-type", "application/json")
+            .body(Body::from(prev_body.to_string()))
+            .unwrap();
+        prev_req.extensions_mut().insert(ConnectInfo(lo));
+        let prev_res = app.clone().oneshot(prev_req).await.unwrap();
+        assert_eq!(prev_res.status(), StatusCode::OK);
+        assert!(!st.remote_player.is_poisoned(), "remote_player RwLock must remain unpoisoned");
+        let after = st.remote_player.read().unwrap().clone();
+        assert!(after.queue_index >= 0 && (after.queue_index as usize) < after.queue.len());
     }
 
     #[tokio::test]

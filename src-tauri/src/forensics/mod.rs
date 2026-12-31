@@ -149,16 +149,11 @@ pub fn audit_audio_file(path: &Path) -> Result<ForensicsReport> {
         });
     }
 
-    let window_starts = if loudness.loudest_window_starts.is_empty() {
-        None
-    } else {
-        Some(loudness.loudest_window_starts.as_slice())
-    };
-    let spec = spectral::analyze_spectrum_with_windows(
-        &decoded.mono_samples,
+    let spec = spectral::analyze_spectrum_from_reservoir(
+        &decoded.loudest_mono_blocks,
+        &decoded.mid_track_mono,
         decoded.sample_rate,
         &decoded.codec,
-        window_starts,
     );
 
     if bitdepth::is_zero_padded_24bit(decoded.bit_depth, decoded.lsb_zero_ratio) {

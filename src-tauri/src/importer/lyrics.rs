@@ -131,6 +131,10 @@ async fn write_lyrics_if_new(lrc_path: &Path, content: &str) -> bool {
     {
         Ok(mut f) => match f.write_all(content.as_bytes()).await {
             Ok(()) => {
+                if let Err(e) = f.flush().await {
+                    tracing::debug!("Failed flushing lyrics file {:?}: {}", lrc_path, e);
+                    return false;
+                }
                 tracing::info!("Saved LRCLIB lyrics to {:?}", lrc_path);
                 true
             }

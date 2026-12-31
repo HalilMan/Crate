@@ -5,6 +5,7 @@ use crate::media_cache::{
     files_dir, get_cache_stats, is_valid_cache_filename, resolve_remote_media_with_hint_and_db,
     ClearCacheResult, DirectMediaHint, MediaCacheStats, MediaKind, MediaSource,
 };
+use crate::server::routes::library::stream_file_body;
 use crate::server::state::AppState;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
@@ -15,7 +16,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::AsyncSeekExt;
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveMediaQuery {
@@ -52,7 +53,7 @@ impl ResolvedLiveMedia {
 
 async fn lookup_album_folder(st: &AppState, album_id: i64) -> Option<(PathBuf, String, String)> {
     st.db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let res = conn.query_row(
                 "SELECT al.folder_path, ar.display_name, al.title
                  FROM local_albums al
@@ -100,24 +101,27 @@ async fn lookup_artist_folder(
     artist_id: i64,
     library_path: String,
 ) -> Option<(PathBuf, String)> {
-    st.db
-        .run(move |conn| {
+    let row = st
+        .db
+        .run_read(move |conn| {
             let res = conn.query_row(
                 "SELECT folder_name, display_name FROM local_artists WHERE id = ?1",
                 params![artist_id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             );
-            let Ok((folder, name)) = res else {
-                return Ok(None);
-            };
-            let Some(safe_dir) = resolve_safe_artist_dir(Path::new(&library_path), &folder) else {
-                return Ok(None);
-            };
-            Ok(Some((safe_dir, name)))
+            Ok(res.ok())
         })
         .await
         .ok()
-        .flatten()
+        .flatten()?;
+    let (folder, name) = row;
+    tokio::task::spawn_blocking(move || {
+        let safe_dir = resolve_safe_artist_dir(Path::new(&library_path), &folder)?;
+        Some((safe_dir, name))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub async fn resolve_live_media(
@@ -210,7 +214,7 @@ pub async fn resolve_live_media(
         let alb_db = album_or_title.clone();
         if let Ok(db_hint) = st
             .db
-            .run(move |conn| {
+            .run_read(move |conn| {
                 if kind_db == "album" {
                     let ov = get_album_match_override(conn, &art_db, &alb_db)?;
                     Ok(ov.map(|o| (o.apple_music_url, o.itunes_collection_id)))
@@ -305,13 +309,10 @@ pub async fn stream_file_with_range(path: &Path, headers: &HeaderMap) -> Respons
 
                 if let Some((start, end)) = parsed {
                     if start <= end && start < total {
-                        // Cap single range chunk to 4 MiB so large clips stream smoothly
+                        // Cap single range chunk to 4 MiB and stream in 64 KiB async chunks
                         let capped_end = end.min(start.saturating_add(4 * 1024 * 1024 - 1));
-                        let len = (capped_end - start + 1) as usize;
-                        let mut buf = vec![0u8; len];
-                        if file.seek(SeekFrom::Start(start)).await.is_ok()
-                            && file.read_exact(&mut buf).await.is_ok()
-                        {
+                        let len = capped_end - start + 1;
+                        if file.seek(SeekFrom::Start(start)).await.is_ok() {
                             return Response::builder()
                                 .status(StatusCode::PARTIAL_CONTENT)
                                 .header(header::CONTENT_TYPE, mime)
@@ -322,32 +323,30 @@ pub async fn stream_file_with_range(path: &Path, headers: &HeaderMap) -> Respons
                                 )
                                 .header(header::CONTENT_LENGTH, len)
                                 .header(header::CACHE_CONTROL, "public, max-age=3600")
-                                .body(Body::from(buf))
-                                .unwrap();
+                                .body(stream_file_body(file, len))
+                                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
                         }
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                     } else {
                         return Response::builder()
                             .status(StatusCode::RANGE_NOT_SATISFIABLE)
                             .header(header::CONTENT_RANGE, format!("bytes */{}", total))
                             .body(Body::empty())
-                            .unwrap();
+                            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
                     }
                 }
             }
         }
     }
 
-    match tokio::fs::read(path).await {
-        Ok(bytes) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, bytes.len())
-            .header(header::CACHE_CONTROL, "public, max-age=3600")
-            .body(Body::from(bytes))
-            .unwrap(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
-    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total)
+        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .body(stream_file_body(file, total))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 pub async fn stream_local_album_media(
@@ -355,13 +354,27 @@ pub async fn stream_local_album_media(
     AxumPath(album_id): AxumPath<i64>,
     headers: HeaderMap,
 ) -> Response {
+    let library_path = st.cfg.read().unwrap().library_path.clone();
     let Some((folder, _, _)) = lookup_album_folder(&st, album_id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(hit) = tokio::task::spawn_blocking(move || detect_local_album_media(&folder))
-        .await
-        .ok()
-        .flatten()
+    let lib_root = PathBuf::from(&library_path);
+    let Some(hit) = tokio::task::spawn_blocking(move || {
+        let canon_root = std::fs::canonicalize(&lib_root).ok()?;
+        let canon_folder = std::fs::canonicalize(&folder).ok()?;
+        if !canon_folder.starts_with(&canon_root) {
+            return None;
+        }
+        let hit = detect_local_album_media(&canon_folder)?;
+        let canon_hit = std::fs::canonicalize(&hit.path).ok()?;
+        if !canon_hit.starts_with(&canon_root) {
+            return None;
+        }
+        Some(hit)
+    })
+    .await
+    .ok()
+    .flatten()
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -408,7 +421,11 @@ pub async fn stream_cached_media(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let path = files_dir(&media_cache_dir()).join(filename);
-    if !path.is_file() {
+    let is_file = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false);
+    if !is_file {
         return StatusCode::NOT_FOUND.into_response();
     }
     stream_file_with_range(&path, &headers).await

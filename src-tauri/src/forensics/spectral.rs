@@ -50,6 +50,7 @@ fn band_power_db(power_slice: &[f64], ref_power: f64) -> f32 {
 
 /// Computes top 20% loudest 3.0s window starts (up to 5 distributed windows) from mono PCM
 /// when precomputed EBU R128 short-term windows are not passed in.
+#[cfg(test)]
 fn pick_loudest_fallback_windows(mono_samples: &[f32], sample_rate: u32) -> Vec<usize> {
     let block_len = (sample_rate as usize).saturating_mul(3).max(FFT_SIZE);
     if mono_samples.len() <= block_len {
@@ -128,16 +129,12 @@ fn evaluate_brickwall_and_shelf(
 
 /// Checks for subtle frame-boundary energy modulation characteristic of MP3 (576-sample PQMF)
 /// or AAC (1024-sample MDCT) lapped transform coding in the high band (10..16 kHz).
-fn has_codec_frame_periodicity(mono_samples: &[f32], sample_rate: u32) -> bool {
-    if sample_rate < 44_100 || mono_samples.len() < 44_100 {
+fn has_codec_frame_periodicity_segment(seg: &[f32], sample_rate: u32) -> bool {
+    if sample_rate < 44_100 || seg.len() < 16_384 {
         return false;
     }
-    let window_start = mono_samples.len() / 3;
-    let analyze_len = (sample_rate as usize * 2).min(mono_samples.len().saturating_sub(window_start));
-    if analyze_len < 16_384 {
-        return false;
-    }
-    let seg = &mono_samples[window_start..window_start + analyze_len];
+    let analyze_len = (sample_rate as usize * 2).min(seg.len());
+    let seg = &seg[..analyze_len];
     // High-pass first difference emphasizes subband pre-echo / block-switching edges
     let mut hp_env = Vec::with_capacity(seg.len() / 64);
     for chunk in seg.chunks_exact(64) {
@@ -181,16 +178,76 @@ pub fn analyze_spectrum(mono_samples: &[f32], sample_rate: u32, codec: &str) -> 
     analyze_spectrum_with_windows(mono_samples, sample_rate, codec, None)
 }
 
+#[cfg(test)]
 pub fn analyze_spectrum_with_windows(
     mono_samples: &[f32],
     sample_rate: u32,
     codec: &str,
     loudest_window_starts: Option<&[usize]>,
 ) -> SpectralAnalysis {
+    let fallback_windows;
+    let window_starts: &[usize] = match loudest_window_starts {
+        Some(w) if !w.is_empty() => w,
+        _ => {
+            fallback_windows = pick_loudest_fallback_windows(mono_samples, sample_rate);
+            &fallback_windows
+        }
+    };
+
+    let slice_len = (FFT_SIZE * 4).min(mono_samples.len());
+    let slices: Vec<&[f32]> = if mono_samples.len() < FFT_SIZE {
+        Vec::new()
+    } else {
+        window_starts
+            .iter()
+            .map(|&win_start| {
+                let start = win_start.min(mono_samples.len().saturating_sub(slice_len));
+                &mono_samples[start..start + slice_len]
+            })
+            .collect()
+    };
+
+    let periodicity_seg = if mono_samples.len() >= 44_100 {
+        let window_start = mono_samples.len() / 3;
+        let analyze_len =
+            (sample_rate as usize * 2).min(mono_samples.len().saturating_sub(window_start));
+        &mono_samples[window_start..window_start + analyze_len]
+    } else {
+        &[]
+    };
+
+    analyze_spectrum_slices(&slices, periodicity_seg, sample_rate, codec)
+}
+
+/// Analyzes spectrum directly from the bounded streaming reservoir (up to 5 loudest 3.0s blocks
+/// plus a single 2.0s mid-track periodicity slice) without buffering full-file PCM.
+pub fn analyze_spectrum_from_reservoir(
+    loudest_blocks: &[Vec<f32>],
+    mid_track_mono: &[f32],
+    sample_rate: u32,
+    codec: &str,
+) -> SpectralAnalysis {
+    let slices: Vec<&[f32]> = loudest_blocks
+        .iter()
+        .filter(|b| b.len() >= FFT_SIZE)
+        .map(|b| {
+            let slice_len = (FFT_SIZE * 4).min(b.len());
+            &b[..slice_len]
+        })
+        .collect();
+    analyze_spectrum_slices(&slices, mid_track_mono, sample_rate, codec)
+}
+
+fn analyze_spectrum_slices(
+    slices: &[&[f32]],
+    periodicity_seg: &[f32],
+    sample_rate: u32,
+    codec: &str,
+) -> SpectralAnalysis {
     let nyquist = sample_rate as f32 / 2.0;
     let half_bins = FFT_SIZE / 2;
 
-    if mono_samples.len() < FFT_SIZE {
+    if slices.is_empty() {
         return SpectralAnalysis {
             verdict: SpectralVerdict::Pass,
             detected_cutoff_hz: None,
@@ -208,22 +265,13 @@ pub fn analyze_spectrum_with_windows(
     let mut planner = FftPlanner::<f32>::new();
     let fft = planner.plan_fft_forward(FFT_SIZE);
 
-    let fallback_windows;
-    let window_starts: &[usize] = match loudest_window_starts {
-        Some(w) if !w.is_empty() => w,
-        _ => {
-            fallback_windows = pick_loudest_fallback_windows(mono_samples, sample_rate);
-            &fallback_windows
-        }
-    };
-
-    let slice_len = (FFT_SIZE * 4).min(mono_samples.len());
     let mut avg_power = vec![0.0_f64; half_bins];
     let mut frames_counted = 0usize;
 
-    for &win_start in window_starts {
-        let start = win_start.min(mono_samples.len().saturating_sub(slice_len));
-        let slice = &mono_samples[start..start + slice_len];
+    for &slice in slices {
+        if slice.len() < FFT_SIZE {
+            continue;
+        }
 
         let rms: f32 =
             (slice.iter().map(|s| s * s).sum::<f32>() / slice.len().max(1) as f32).sqrt();
@@ -394,7 +442,7 @@ pub fn analyze_spectrum_with_windows(
         30.0,
         14.0,
     ) {
-        let codec_lattice = has_codec_frame_periodicity(mono_samples, sample_rate);
+        let codec_lattice = has_codec_frame_periodicity_segment(periodicity_seg, sample_rate);
         if hard_cliff || (codec_lattice && drop >= 30.0 && floor <= -70.0) {
             return SpectralAnalysis {
                 verdict: SpectralVerdict::Fail(format!(
@@ -429,7 +477,7 @@ pub fn analyze_spectrum_with_windows(
         26.0,
         12.0,
     ) {
-        let codec_lattice = has_codec_frame_periodicity(mono_samples, sample_rate);
+        let codec_lattice = has_codec_frame_periodicity_segment(periodicity_seg, sample_rate);
         if hard_cliff || (codec_lattice && floor <= -62.0) {
             return SpectralAnalysis {
                 verdict: SpectralVerdict::Suspect(format!(

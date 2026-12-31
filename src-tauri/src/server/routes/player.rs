@@ -127,8 +127,20 @@ fn is_valid_command(cmd: &str) -> bool {
     )
 }
 
+fn clamp_queue_index(idx: i32, queue_len: usize) -> i32 {
+    if queue_len == 0 {
+        -1
+    } else {
+        idx.clamp(0, (queue_len - 1) as i32)
+    }
+}
+
 pub async fn get_remote_player(State(st): State<AppState>) -> Json<RemotePlayerState> {
-    let mut snapshot = st.remote_player.read().unwrap().clone();
+    let mut snapshot = st
+        .remote_player
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     snapshot.server_now_ms = Utc::now().timestamp_millis();
     snapshot.mobile_connected = st.mobile_ws_count.load(Ordering::SeqCst) > 0;
     Json(snapshot)
@@ -149,7 +161,10 @@ pub async fn report_remote_player(
     let now_ms = Utc::now().timestamp_millis();
     let mut changed = false;
     let snapshot = {
-        let mut guard = st.remote_player.write().unwrap();
+        let mut guard = st
+            .remote_player
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         let is_current_owner = guard.active_device.as_deref() == Some(body.device.as_str());
         let has_no_owner = guard.active_device.is_none();
 
@@ -160,13 +175,14 @@ pub async fn report_remote_player(
                 } else {
                     body.queue
                 };
-                let queue_index = body.queue_index.unwrap_or_else(|| {
+                let raw_index = body.queue_index.unwrap_or_else(|| {
                     queue
                         .iter()
                         .position(|t| t.src_url == track.src_url)
                         .map(|i| i as i32)
                         .unwrap_or(0)
                 });
+                let queue_index = clamp_queue_index(raw_index, queue.len());
                 guard.track = Some(track);
                 guard.queue = queue;
                 guard.queue_index = queue_index;
@@ -228,7 +244,10 @@ pub async fn send_remote_command(
     let now_ms = Utc::now().timestamp_millis();
 
     let snapshot = {
-        let mut guard = st.remote_player.write().unwrap();
+        let mut guard = st
+            .remote_player
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
 
         match body.command.as_str() {
             "handoff_to_desktop" | "handoff_to_mobile" => {
@@ -244,21 +263,25 @@ pub async fn send_remote_command(
                         Some(q) if !q.is_empty() => q,
                         _ => vec![track.clone()],
                     };
-                    let idx = body.queue_index.unwrap_or_else(|| {
+                    let raw_idx = body.queue_index.unwrap_or_else(|| {
                         queue
                             .iter()
                             .position(|t| t.src_url == track.src_url)
                             .map(|i| i as i32)
                             .unwrap_or(0)
                     });
+                    let idx = clamp_queue_index(raw_idx, queue.len());
+                    body.queue_index = Some(idx);
                     guard.track = Some(track);
                     guard.queue = queue;
                     guard.queue_index = idx;
                 } else if body.track.is_none() && guard.track.is_some() {
                     // Preserve existing track & queue on handoff if caller omitted them
+                    let idx = clamp_queue_index(guard.queue_index, guard.queue.len());
+                    guard.queue_index = idx;
                     body.track = guard.track.clone();
                     body.queue = Some(guard.queue.clone());
-                    body.queue_index = Some(guard.queue_index);
+                    body.queue_index = Some(idx);
                 }
 
                 if let Some(pos) = body.position_ms {
@@ -312,16 +335,17 @@ pub async fn send_remote_command(
                 if body.target_device.is_none() {
                     body.target_device = guard.active_device.clone();
                 }
-                if guard.queue.len() > 1
-                    && guard.queue_index >= 0
-                    && (guard.queue_index as usize) + 1 < guard.queue.len()
-                {
-                    let next_idx = (guard.queue_index as usize) + 1;
-                    guard.queue_index = next_idx as i32;
-                    guard.track = Some(guard.queue[next_idx].clone());
-                    guard.position_ms = 0;
-                    guard.playing = true;
-                    guard.updated_at = now_ms;
+                if guard.queue.len() > 1 && guard.queue_index >= 0 {
+                    let next_idx = (guard.queue_index as usize).saturating_add(1);
+                    if let Some(next_track) = guard.queue.get(next_idx).cloned() {
+                        guard.queue_index = next_idx as i32;
+                        guard.track = Some(next_track);
+                        guard.position_ms = 0;
+                        guard.playing = true;
+                        guard.updated_at = now_ms;
+                    } else {
+                        guard.queue_index = clamp_queue_index(guard.queue_index, guard.queue.len());
+                    }
                 }
             }
             "prev" => {
@@ -333,11 +357,17 @@ pub async fn send_remote_command(
                     guard.updated_at = now_ms;
                 } else if guard.queue.len() > 1 && guard.queue_index > 0 {
                     let prev_idx = (guard.queue_index as usize) - 1;
-                    guard.queue_index = prev_idx as i32;
-                    guard.track = Some(guard.queue[prev_idx].clone());
-                    guard.position_ms = 0;
-                    guard.playing = true;
-                    guard.updated_at = now_ms;
+                    if let Some(prev_track) = guard.queue.get(prev_idx).cloned() {
+                        guard.queue_index = prev_idx as i32;
+                        guard.track = Some(prev_track);
+                        guard.position_ms = 0;
+                        guard.playing = true;
+                        guard.updated_at = now_ms;
+                    } else {
+                        guard.queue_index = clamp_queue_index(guard.queue_index, guard.queue.len());
+                        guard.position_ms = 0;
+                        guard.updated_at = now_ms;
+                    }
                 } else {
                     guard.position_ms = 0;
                     guard.updated_at = now_ms;

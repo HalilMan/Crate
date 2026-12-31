@@ -97,6 +97,22 @@ fn start_backend_services(
             if sweep_running || dup_running {
                 continue;
             }
+            // Prune expired catalog_cache entries older than 7 days past expiry (preserving stale-while-revalidate headroom)
+            let cutoff = chrono::Utc::now().timestamp() - 7 * 86_400;
+            if let Ok(pruned) = wal_db
+                .run(move |conn| {
+                    let n = conn.execute(
+                        "DELETE FROM catalog_cache WHERE expires_at < ?1",
+                        rusqlite::params![cutoff],
+                    )?;
+                    Ok(n)
+                })
+                .await
+            {
+                if pruned > 0 {
+                    tracing::debug!("Pruned {} expired catalog_cache entries", pruned);
+                }
+            }
             match wal_db.checkpoint_wal_truncate().await {
                 Ok((busy, log_frames, checkpointed)) => {
                     if log_frames > 0 {
@@ -451,12 +467,16 @@ fn main() {
                 .on_menu_event(move |app_handle, event| match event.id.as_ref() {
                     "show" => focus_main_window(app_handle),
                     "toggle_slskd" => {
-                        if slskd_tray.is_paused() {
-                            let snap = cfg_tray.read().unwrap().clone();
-                            let _ = slskd_tray.resume(&snap);
-                        } else {
-                            slskd_tray.pause();
-                        }
+                        let slskd_bg = slskd_tray.clone();
+                        let cfg_bg = cfg_tray.clone();
+                        std::thread::spawn(move || {
+                            if slskd_bg.is_paused() {
+                                let snap = cfg_bg.read().unwrap().clone();
+                                let _ = slskd_bg.resume(&snap);
+                            } else {
+                                slskd_bg.pause();
+                            }
+                        });
                     }
                     "quit" => {
                         slskd_exit.stop();

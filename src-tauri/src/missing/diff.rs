@@ -428,7 +428,7 @@ pub async fn compute_missing_scan(
 
     // 1. Load local albums (excluding is_local_only artists like Vault), tracked artists, lookup bundle & pairs
     let ((local_albums, tracked_artists, pair_map), lookup_bundle) = tokio::try_join!(
-        catalog.db.run(|conn| {
+        catalog.db.run_read(|conn| {
             let mut albs = Vec::new();
             {
                 let mut st = conn.prepare(

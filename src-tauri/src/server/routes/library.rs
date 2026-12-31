@@ -16,7 +16,7 @@ use crate::server::routes::audit::OptionalPeerAddr;
 use crate::server::state::{ApiError, AppState};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::SeekFrom;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const MAX_THUMB_CACHE_BYTES: u64 = 200 * 1024 * 1024; // 200 MiB LRU cap
@@ -86,7 +86,7 @@ pub async fn get_stats(State(st): State<AppState>) -> Result<Json<LibraryStats>,
     let lib_path = st.cfg.read().unwrap().library_path.clone();
     let stats = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let total_artists: i64 =
                 conn.query_row("SELECT COUNT(*) FROM local_artists", [], |r| r.get(0))?;
             let total_albums: i64 =
@@ -254,7 +254,7 @@ pub async fn get_artist_detail(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (artist, albums) = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let artist = conn.query_row(
                 "SELECT ar.id, ar.folder_name, ar.display_name, ar.deezer_id, ar.mbid, ar.itunes_id,
                         ar.image_url, ar.banner_path, ar.track_discography, ar.is_local_only,
@@ -862,7 +862,7 @@ pub async fn list_albums(
     let limit = query.limit;
     let albums = st
         .db
-        .run(move |conn| query_library_albums(conn, &q, &sort, limit))
+        .run_read(move |conn| query_library_albums(conn, &q, &sort, limit))
         .await?;
     Ok(Json(albums))
 }
@@ -873,7 +873,7 @@ pub async fn get_album_detail(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (album, tracks) = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let album = conn.query_row(
                 "SELECT al.id, al.artist_id, ar.display_name, al.folder_path, al.title,
                         al.catalog_provider, al.catalog_id, al.release_type, al.release_year,
@@ -1115,7 +1115,7 @@ pub async fn get_album_pairs(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (pairs, candidates) = st
         .db
-        .run(move |conn| load_album_pairs_payload(conn, id))
+        .run_read(move |conn| load_album_pairs_payload(conn, id))
         .await?;
     Ok(Json(serde_json::json!({ "pairs": pairs, "candidates": candidates })))
 }
@@ -1166,122 +1166,76 @@ pub async fn search_local_tracks(
     }
     let tracks = st
         .db
-        .run(move |conn| {
-            let fts_q = format!(
-                "{}*",
-                q.split_whitespace()
-                    .map(|w| w.replace('"', ""))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
-            let mut st = conn.prepare(
-                "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
-                        t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
-                        t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                        t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
-                        t.master_ceiling, t.master_ceiling_source, t.integrity_status
-                 FROM tracks_fts f
-                 JOIN local_tracks t ON t.id = f.track_id
-                 JOIN local_artists ar ON ar.id = t.artist_id
-                 JOIN local_albums al ON al.id = t.album_id
-                 WHERE tracks_fts MATCH ?1
-                 LIMIT 50",
-            )?;
-            let rows = st.query_map(params![fts_q], |r| {
-                Ok(LocalTrack {
-                    id: r.get(0)?,
-                    album_id: r.get(1)?,
-                    artist_id: r.get(2)?,
-                    artist_name: r.get(3)?,
-                    album_title: r.get(4)?,
-                    file_path: r.get(5)?,
-                    filename: r.get(6)?,
-                    file_size: r.get(7)?,
-                    codec: r.get(8)?,
-                    bit_depth: r.get(9)?,
-                    sample_rate: r.get(10)?,
-                    bitrate_kbps: r.get(11)?,
-                    duration_ms: r.get(12)?,
-                    title: r.get(13)?,
-                    track_number: r.get(14)?,
-                    disc_number: r.get(15)?,
-                    isrc: r.get(16)?,
-                    quality_tier: r.get(17)?,
-                    audit_json: r.get(18)?,
-                    master_ceiling: r.get(19)?,
-                    master_ceiling_source: r.get(20)?,
-                    integrity_status: r.get(21)?,
-                })
-            })?;
-            let mut tracks: Vec<LocalTrack> = rows.flatten().collect();
-            if tracks.is_empty() {
-                if let Ok(hits) = crate::db::local_search::search_local_library(conn, &q, 0, 0, 50) {
-                    let ids: Vec<i64> = hits
-                        .tracks
-                        .into_iter()
-                        .filter_map(|t| t.local_track_id)
-                        .collect();
-                    if !ids.is_empty() {
-                        let ph = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-                        let sql = format!(
-                            "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
-                                    t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
-                                    t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
-                                    t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
-                                    t.master_ceiling, t.master_ceiling_source, t.integrity_status
-                             FROM local_tracks t
-                             JOIN local_artists ar ON ar.id = t.artist_id
-                             JOIN local_albums al ON al.id = t.album_id
-                             WHERE t.id IN ({})",
-                            ph
-                        );
-                        if let Ok(mut st2) = conn.prepare(&sql) {
-                            let param_vals: Vec<rusqlite::types::Value> = ids
-                                .iter()
-                                .map(|&id| rusqlite::types::Value::Integer(id))
-                                .collect();
-                            if let Ok(rows2) = st2.query_map(rusqlite::params_from_iter(param_vals), |r| {
-                                Ok(LocalTrack {
-                                    id: r.get(0)?,
-                                    album_id: r.get(1)?,
-                                    artist_id: r.get(2)?,
-                                    artist_name: r.get(3)?,
-                                    album_title: r.get(4)?,
-                                    file_path: r.get(5)?,
-                                    filename: r.get(6)?,
-                                    file_size: r.get(7)?,
-                                    codec: r.get(8)?,
-                                    bit_depth: r.get(9)?,
-                                    sample_rate: r.get(10)?,
-                                    bitrate_kbps: r.get(11)?,
-                                    duration_ms: r.get(12)?,
-                                    title: r.get(13)?,
-                                    track_number: r.get(14)?,
-                                    disc_number: r.get(15)?,
-                                    isrc: r.get(16)?,
-                                    quality_tier: r.get(17)?,
-                                    audit_json: r.get(18)?,
-                                    master_ceiling: r.get(19)?,
-                                    master_ceiling_source: r.get(20)?,
-                                    integrity_status: r.get(21)?,
-                                })
-                            }) {
-                                let by_id: std::collections::HashMap<i64, LocalTrack> =
-                                    rows2.flatten().map(|t| (t.id, t)).collect();
-                                for id in ids {
-                                    if let Some(t) = by_id.get(&id) {
-                                        tracks.push(t.clone());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(tracks)
-        })
+        .run_read(move |conn| search_local_tracks_db(conn, &q))
         .await?;
     Ok(Json(tracks))
+}
+
+pub(crate) fn search_local_tracks_db(
+    conn: &rusqlite::Connection,
+    q: &str,
+) -> anyhow::Result<Vec<LocalTrack>> {
+    let hits = crate::db::local_search::search_local_library(conn, q, 0, 0, 50)?;
+    let ids: Vec<i64> = hits
+        .tracks
+        .into_iter()
+        .filter_map(|t| t.local_track_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let ph = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+    let sql = format!(
+        "SELECT t.id, t.album_id, t.artist_id, ar.display_name, al.title,
+                t.file_path, t.filename, t.file_size, t.codec, t.bit_depth,
+                t.sample_rate, t.bitrate_kbps, t.duration_ms, t.title,
+                t.track_number, t.disc_number, t.isrc, t.quality_tier, t.audit_json,
+                t.master_ceiling, t.master_ceiling_source, t.integrity_status
+         FROM local_tracks t
+         JOIN local_artists ar ON ar.id = t.artist_id
+         JOIN local_albums al ON al.id = t.album_id
+         WHERE t.id IN ({})",
+        ph
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let param_vals: Vec<rusqlite::types::Value> = ids
+        .iter()
+        .map(|&id| rusqlite::types::Value::Integer(id))
+        .collect();
+    let rows = stmt.query_map(rusqlite::params_from_iter(param_vals), |r| {
+        Ok(LocalTrack {
+            id: r.get(0)?,
+            album_id: r.get(1)?,
+            artist_id: r.get(2)?,
+            artist_name: r.get(3)?,
+            album_title: r.get(4)?,
+            file_path: r.get(5)?,
+            filename: r.get(6)?,
+            file_size: r.get(7)?,
+            codec: r.get(8)?,
+            bit_depth: r.get(9)?,
+            sample_rate: r.get(10)?,
+            bitrate_kbps: r.get(11)?,
+            duration_ms: r.get(12)?,
+            title: r.get(13)?,
+            track_number: r.get(14)?,
+            disc_number: r.get(15)?,
+            isrc: r.get(16)?,
+            quality_tier: r.get(17)?,
+            audit_json: r.get(18)?,
+            master_ceiling: r.get(19)?,
+            master_ceiling_source: r.get(20)?,
+            integrity_status: r.get(21)?,
+        })
+    })?;
+    let by_id: HashMap<i64, LocalTrack> = rows.flatten().map(|t| (t.id, t)).collect();
+    let mut tracks = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(t) = by_id.get(&id) {
+            tracks.push(t.clone());
+        }
+    }
+    Ok(tracks)
 }
 
 // ---------------------------------------------------------------------------
@@ -2128,10 +2082,16 @@ async fn serve_artwork_with_thumb_cache(
                     if tokio::fs::rename(&tmp_path, &cache_path).await.is_err() {
                         let _ = tokio::fs::remove_file(&tmp_path).await;
                     } else {
-                        let cap_dir = cache_dir.clone();
-                        tokio::task::spawn_blocking(move || {
-                            enforce_thumb_cache_cap(&cap_dir, MAX_THUMB_CACHE_BYTES);
-                        });
+                        static THUMB_WRITES: AtomicU64 = AtomicU64::new(0);
+                        if THUMB_WRITES
+                            .fetch_add(1, Ordering::Relaxed)
+                            .is_multiple_of(50)
+                        {
+                            let cap_dir = cache_dir.clone();
+                            tokio::task::spawn_blocking(move || {
+                                enforce_thumb_cache_cap(&cap_dir, MAX_THUMB_CACHE_BYTES);
+                            });
+                        }
                     }
                 }
                 return Response::builder()
@@ -2140,18 +2100,35 @@ async fn serve_artwork_with_thumb_cache(
                     .header(header::ETAG, etag)
                     .header(header::CACHE_CONTROL, "public, max-age=604800, immutable")
                     .body(Body::from(jpeg_bytes))
-                    .unwrap();
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             }
         }
     }
 
+    build_raw_artwork_response(raw_bytes, &raw_mime, &etag)
+}
+
+pub(crate) fn sanitize_mime_header(raw_mime: &str) -> HeaderValue {
+    if raw_mime.is_empty() {
+        return HeaderValue::from_static("application/octet-stream");
+    }
+    HeaderValue::from_str(raw_mime)
+        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
+}
+
+pub(crate) fn build_raw_artwork_response(
+    raw_bytes: Vec<u8>,
+    raw_mime: &str,
+    etag: &str,
+) -> Response {
+    let content_type = sanitize_mime_header(raw_mime);
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, raw_mime)
+        .header(header::CONTENT_TYPE, content_type)
         .header(header::ETAG, etag)
         .header(header::CACHE_CONTROL, "public, max-age=3600")
         .body(Body::from(raw_bytes))
-        .unwrap()
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 pub async fn artwork_artist(
@@ -2162,7 +2139,7 @@ pub async fn artwork_artist(
 ) -> Response {
     let info = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let banner: Option<String> = conn
                 .query_row(
                     "SELECT banner_path FROM local_artists WHERE id = ?1",
@@ -2230,7 +2207,7 @@ pub async fn artwork_album(
 ) -> Response {
     let info = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let cover_path: Option<String> = conn
                 .query_row(
                     "SELECT cover_path FROM local_albums WHERE id = ?1",
@@ -2304,9 +2281,9 @@ pub async fn reveal_in_explorer(
     }
 
     let lib_root = st.cfg.read().unwrap().library_path.clone();
-    let resolved: Option<(String, bool)> = st
+    let resolved: Option<(String, Option<String>, bool)> = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             if let Some(tid) = body.track_id {
                 let p: Option<String> = conn
                     .query_row(
@@ -2315,7 +2292,7 @@ pub async fn reveal_in_explorer(
                         |r| r.get(0),
                     )
                     .ok();
-                return Ok(p.map(|s| (s, true)));
+                return Ok(p.map(|s| (s, None, true)));
             }
             if let Some(aid) = body.album_id {
                 let p: Option<String> = conn
@@ -2326,9 +2303,6 @@ pub async fn reveal_in_explorer(
                     )
                     .ok();
                 if let Some(fp) = p {
-                    if std::path::Path::new(&fp).exists() {
-                        return Ok(Some((fp, false)));
-                    }
                     let track_parent: Option<String> = conn
                         .query_row(
                             "SELECT file_path FROM local_tracks WHERE album_id = ?1 LIMIT 1",
@@ -2341,7 +2315,7 @@ pub async fn reveal_in_explorer(
                                 .parent()
                                 .map(|d| d.to_string_lossy().to_string())
                         });
-                    return Ok(track_parent.map(|d| (d, false)));
+                    return Ok(Some((fp, track_parent, false)));
                 }
                 return Ok(None);
             }
@@ -2349,87 +2323,130 @@ pub async fn reveal_in_explorer(
         })
         .await?;
 
-    let Some((target_raw, is_file)) = resolved else {
+    let Some((primary_raw, fallback_raw, is_file)) = resolved else {
         return Ok((StatusCode::NOT_FOUND, "Target album or track not found").into_response());
     };
 
-    let root_canon = std::fs::canonicalize(&lib_root).unwrap_or_else(|_| std::path::PathBuf::from(&lib_root));
-    let target_canon = std::fs::canonicalize(&target_raw).map_err(|e| ApiError(e.into()))?;
-    if !target_canon.starts_with(&root_canon) {
-        return Ok((StatusCode::FORBIDDEN, "Path is outside configured library").into_response());
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let mut cmd = std::process::Command::new("explorer.exe");
-        if is_file {
-            cmd.arg(format!("/select,{}", target_canon.to_string_lossy()));
-        } else {
-            cmd.arg(&target_canon);
-        }
-        let _ = cmd.spawn();
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let encoded_path = target_canon
-            .to_string_lossy()
-            .split('/')
-            .map(|seg| urlencoding::encode(seg).into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
-        let file_uri = format!("file://{}", encoded_path);
-        let method = if is_file {
-            "org.freedesktop.FileManager1.ShowItems"
-        } else {
-            "org.freedesktop.FileManager1.ShowFolders"
-        };
-        let dbus_ok = std::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--dest=org.freedesktop.FileManager1",
-                "--type=method_call",
-                "/org/freedesktop/FileManager1",
-                method,
-                &format!("array:string:{}", file_uri),
-                "string:",
-            ])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-
-        if !dbus_ok {
-            let fallback_dir = if is_file {
-                target_canon.parent().unwrap_or(&target_canon)
+    let reveal_outcome = tokio::task::spawn_blocking(
+        move || -> Result<String, (StatusCode, String)> {
+            let target_raw = if std::path::Path::new(&primary_raw).exists() {
+                primary_raw
+            } else if let Some(fb) = fallback_raw {
+                fb
             } else {
-                target_canon.as_path()
+                return Err((StatusCode::NOT_FOUND, "Target path not found on disk".to_string()));
             };
-            let _ = std::process::Command::new("xdg-open")
-                .arg(fallback_dir)
-                .spawn();
-        }
-    }
 
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("open");
-        if is_file {
-            cmd.arg("-R");
-        }
-        cmd.arg(&target_canon);
-        let _ = cmd.spawn();
-    }
+            let root_canon = std::fs::canonicalize(&lib_root)
+                .unwrap_or_else(|_| std::path::PathBuf::from(&lib_root));
+            let target_canon = std::fs::canonicalize(&target_raw)
+                .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
+            if !target_canon.starts_with(&root_canon) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "Path is outside configured library".to_string(),
+                ));
+            }
 
-    Ok(Json(serde_json::json!({ "ok": true, "path": target_canon.to_string_lossy() })).into_response())
+            #[cfg(target_os = "windows")]
+            let display_path = {
+                let raw = target_canon.to_string_lossy();
+                let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+                let mut cmd = std::process::Command::new("explorer.exe");
+                if is_file {
+                    cmd.arg(format!("/select,{}", clean));
+                } else {
+                    cmd.arg(&clean);
+                }
+                let _ = cmd.spawn();
+                clean
+            };
+
+            #[cfg(target_os = "linux")]
+            let display_path = {
+                let encoded_path = target_canon
+                    .to_string_lossy()
+                    .split('/')
+                    .map(|seg| urlencoding::encode(seg).into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let file_uri = format!("file://{}", encoded_path);
+                let method = if is_file {
+                    "org.freedesktop.FileManager1.ShowItems"
+                } else {
+                    "org.freedesktop.FileManager1.ShowFolders"
+                };
+                let dbus_ok = std::process::Command::new("dbus-send")
+                    .args([
+                        "--session",
+                        "--dest=org.freedesktop.FileManager1",
+                        "--type=method_call",
+                        "/org/freedesktop/FileManager1",
+                        method,
+                        &format!("array:string:{}", file_uri),
+                        "string:",
+                    ])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+
+                if !dbus_ok {
+                    let fallback_dir = if is_file {
+                        target_canon.parent().unwrap_or(&target_canon)
+                    } else {
+                        target_canon.as_path()
+                    };
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(fallback_dir)
+                        .spawn();
+                }
+                target_canon.to_string_lossy().to_string()
+            };
+
+            #[cfg(target_os = "macos")]
+            let display_path = {
+                let mut cmd = std::process::Command::new("open");
+                if is_file {
+                    cmd.arg("-R");
+                }
+                cmd.arg(&target_canon);
+                let _ = cmd.spawn();
+                target_canon.to_string_lossy().to_string()
+            };
+
+            Ok(display_path)
+        },
+    )
+    .await
+    .map_err(|e| ApiError(e.into()))?;
+
+    match reveal_outcome {
+        Ok(path) => Ok(Json(serde_json::json!({ "ok": true, "path": path })).into_response()),
+        Err((status, msg)) => Ok((status, msg).into_response()),
+    }
 }
 
 pub async fn fix_album_cover(
     State(st): State<AppState>,
     Path(id): Path<i64>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<Response, ApiError> {
+    let (server_port, lib_root) = {
+        let cfg = st.cfg.read().unwrap();
+        (cfg.server_port, cfg.library_path.clone())
+    };
+    if !is_direct_local_request(peer, &headers, server_port) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Fix album cover is only available on desktop" })),
+        )
+            .into_response());
+    }
+
     let row = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             conn.query_row(
                 "SELECT al.folder_path, al.title, ar.display_name, al.catalog_provider, al.catalog_id, al.cover_url
                  FROM local_albums al
@@ -2452,6 +2469,24 @@ pub async fn fix_album_cover(
         .await?;
 
     let (folder_path, title, artist_name, cat_provider, cat_id, existing_url) = row;
+    let folder_check = folder_path.clone();
+    let folder_canon = tokio::task::spawn_blocking(move || -> anyhow::Result<PathBuf> {
+        let root_canon = std::fs::canonicalize(&lib_root)?;
+        let dir_canon = std::fs::canonicalize(&folder_check)?;
+        if !dir_canon.starts_with(&root_canon) || !dir_canon.is_dir() {
+            anyhow::bail!("Album folder is outside configured library");
+        }
+        Ok(dir_canon)
+    })
+    .await
+    .map_err(|e| ApiError(e.into()))?;
+    let folder_canon = match folder_canon {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok((StatusCode::FORBIDDEN, e.to_string()).into_response());
+        }
+    };
+
     let mut resolved_url = existing_url.filter(|u| !u.trim().is_empty());
 
     if resolved_url.is_none() {
@@ -2479,18 +2514,9 @@ pub async fn fix_album_cover(
             .into_response());
     };
 
-    let bytes = reqwest::Client::new()
-        .get(&cover_url)
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
+    let (bytes, _mime) = crate::importer::tagger::fetch_validated_cover_bytes(&cover_url)
         .await
-        .map_err(|e| ApiError(e.into()))?
-        .error_for_status()
-        .map_err(|e| ApiError(e.into()))?
-        .bytes()
-        .await
-        .map_err(|e| ApiError(e.into()))?
-        .to_vec();
+        .map_err(ApiError)?;
 
     // Validate & normalize to a clean high-quality cover.jpg without touching audio or lyrics
     let jpeg_bytes = tokio::task::spawn_blocking(move || resize_image_bytes_to_jpeg(&bytes, 1400, 92))
@@ -2498,8 +2524,8 @@ pub async fn fix_album_cover(
         .map_err(|e| ApiError(e.into()))?
         .map_err(ApiError)?;
 
-    let cover_dest = std::path::PathBuf::from(&folder_path).join("cover.jpg");
-    let cover_tmp = std::path::PathBuf::from(&folder_path).join(".cover.jpg.tmp");
+    let cover_dest = folder_canon.join("cover.jpg");
+    let cover_tmp = folder_canon.join(".cover.jpg.tmp");
     tokio::fs::write(&cover_tmp, &jpeg_bytes)
         .await
         .map_err(|e| ApiError(e.into()))?;
@@ -2521,7 +2547,7 @@ pub async fn fix_album_cover(
         })
         .await?;
 
-    invalidate_album_thumb_cache(id);
+    let _ = tokio::task::spawn_blocking(move || invalidate_album_thumb_cache(id)).await;
 
     Ok(Json(serde_json::json!({
         "ok": true,
@@ -2539,7 +2565,12 @@ async fn extract_embedded_cover(track_path: &str) -> Option<(Vec<u8>, String)> {
         let pic = tag.pictures().first()?;
         let mime = pic
             .mime_type()
-            .map(|m| m.as_str().to_string())
+            .map(|m| {
+                sanitize_mime_header(m.as_str())
+                    .to_str()
+                    .unwrap_or("application/octet-stream")
+                    .to_string()
+            })
             .unwrap_or_else(|| "image/jpeg".to_string());
         Some((pic.data().to_vec(), mime))
     })
@@ -2578,7 +2609,7 @@ fn parse_byte_range(range_hdr: &str, total: u64) -> Option<Result<(u64, u64), ()
     Some(Ok((start, end)))
 }
 
-fn stream_file_body(file: tokio::fs::File, remaining: u64) -> Body {
+pub(crate) fn stream_file_body(file: tokio::fs::File, remaining: u64) -> Body {
     let stream = futures_util::stream::unfold((file, remaining), |(mut f, rem)| async move {
         if rem == 0 {
             return None;
@@ -2607,7 +2638,7 @@ pub async fn stream_local_track(
 ) -> Response {
     let path_opt: Option<String> = st
         .db
-        .run(move |conn| {
+        .run_read(move |conn| {
             let p = conn.query_row(
                 "SELECT file_path FROM local_tracks WHERE id = ?1",
                 params![track_id],
@@ -2678,6 +2709,25 @@ pub async fn stream_local_track(
 // Acoustic Duplicate Finder, Safe Consolidation, Undo & Batch Library Tools
 // ============================================================================
 
+struct DuplicateScanRunningGuard {
+    state: std::sync::Arc<crate::server::state::DuplicateScanState>,
+}
+
+impl Drop for DuplicateScanRunningGuard {
+    fn drop(&mut self) {
+        self.state.running.store(false, Ordering::SeqCst);
+        if let Ok(mut status) = self.state.status.write() {
+            if status.running {
+                status.running = false;
+                status.current_file = None;
+                if status.finished_at.is_none() {
+                    status.finished_at = Some(Utc::now().timestamp());
+                }
+            }
+        }
+    }
+}
+
 pub async fn start_duplicates_scan(
     State(st): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -2694,6 +2744,9 @@ pub async fn start_duplicates_scan(
             "status": status,
         })));
     }
+    let running_guard = DuplicateScanRunningGuard {
+        state: st.duplicate_scan.clone(),
+    };
 
     let initial = DuplicateScanStatus {
         running: true,
@@ -2704,10 +2757,11 @@ pub async fn start_duplicates_scan(
 
     let st_bg = st.clone();
     tokio::spawn(async move {
+        let _running_guard = running_guard;
         let scan_res: anyhow::Result<()> = async {
             let candidates = st_bg
                 .db
-                .run(|conn| load_tracks_with_cached_fingerprints(conn))
+                .run_read(|conn| load_tracks_with_cached_fingerprints(conn))
                 .await?;
             let total = candidates.len();
             {
@@ -2738,7 +2792,11 @@ pub async fn start_duplicates_scan(
                         }
                     }
                     cached_hits += 1;
-                } else if file_path.is_file() {
+                } else if tokio::fs::metadata(&file_path)
+                    .await
+                    .map(|m| m.is_file())
+                    .unwrap_or(false)
+                {
                     let path_clone = file_path.clone();
                     let decoded = tokio::task::spawn_blocking(move || {
                         compute_audio_file_fingerprint(&path_clone)
@@ -2818,7 +2876,6 @@ pub async fn start_duplicates_scan(
             status.running = false;
             status.finished_at = Some(Utc::now().timestamp());
             status.last_error = Some(e.to_string());
-            st_bg.duplicate_scan.running.store(false, Ordering::SeqCst);
         }
     });
 
@@ -2972,15 +3029,18 @@ async fn resolve_batch_target_tracks(
     track_ids: Vec<i64>,
     album_ids: Vec<i64>,
 ) -> anyhow::Result<Vec<(i64, i64, String, String, String, String, i64)>> {
-    db.run(move |conn| {
+    db.run_read(move |conn| {
         let mut id_set: HashSet<i64> = track_ids.into_iter().collect();
-        if !album_ids.is_empty() {
-            let ph = album_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        for chunk in album_ids.chunks(500) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let ph = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
             let sql = format!("SELECT id FROM local_tracks WHERE album_id IN ({})", ph);
             let mut stmt = conn.prepare(&sql)?;
-            let params_vals: Vec<rusqlite::types::Value> = album_ids
-                .into_iter()
-                .map(rusqlite::types::Value::Integer)
+            let params_vals: Vec<rusqlite::types::Value> = chunk
+                .iter()
+                .map(|&id| rusqlite::types::Value::Integer(id))
                 .collect();
             let rows = stmt.query_map(rusqlite::params_from_iter(params_vals), |r| {
                 r.get::<_, i64>(0)
@@ -2994,33 +3054,61 @@ async fn resolve_batch_target_tracks(
         }
         let mut sorted_ids: Vec<i64> = id_set.into_iter().collect();
         sorted_ids.sort_unstable();
-        let ph = sorted_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(
-            "SELECT t.id, t.album_id, t.file_path, t.title, ar.display_name, al.title, t.file_size
-             FROM local_tracks t
-             JOIN local_artists ar ON ar.id = t.artist_id
-             JOIN local_albums al ON al.id = t.album_id
-             WHERE t.id IN ({})
-             ORDER BY ar.display_name COLLATE NOCASE, al.title COLLATE NOCASE, COALESCE(t.disc_number, 1), COALESCE(t.track_number, 999)",
-            ph
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let params_vals: Vec<rusqlite::types::Value> = sorted_ids
+        struct BatchRow {
+            id: i64,
+            album_id: i64,
+            file_path: String,
+            title: String,
+            artist: String,
+            album: String,
+            file_size: i64,
+            disc: i64,
+            track: i64,
+        }
+        let mut results: Vec<BatchRow> = Vec::with_capacity(sorted_ids.len());
+        for chunk in sorted_ids.chunks(500) {
+            let ph = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT t.id, t.album_id, t.file_path, t.title, ar.display_name, al.title, t.file_size,
+                        COALESCE(t.disc_number, 1), COALESCE(t.track_number, 999)
+                 FROM local_tracks t
+                 JOIN local_artists ar ON ar.id = t.artist_id
+                 JOIN local_albums al ON al.id = t.album_id
+                 WHERE t.id IN ({})",
+                ph
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params_vals: Vec<rusqlite::types::Value> = chunk
+                .iter()
+                .map(|&id| rusqlite::types::Value::Integer(id))
+                .collect();
+            let rows = stmt.query_map(rusqlite::params_from_iter(params_vals), |r| {
+                Ok(BatchRow {
+                    id: r.get(0)?,
+                    album_id: r.get(1)?,
+                    file_path: r.get(2)?,
+                    title: r.get(3)?,
+                    artist: r.get(4)?,
+                    album: r.get(5)?,
+                    file_size: r.get(6)?,
+                    disc: r.get(7)?,
+                    track: r.get(8)?,
+                })
+            })?;
+            results.extend(rows.flatten());
+        }
+        results.sort_by(|a, b| {
+            a.artist
+                .to_ascii_lowercase()
+                .cmp(&b.artist.to_ascii_lowercase())
+                .then_with(|| a.album.to_ascii_lowercase().cmp(&b.album.to_ascii_lowercase()))
+                .then_with(|| a.disc.cmp(&b.disc))
+                .then_with(|| a.track.cmp(&b.track))
+        });
+        Ok(results
             .into_iter()
-            .map(rusqlite::types::Value::Integer)
-            .collect();
-        let rows = stmt.query_map(rusqlite::params_from_iter(params_vals), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?,
-            ))
-        })?;
-        Ok(rows.flatten().collect())
+            .map(|r| (r.id, r.album_id, r.file_path, r.title, r.artist, r.album, r.file_size))
+            .collect())
     })
     .await
 }
@@ -3357,10 +3445,11 @@ pub async fn batch_edit_tags(
         let genre_db = genre_clean.clone();
         st.db
             .run(move |conn| {
+                let tx = conn.transaction()?;
                 let now = Utc::now().timestamp();
                 let mut touched_albums: HashSet<i64> = HashSet::new();
                 for (tid, alb_id, new_mtime, new_size) in succeeded_updates {
-                    conn.execute(
+                    tx.execute(
                         "UPDATE local_tracks
                          SET mtime = ?1,
                              file_size = ?2,
@@ -3369,24 +3458,25 @@ pub async fn batch_edit_tags(
                          WHERE id = ?5",
                         params![new_mtime, new_size, genre_db, now, tid],
                     )?;
-                    let _ = sync_local_track_fts(conn, tid);
+                    let _ = sync_local_track_fts(&tx, tid);
                     touched_albums.insert(alb_id);
                 }
                 for alb_id in touched_albums {
                     if let Some(y) = year_clean {
-                        conn.execute(
+                        tx.execute(
                             "UPDATE local_albums SET release_year = ?1, updated_at = ?2 WHERE id = ?3",
                             params![y as i64, now, alb_id],
                         )?;
                     }
                     if let Some(ref aa) = aa_db {
-                        conn.execute(
+                        tx.execute(
                             "UPDATE local_albums SET album_artist = ?1, updated_at = ?2 WHERE id = ?3",
                             params![aa, now, alb_id],
                         )?;
                     }
-                    let _ = sync_local_album_fts(conn, alb_id);
+                    let _ = sync_local_album_fts(&tx, alb_id);
                 }
+                tx.commit()?;
                 Ok(())
             })
             .await?;
@@ -3802,5 +3892,73 @@ mod tests {
         assert_eq!(albums.len(), 1);
         assert_eq!(albums[0].avg_dr14, Some(11.0));
         assert_eq!(albums[0].avg_lufs, Some(-10.0));
+    }
+
+    #[tokio::test]
+    async fn search_local_tracks_handles_punctuation_and_fts5_operators_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("search_punct.db")).unwrap();
+        db.run(|conn| {
+            conn.execute(
+                "INSERT INTO local_artists (id, folder_name, display_name, updated_at)
+                 VALUES (1, 'AC-DC', 'AC/DC', 100),
+                        (2, 'Jay-Z', 'Jay-Z', 100),
+                        (3, 'Frank Ocean', 'Frank Ocean', 100)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_albums (id, artist_id, folder_path, title, owned_tracks, updated_at)
+                 VALUES (10, 1, '/tmp/acdc/bib', 'Back in Black', 1, 100),
+                        (20, 2, '/tmp/jayz/bp', 'The Blueprint', 1, 100),
+                        (30, 3, '/tmp/fo/co', 'Channel Orange (R&B)', 1, 100)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO local_tracks (id, album_id, artist_id, title, file_path, filename, file_size, codec, mtime, updated_at)
+                 VALUES (100, 10, 1, 'Back in Black (Remix)', '/tmp/acdc/bib/01.flac', '01.flac', 1000, 'flac', 100, 100),
+                        (200, 20, 2, 'Don''t You Know', '/tmp/jayz/bp/01.flac', '01.flac', 1000, 'flac', 100, 100),
+                        (300, 30, 3, 'Not Just Money OR Nothing', '/tmp/fo/co/01.flac', '01.flac', 1000, 'flac', 100, 100)",
+                [],
+            )?;
+            crate::db::local_search::rebuild_library_search_fts(conn)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        for q in ["AC/DC", "Jay-Z", "R&B", "Don't", "(Remix)", "OR", "AND", "NOT"] {
+            let q_owned = q.to_string();
+            let res = db
+                .run_read(move |conn| super::search_local_tracks_db(conn, &q_owned))
+                .await
+                .unwrap_or_else(|e| panic!("query {:?} must not error: {}", q, e));
+            if matches!(q, "AC/DC" | "Jay-Z" | "R&B" | "Don't" | "(Remix)") {
+                assert!(
+                    !res.is_empty(),
+                    "expected at least one track hit for punctuation query {:?}",
+                    q
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn artwork_response_sanitizes_malformed_and_non_ascii_mime_without_panicking() {
+        use axum::http::{HeaderValue, StatusCode};
+        for bad_mime in [
+            "image/jpeg\r\nX-Injected: evil",
+            "image/png\n",
+            "image/\0bad",
+            "imäge/жpeg",
+            "",
+        ] {
+            let hv = super::sanitize_mime_header(bad_mime);
+            assert_eq!(hv, HeaderValue::from_static("application/octet-stream"));
+            let resp = super::build_raw_artwork_response(vec![1, 2, 3], bad_mime, "\"etag1\"");
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let valid = super::sanitize_mime_header("image/png");
+        assert_eq!(valid, HeaderValue::from_static("image/png"));
     }
 }

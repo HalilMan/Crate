@@ -103,6 +103,115 @@ pub fn is_fingerprint_match(
         && cached_hash == Some(current.first_64kb_hash.as_str())
 }
 
+/// Bounded streaming reservoir holding at most `MAX_BLOCKS` (5) loudest 3.0s mono blocks
+/// plus a single bounded 2.0s mid-track window for codec-frame periodicity detection.
+/// Caps peak RAM to ~14 MB even on 60-minute 24-bit/192 kHz Hi-Res FLACs.
+#[derive(Debug)]
+pub struct MonoBlockReservoir {
+    block_len: usize,
+    max_blocks: usize,
+    /// Up to `max_blocks` loudest blocks as `(rms, samples)`
+    top_blocks: Vec<(f32, Vec<f32>)>,
+    /// Current accumulating 3.0s block
+    cur_block: Vec<f32>,
+    cur_sq_sum: f64,
+    /// Single bounded 2.0s mid-track buffer for `has_codec_frame_periodicity`
+    mid_start_frame: usize,
+    mid_target_len: usize,
+    mid_track_mono: Vec<f32>,
+    total_frames: usize,
+}
+
+impl MonoBlockReservoir {
+    pub fn new(sample_rate: u32, expected_n_frames: Option<u64>) -> Self {
+        let clamped_sr = sample_rate.clamp(8_000, 384_000) as usize;
+        let block_len = clamped_sr.saturating_mul(3).max(4096);
+        let mid_target_len = clamped_sr.saturating_mul(2);
+        let mid_start_frame = match expected_n_frames {
+            Some(n) if n > 0 => (n / 3) as usize,
+            _ => clamped_sr.saturating_mul(15),
+        };
+        Self {
+            block_len,
+            max_blocks: 5,
+            top_blocks: Vec::with_capacity(5),
+            cur_block: Vec::new(),
+            cur_sq_sum: 0.0,
+            mid_start_frame,
+            mid_target_len,
+            mid_track_mono: Vec::new(),
+            total_frames: 0,
+        }
+    }
+
+    #[inline]
+    pub fn push_sample(&mut self, mono: f32) {
+        let idx = self.total_frames;
+        self.total_frames = self.total_frames.saturating_add(1);
+
+        if idx >= self.mid_start_frame && self.mid_track_mono.len() < self.mid_target_len {
+            self.mid_track_mono.push(mono);
+        }
+
+        self.cur_block.push(mono);
+        self.cur_sq_sum += (mono as f64) * (mono as f64);
+
+        if self.cur_block.len() >= self.block_len {
+            self.flush_block();
+        }
+    }
+
+    fn flush_block(&mut self) {
+        if self.cur_block.is_empty() {
+            return;
+        }
+        let rms = (self.cur_sq_sum / (self.cur_block.len() as f64)).sqrt() as f32;
+        if self.top_blocks.len() < self.max_blocks {
+            let full = std::mem::take(&mut self.cur_block);
+            self.top_blocks.push((rms, full));
+        } else if let Some((min_idx, &(min_rms, _))) = self
+            .top_blocks
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1 .0.partial_cmp(&b.1 .0).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            if rms > min_rms {
+                // Swap buffers so we reuse the evicted Vec allocation without extra heap churn
+                let mut recycled = std::mem::take(&mut self.cur_block);
+                std::mem::swap(&mut self.top_blocks[min_idx].1, &mut recycled);
+                self.top_blocks[min_idx].0 = rms;
+                recycled.clear();
+                self.cur_block = recycled;
+            } else {
+                self.cur_block.clear();
+            }
+        } else {
+            self.cur_block.clear();
+        }
+        self.cur_sq_sum = 0.0;
+    }
+
+    /// Returns `(loudest_mono_blocks, mid_track_mono)` sorted descending by block RMS.
+    pub fn finalize(mut self) -> (Vec<Vec<f32>>, Vec<f32>) {
+        if !self.cur_block.is_empty() && (self.top_blocks.is_empty() || self.cur_block.len() >= 4096)
+        {
+            self.flush_block();
+        }
+        self.top_blocks
+            .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let blocks: Vec<Vec<f32>> = self.top_blocks.into_iter().map(|(_, b)| b).collect();
+        let mid = if self.mid_track_mono.len() >= 16_384 {
+            self.mid_track_mono
+        } else if let Some(loudest) = blocks.first() {
+            let take = loudest.len().min(self.mid_target_len);
+            loudest[..take].to_vec()
+        } else {
+            self.mid_track_mono
+        };
+        (blocks, mid)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DecodedAudio {
     pub codec: String,
@@ -110,8 +219,10 @@ pub struct DecodedAudio {
     #[allow(dead_code)]
     pub channels: usize,
     pub bit_depth: Option<u32>,
-    /// Mono-mixed samples normalized in [-1.0, 1.0] for FFT spectral analysis
-    pub mono_samples: Vec<f32>,
+    /// Bounded reservoir of up to 5 loudest 3.0s mono blocks in [-1.0, 1.0] for FFT spectral analysis
+    pub loudest_mono_blocks: Vec<Vec<f32>>,
+    /// Single bounded 2.0s mid-track mono buffer for codec-frame periodicity detection
+    pub mid_track_mono: Vec<f32>,
     /// Raw >=24-bit integer LSBs checked for zero-padding (stored as sample & 0xFF)
     pub lsb_zero_ratio: Option<f64>,
     /// Embedded FLAC STREAMINFO MD5 check (None if non-FLAC or MD5 all zeros)
@@ -221,6 +332,10 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
     };
 
     let file = File::open(path).with_context(|| format!("open audio file {:?}", path))?;
+    let file_size_mb = file
+        .metadata()
+        .map(|m| m.len() / (1024 * 1024))
+        .unwrap_or(0);
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
     let mut hint = Hint::new();
@@ -264,7 +379,8 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
         .context("create audio decoder")?;
 
     let mut md5_hasher = expected_flac_md5.map(|_| Md5::new());
-    let mut mono_samples: Vec<f32> = Vec::new();
+    let mut md5_scratch: Vec<u8> = Vec::new();
+    let mut mono_reservoir = MonoBlockReservoir::new(sample_rate, expected_n_frames);
     let mut non_silent_24: u64 = 0;
     let mut zero_lsb_24: u64 = 0;
     let mut decoded_frames: u64 = 0;
@@ -275,14 +391,15 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
     let mut decode_err: Option<(String, String)> = None; // (integrity_status, message)
 
     const MAX_RESETS: u32 = 16;
-    const DECODE_DEADLINE: Duration = Duration::from_secs(20);
+    let decode_deadline = Duration::from_secs(20).max(Duration::from_secs(file_size_mb / 4));
     let decode_started = Instant::now();
     let mut reset_count: u32 = 0;
 
     loop {
-        if decode_started.elapsed() > DECODE_DEADLINE {
+        if decode_started.elapsed() > decode_deadline {
             return Err(anyhow::anyhow!(
-                "DSP_DECODE_TIMEOUT: audio decode exceeded 20s deadline"
+                "DSP_DECODE_TIMEOUT: audio decode exceeded {}s deadline",
+                decode_deadline.as_secs()
             ));
         }
 
@@ -364,21 +481,23 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
             if let Some(hasher) = md5_hasher.as_mut() {
                 match bit_depth.unwrap_or(16) {
                     16 => {
-                        let mut bytes = Vec::with_capacity(ints.len() * 2);
+                        md5_scratch.clear();
+                        md5_scratch.reserve(ints.len() * 2);
                         for &s in ints {
                             let s16 = (s >> 16) as i16;
-                            bytes.extend_from_slice(&s16.to_le_bytes());
+                            md5_scratch.extend_from_slice(&s16.to_le_bytes());
                         }
-                        hasher.update(&bytes);
+                        hasher.update(&md5_scratch);
                     }
                     24 => {
-                        let mut bytes = Vec::with_capacity(ints.len() * 3);
+                        md5_scratch.clear();
+                        md5_scratch.reserve(ints.len() * 3);
                         for &s in ints {
                             let s24 = s >> 8;
                             let le = s24.to_le_bytes();
-                            bytes.extend_from_slice(&le[0..3]);
+                            md5_scratch.extend_from_slice(&le[0..3]);
                         }
-                        hasher.update(&bytes);
+                        hasher.update(&md5_scratch);
                     }
                     _ => {}
                 }
@@ -403,7 +522,7 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
 
         for frame in floats.chunks_exact(ch_count) {
             let sum: f32 = frame.iter().copied().sum();
-            mono_samples.push(sum / ch_count as f32);
+            mono_reservoir.push_sample(sum / ch_count as f32);
         }
     }
 
@@ -462,12 +581,15 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
         .unwrap_or_else(|| LoudnessAccumulator::new(channels, sample_rate))
         .finalize();
 
+    let (loudest_mono_blocks, mid_track_mono) = mono_reservoir.finalize();
+
     Ok(DecodedAudio {
         codec: detected_codec,
         sample_rate,
         channels,
         bit_depth,
-        mono_samples,
+        loudest_mono_blocks,
+        mid_track_mono,
         lsb_zero_ratio,
         md5_valid,
         integrity_status,
@@ -521,5 +643,50 @@ mod tests {
         let decoded = decode_and_verify_integrity(&spoofed_path).unwrap();
         assert_eq!(decoded.codec, "wav");
         assert_eq!(decoded.integrity_status, "ok");
+    }
+
+    #[test]
+    fn mono_block_reservoir_caps_allocation_to_top_five_loudest_blocks() {
+        // Simulate 12 consecutive 3.0s blocks at 8000 Hz (total 36s = 288,000 samples)
+        // with distinct amplitudes; reservoir must retain strictly top-5 loudest blocks
+        // and a bounded 2.0s mid-track buffer without keeping all 12 blocks in memory.
+        let sr = 8_000u32;
+        let block_len = (sr as usize) * 3;
+        let total_frames = (block_len * 12) as u64;
+        let mut reservoir = MonoBlockReservoir::new(sr, Some(total_frames));
+
+        let amps: [f32; 12] = [0.05, 0.90, 0.10, 0.70, 0.20, 0.95, 0.30, 0.85, 0.15, 0.60, 0.80, 0.25];
+        for &amp in &amps {
+            for _ in 0..block_len {
+                reservoir.push_sample(amp);
+            }
+        }
+
+        let (blocks, mid) = reservoir.finalize();
+        assert_eq!(blocks.len(), 5, "reservoir must strictly cap at 5 loudest 3.0s blocks");
+        let block_means: Vec<f64> = blocks
+            .iter()
+            .map(|b| {
+                assert_eq!(b.len(), block_len);
+                b.iter().map(|&x| x as f64).sum::<f64>() / b.len() as f64
+            })
+            .collect();
+
+        // Expected top-5 amplitudes in descending order: 0.95, 0.90, 0.85, 0.80, 0.70
+        let expected = [0.95_f64, 0.90, 0.85, 0.80, 0.70];
+        for (actual, exp) in block_means.iter().zip(expected.iter()) {
+            assert!(
+                (actual - exp).abs() < 1e-4,
+                "expected top block amplitude {}, got {}",
+                exp,
+                actual
+            );
+        }
+        assert!(
+            mid.len() <= (sr as usize) * 2,
+            "mid-track periodicity buffer must be capped at 2.0s, got {}",
+            mid.len()
+        );
+        assert_eq!(mid.len(), (sr as usize) * 2);
     }
 }
