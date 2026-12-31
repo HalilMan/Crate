@@ -814,7 +814,7 @@ export function ArtistDetailPage({
         return (
           <div
             key={rel.key}
-            style={{ borderRadius: 'var(--r-xl)' }}
+            style={{ borderRadius: 'var(--r-lg)' }}
             className="group flex min-w-0 flex-col overflow-hidden p-2 transition-colors hover:bg-[var(--pd-surface-2)]"
           >
             <button
@@ -831,14 +831,14 @@ export function ArtistDetailPage({
               className="pd-press min-w-0 cursor-pointer text-left"
             >
               <div
-                style={{ borderRadius: 'var(--r-md)' }}
+                style={{ borderRadius: 'var(--r-sm)' }}
                 className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
               >
                 <CoverImage
                   src={rel.coverPrimary}
                   fallbackSrc={rel.coverFallback}
                   alt={rel.title}
-                  radius="md"
+                  radius="sm"
                   className="pd-cover-zoom h-full w-full object-cover"
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
@@ -908,7 +908,7 @@ export function ArtistDetailPage({
   );
 
   const renderReleaseList = (items: UnifiedRelease[]) => (
-    <Card radius="xl" padding="none" className="overflow-hidden">
+    <Card padding="none" className="overflow-hidden">
       <div className="divide-y divide-[var(--pd-hairline)]">
         {items.map((rel) => {
           const cat = rel.catalogAlbum;
@@ -1007,7 +1007,7 @@ export function ArtistDetailPage({
   const renderReleases = (items: UnifiedRelease[], emptyTitle: string, emptyDesc: string) => {
     if (items.length === 0) {
       return (
-        <Card radius="xl" padding="lg">
+        <Card padding="lg">
           <EmptyState icon="album" title={emptyTitle} description={emptyDesc} />
         </Card>
       );
@@ -1027,7 +1027,7 @@ export function ArtistDetailPage({
           <div className={`grid gap-4 ${gridClass}`}>
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="space-y-2">
-                <Skeleton className="aspect-square w-full" radius="md" />
+                <Skeleton className="aspect-square w-full" radius="sm" />
                 <Skeleton className="h-3.5 w-3/4" radius="sm" />
                 <Skeleton className="h-3 w-1/2" radius="sm" />
               </div>
@@ -1255,7 +1255,7 @@ export function ArtistDetailPage({
           <div className={`grid gap-4 ${gridClass}`}>
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="space-y-2">
-                <Skeleton className="aspect-square w-full" radius="md" />
+                <Skeleton className="aspect-square w-full" radius="sm" />
                 <Skeleton className="h-3.5 w-3/4" radius="sm" />
                 <Skeleton className="h-3 w-1/2" radius="sm" />
               </div>
@@ -1273,7 +1273,7 @@ export function ArtistDetailPage({
                 <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Popular</h2>
               </div>
 
-              <Card radius="lg" padding="none" className="overflow-hidden">
+              <Card padding="none" className="overflow-hidden">
                 <div className="flex flex-col">
                   {visibleTopTracks.map((t, idx) => {
                     const queueItem = topTracksQueue[idx];
@@ -1508,7 +1508,7 @@ export function ArtistDetailPage({
           {latestRelease && (
             <section className="space-y-3">
               <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Latest Release</h2>
-              <Card radius="lg" padding="none" className="overflow-hidden">
+              <Card padding="none" className="overflow-hidden">
                 <div className="group flex items-center gap-4 p-3 transition-colors hover:bg-[var(--pd-surface-3)]/70">
                   <button
                     type="button"
@@ -1684,7 +1684,7 @@ export function ArtistDetailPage({
             topTracks.length === 0 &&
             inLibraryReleases.length === 0 &&
             notInLibraryReleases.length === 0 && (
-            <Card radius="xl" padding="lg">
+            <Card padding="lg">
               <EmptyState
                 icon="album"
                 title="No releases found"
@@ -1714,13 +1714,13 @@ export function ArtistDetailPage({
       {/* TAB 4: SONGS */}
       {tab === 'songs' &&
         (songsQuery.isLoading ? (
-          <Card radius="xl" padding="md" className="space-y-2.5">
+          <Card padding="md" className="space-y-2.5">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-12 w-full" radius="sm" />
             ))}
           </Card>
         ) : localSongs.length === 0 ? (
-          <Card radius="xl" padding="lg">
+          <Card padding="lg">
             <EmptyState
               icon="music_note"
               title="No local songs yet"
@@ -1728,7 +1728,7 @@ export function ArtistDetailPage({
             />
           </Card>
         ) : (
-          <Card radius="xl" padding="none" className="overflow-hidden">
+          <Card padding="none" className="overflow-hidden">
             <div className="divide-y divide-[var(--pd-hairline)]">
               {localSongs.map((t, idx) => {
                 const isLossy =
@@ -1873,7 +1873,7 @@ export function ArtistDetailPage({
               </span>
             </div>
             {artistLayout === 'list' ? (
-              <Card radius="xl" padding="md" className="space-y-2.5">
+              <Card padding="md" className="space-y-2.5">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <Skeleton key={i} className="h-12 w-full" radius="sm" />
                 ))}
@@ -1882,7 +1882,7 @@ export function ArtistDetailPage({
               <div className={`grid gap-4 ${gridClass}`}>
                 {Array.from({ length: 5 }).map((_, i) => (
                   <div key={i} className="space-y-2 p-2">
-                    <Skeleton className="aspect-square w-full" radius="md" />
+                    <Skeleton className="aspect-square w-full" radius="sm" />
                     <Skeleton className="h-3.5 w-3/4" radius="sm" />
                     <Skeleton className="h-3 w-1/2" radius="sm" />
                   </div>

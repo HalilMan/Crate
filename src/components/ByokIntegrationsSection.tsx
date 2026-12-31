@@ -239,7 +239,7 @@ function ByokProviderRow({ meta, status, reduceMotion, isFirst, isLast, onRefres
               <button
                 type="button"
                 onClick={() => void openExternalUrl(meta.docsUrl)}
-                className="pd-caption inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--pd-accent)] hover:underline"
+                className="pd-caption inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--pd-accent-ink-text)] hover:underline"
               >
                 <span>{meta.docsLabel}</span>
                 <Icon name="open_in_new" size={14} />
@@ -358,7 +358,7 @@ export function ByokIntegrationsSection() {
   return (
     <div className="space-y-5">
       {/* Noctis Companion Bridge Card */}
-      <Card radius="xl" padding="lg" className="space-y-4">
+      <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -423,7 +423,7 @@ export function ByokIntegrationsSection() {
       </Card>
 
       {/* BYOK Keychain Integrations */}
-      <Card radius="xl" padding="lg" className="space-y-4">
+      <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">

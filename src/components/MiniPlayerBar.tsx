@@ -662,7 +662,7 @@ export function OutputDeviceSwitcher({
               '--pd-pop-dy': popoverDirection === 'up' ? '4px' : '-4px',
             } as CSSProperties
           }
-          className={`pd-glass pd-pop-in absolute ${posClass} ${alignClass} z-50 w-56 p-2`}
+          className={`pd-glass-strong pd-pop-in absolute ${posClass} ${alignClass} z-50 w-56 p-2`}
         >
           <p className="pd-micro px-2.5 pt-1 pb-1.5 text-[var(--pd-ink-3)]">
             Output Device
@@ -790,6 +790,7 @@ export function MiniPlayerBar({
     lastSentMs: number;
   } | null>(null);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
   const lastTrackRef = useRef<PlayerTrack | null>(null);
   const swipeTouchRef = useRef<{
     startX: number;
@@ -1277,6 +1278,25 @@ export function MiniPlayerBar({
     applyPlayableSrc(resolved);
   }, [localCurrent, localPlaying, setPlaying]);
 
+  // Close narrow-width volume popover on outside click or Escape
+  useEffect(() => {
+    if (!volumePopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (volumeZoneRef.current && !volumeZoneRef.current.contains(e.target as Node)) {
+        setVolumePopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setVolumePopoverOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [volumePopoverOpen]);
+
   // Wheel-scrollable volume zone (±5% steps anywhere over Mute + Slider)
   useEffect(() => {
     const el = volumeZoneRef.current;
@@ -1617,7 +1637,7 @@ export function MiniPlayerBar({
             opacity:
               swipeOffset.y > 0 ? Math.max(0.35, 1 - swipeOffset.y / 110) : undefined,
             boxShadow: incognitoListening
-              ? 'inset 0 0 0 1px rgba(148, 163, 184, 0.36), var(--pd-glass-shadow)'
+              ? 'inset 0 0 0 1px color-mix(in srgb, var(--pd-ink-2) 36%, transparent), var(--pd-glass-shadow)'
               : undefined,
             transition: swiping
               ? 'none'
@@ -1667,8 +1687,8 @@ export function MiniPlayerBar({
                     data-pd-tooltip="Incognito Listening active"
                     style={{
                       borderRadius: 'var(--r-pill)',
-                      backgroundColor: 'rgba(148, 163, 184, 0.18)',
-                      color: '#94a3b8',
+                      backgroundColor: 'color-mix(in srgb, var(--pd-ink-2) 16%, transparent)',
+                      color: 'var(--pd-ink-2)',
                     }}
                     className="pd-incognito-pulse inline-flex h-5 w-5 shrink-0 items-center justify-center"
                   >
@@ -2021,9 +2041,9 @@ export function MiniPlayerBar({
             data-pd-tooltip="Incognito Listening active"
             style={{
               borderRadius: 'var(--r-pill)',
-              backgroundColor: 'rgba(148, 163, 184, 0.18)',
-              border: '1px solid rgba(148, 163, 184, 0.32)',
-              color: '#94a3b8',
+              backgroundColor: 'color-mix(in srgb, var(--pd-ink-2) 16%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--pd-ink-2) 32%, transparent)',
+              color: 'var(--pd-ink-2)',
             }}
             className="pd-incognito-pulse inline-flex h-7 w-7 shrink-0 items-center justify-center"
           >
@@ -2044,7 +2064,7 @@ export function MiniPlayerBar({
             height: '38px',
             borderRadius: 'var(--r-pill)',
           }}
-          className={`pd-volume-pill flex shrink-0 items-center gap-1.5 pl-1 pr-1 lg:pr-3 transition-colors ${
+          className={`pd-volume-pill relative flex shrink-0 items-center gap-1.5 pl-1 pr-1 lg:pr-3 transition-colors ${
             isRemoteControl ? 'opacity-40 cursor-not-allowed' : ''
           }`}
         >
@@ -2052,9 +2072,16 @@ export function MiniPlayerBar({
             type="button"
             disabled={isRemoteControl}
             aria-label={isRemoteControl ? 'Volume controlled on Phone' : muted ? 'Unmute' : 'Mute'}
+            aria-expanded={volumePopoverOpen || undefined}
             data-pd-tooltip={isRemoteControl ? 'Volume is controlled on Phone' : muted ? 'Unmute' : 'Mute'}
-            onClick={toggleMute}
-            className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
+            onClick={() => {
+              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                setVolumePopoverOpen((v) => !v);
+              } else {
+                toggleMute();
+              }
+            }}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--pd-ink-2)] transition-colors ${
               isRemoteControl
                 ? 'cursor-not-allowed'
                 : 'pd-press hover:text-[var(--pd-ink-1)] cursor-pointer'
@@ -2072,6 +2099,35 @@ export function MiniPlayerBar({
             onChange={(v) => setVolume(v / 100)}
             className="hidden w-20 lg:block"
           />
+          {volumePopoverOpen && !isRemoteControl && (
+            <div
+              role="dialog"
+              aria-label="Volume controls"
+              style={{ borderRadius: 'var(--r-pill)' }}
+              className="pd-glass-strong pd-pop-in absolute right-0 bottom-[calc(100%+12px)] z-50 flex items-center gap-2 px-3 py-2 lg:hidden"
+            >
+              <button
+                type="button"
+                aria-label={muted ? 'Unmute' : 'Mute'}
+                onClick={toggleMute}
+                className="pd-press inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-2)] hover:text-[var(--pd-ink-1)]"
+              >
+                <Icon name={volumeIconName} size={18} />
+              </button>
+              <Slider
+                aria-label="Volume"
+                min={0}
+                max={100}
+                step={1}
+                value={volPct}
+                onChange={(v) => setVolume(v / 100)}
+                className="w-28"
+              />
+              <span className="pd-micro pd-tabular w-8 text-right text-[var(--pd-ink-2)]">
+                {volPct}%
+              </span>
+            </div>
+          )}
         </div>
       </div>
       </div>

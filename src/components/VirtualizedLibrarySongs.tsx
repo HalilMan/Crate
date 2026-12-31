@@ -109,7 +109,7 @@ function MobileVirtualSongRow({
         transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className="flex min-h-[60px] select-none items-center gap-3 rounded-[12px] px-2"
+      className="flex min-h-[60px] select-none items-center gap-3 rounded-[8px] px-2"
     >
       <button
         type="button"
@@ -361,7 +361,7 @@ export function VirtualizedLibrarySongs({
 
   if (isLoading && tracks.length === 0) {
     return (
-      <Card radius="xl" padding="none" className="overflow-hidden p-3 space-y-2">
+      <Card padding="none" className="overflow-hidden p-3 space-y-2">
         {Array.from({ length: 10 }).map((_, idx) => (
           <div key={idx} className="flex items-center gap-3 px-2 py-1.5">
             <Skeleton className="h-10 w-10 shrink-0" radius="sm" />
@@ -647,7 +647,7 @@ export function VirtualizedLibrarySongs({
           </div>
         )
       ) : (
-        <Card radius="xl" padding="none" className="overflow-hidden">
+        <Card padding="none" className="overflow-hidden">
           {useParentScroll ? (
             innerList
           ) : (

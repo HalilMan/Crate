@@ -629,9 +629,15 @@ export function applyPrefsToRoot(prefs: PersistedUiPrefs) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const pdTheme: PdThemeMode = prefs.theme === 'linen' ? 'light' : 'dark';
+  const isLight = pdTheme === 'light';
   root.style.zoom = '';
   root.dataset.theme = prefs.theme;
   root.dataset.pdTheme = pdTheme;
+  root.classList.toggle('dark', !isLight);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', isLight ? '#eae7e1' : '#09090b');
+  }
   root.dataset.density = prefs.uiDensity;
   delete root.dataset.pdDisplayFont;
   delete root.dataset.pdUiFont;

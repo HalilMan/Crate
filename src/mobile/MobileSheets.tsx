@@ -35,9 +35,11 @@ import {
   Button,
   Card,
   CoverImage,
+  EmptyState,
   Icon,
   Input,
   SearchInput,
+  Skeleton,
   Segmented,
   Slider,
   ToggleRow,
@@ -126,7 +128,7 @@ export function MobileActionSheet({
                 onClose();
                 act.onSelect();
               }}
-              style={{ borderRadius: 'var(--r-md)' }}
+              style={{ borderRadius: 'var(--r-sm)' }}
               className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-ink-1)] transition-colors active:bg-[var(--pd-surface-3)] disabled:opacity-45"
             >
               <Icon name={act.icon} size={22} className="text-[var(--pd-ink-2)]" />
@@ -150,7 +152,7 @@ export function MobileActionSheet({
                   onClose();
                   act.onSelect();
                 }}
-                style={{ borderRadius: 'var(--r-md)' }}
+                style={{ borderRadius: 'var(--r-sm)' }}
                 className="pd-press flex min-h-[48px] w-full items-center gap-3.5 px-3 text-left text-[var(--pd-err)] transition-colors active:bg-[var(--pd-surface-3)] disabled:opacity-45"
               >
                 <Icon name={act.icon} size={22} className="text-[var(--pd-err)]" />
@@ -186,6 +188,7 @@ export function MobilePickSourceSheet({
 
 function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => void }) {
   const qc = useQueryClient();
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const defaultQ = sanitizeSoulseekQuery(
     job.target_artist.toLowerCase() === 'soulseek direct'
       ? job.target_track
@@ -195,7 +198,7 @@ function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => voi
   const [activeQuery, setActiveQuery] = useState('');
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  const { data, isFetching } = useQuery({
+  const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['download-candidates', job.id, activeQuery, refreshNonce],
     queryFn: () =>
       api.getJobCandidates(job.id, {
@@ -244,10 +247,28 @@ function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => voi
         </Button>
       </form>
 
-      {isFetching ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-[var(--pd-ink-2)]">
-          <Icon name="progress_activity" size={20} className="animate-spin text-[var(--pd-accent)]" />
-          <span className="pd-body-sm">Searching Soulseek peers…</span>
+      {isError ? (
+        <EmptyState
+          icon="error_outline"
+          title="Could not load sources"
+          description={(error as Error)?.message || 'The Soulseek source lookup failed.'}
+          action={
+            <Button
+              size="lg"
+              variant="secondary"
+              icon="refresh"
+              loading={isFetching}
+              onClick={() => void refetch()}
+            >
+              Retry
+            </Button>
+          }
+        />
+      ) : isFetching ? (
+        <div className="space-y-2 py-1">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-[58px] w-full" radius="lg" />
+          ))}
         </div>
       ) : candidates.length === 0 ? (
         <p className="pd-body-sm py-6 text-center text-[var(--pd-ink-2)]">
@@ -255,36 +276,62 @@ function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => voi
         </p>
       ) : (
         <div className="space-y-2">
-          {candidates.map((c, idx) => (
-            <Card
-              key={`${c.username}-${c.filename}-${idx}`}
-              surface="surface-1"
-              padding="sm"
-              interactive
-              onClick={() => {
-                if (selectMut.isPending) return;
-                hapticMedium();
-                selectMut.mutate(c);
-              }}
-              className="flex min-h-[52px] w-full items-center justify-between gap-3 text-left"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                  {c.filename.split(/[/\\]/).pop()}
-                </p>
-                <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                  {c.username} · {c.codec.toUpperCase()}
-                  {c.bit_depth ? ` ${c.bit_depth}b` : ''}
-                  {c.sample_rate ? `/${Math.round(c.sample_rate / 1000)}k` : ''} ·{' '}
-                  {c.has_free_slot ? 'Open' : `Q${c.queue_length}`} ·{' '}
-                  {c.upload_speed_bps >= 1048576
-                    ? `${(c.upload_speed_bps / 1048576).toFixed(1)} MB/s`
-                    : `${Math.round(c.upload_speed_bps / 1024)} KB/s`}
-                </p>
-              </div>
-              <Badge tone="accent">Pick</Badge>
-            </Card>
-          ))}
+          {candidates.map((c, idx) => {
+            const isLossless = !c.is_lossy;
+            return (
+              <Card
+                key={`${c.username}-${c.filename}-${idx}`}
+                surface="surface-1"
+                padding="sm"
+                interactive
+                onClick={() => {
+                  if (selectMut.isPending) return;
+                  hapticMedium();
+                  selectMut.mutate(c);
+                }}
+                className="flex min-h-[52px] w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
+                    {c.filename.split(/[/\\]/).pop()}
+                  </p>
+                  {studioTelemetry ? (
+                    <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                      {c.username} · {c.codec.toUpperCase()}
+                      {c.bit_depth ? ` ${c.bit_depth}b` : ''}
+                      {c.sample_rate ? `/${Math.round(c.sample_rate / 1000)}k` : ''} ·{' '}
+                      <span
+                        style={{
+                          color: c.has_free_slot ? 'var(--pd-ok-ink)' : 'var(--pd-warn-ink)',
+                        }}
+                      >
+                        {c.has_free_slot ? 'Open' : `Q${c.queue_length}`}
+                      </span>{' '}
+                      ·{' '}
+                      {c.upload_speed_bps >= 1048576
+                        ? `${(c.upload_speed_bps / 1048576).toFixed(1)} MB/s`
+                        : `${Math.round(c.upload_speed_bps / 1024)} KB/s`}
+                    </p>
+                  ) : (
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <Badge tone={isLossless ? 'ok' : 'neutral'}>
+                        {isLossless ? 'Lossless' : 'Lossy'}
+                      </Badge>
+                      <span
+                        className="pd-caption"
+                        style={{
+                          color: c.has_free_slot ? 'var(--pd-ok-ink)' : 'var(--pd-warn-ink)',
+                        }}
+                      >
+                        {c.has_free_slot ? 'Open slot' : 'Queued'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <Badge tone="accent">Pick</Badge>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>
@@ -893,7 +940,7 @@ export function MobileSettingsPage({
 
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" radius="xl" padding="none" className="overflow-hidden">
+        <Card surface="surface-1" padding="none" className="overflow-hidden">
           <div className="divide-y divide-[var(--pd-hairline)]">
             {indexItems.map((item) => (
               <button
@@ -905,7 +952,7 @@ export function MobileSettingsPage({
                 <div className="flex min-w-0 flex-1 items-center gap-3.5">
                   <span
                     style={{
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       backgroundColor: item.iconColor
                         ? `color-mix(in srgb, ${item.iconColor} 14%, transparent)`
                         : 'var(--pd-surface-2)',
@@ -939,10 +986,10 @@ export function MobileSettingsPage({
   if (section === 'connection') {
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
+        <Card surface="surface-1" padding="md" className="space-y-3.5">
           <div
             style={{
-              borderRadius: 'var(--r-md)',
+              borderRadius: 'var(--r-sm)',
               backgroundColor: `color-mix(in srgb, ${statusToneColor} 12%, transparent)`,
               border: `1px solid color-mix(in srgb, ${statusToneColor} 26%, transparent)`,
             }}
@@ -979,7 +1026,7 @@ export function MobileSettingsPage({
                 paddingLeft: '14px',
                 paddingRight: '14px',
                 borderRadius: 'var(--r-pill)',
-                backgroundColor: `color-mix(in srgb, ${statusToneColor} 18%, rgba(255, 255, 255, 0.08))`,
+                backgroundColor: `color-mix(in srgb, ${statusToneColor} 16%, var(--pd-surface-2))`,
                 border: `1px solid color-mix(in srgb, ${statusToneColor} 32%, transparent)`,
                 color: 'var(--pd-ink-1)',
               }}
@@ -1026,7 +1073,7 @@ export function MobileSettingsPage({
           </div>
         </Card>
 
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+        <Card surface="surface-1" padding="md" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Desktop Controls</p>
             {!isOnline && <span className="pd-caption text-[var(--pd-ink-3)]">PC offline</span>}
@@ -1065,7 +1112,7 @@ export function MobileSettingsPage({
           </div>
         </Card>
 
-        <Card surface="surface-1" radius="xl" padding="md">
+        <Card surface="surface-1" padding="md">
           <div className="pd-body-sm pd-tabular flex min-h-[32px] items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-medium text-[var(--pd-ink-1)]">Offline Queue</p>
@@ -1084,7 +1131,7 @@ export function MobileSettingsPage({
           </div>
         </Card>
 
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+        <Card surface="surface-1" padding="md" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
@@ -1128,7 +1175,7 @@ export function MobileSettingsPage({
 
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-5">
+        <Card surface="surface-1" padding="md" className="space-y-5">
           <div className="space-y-3">
             <span className="pd-body-sm block font-semibold text-[var(--pd-ink-1)]">Theme</span>
             <div className="grid grid-cols-2 gap-2.5">
@@ -1142,7 +1189,7 @@ export function MobileSettingsPage({
                     aria-pressed={active}
                     onClick={() => setTheme(t.id)}
                     style={{
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       border: active
                         ? '1px solid var(--pd-accent)'
                         : '1px solid var(--pd-hairline)',
@@ -1152,7 +1199,7 @@ export function MobileSettingsPage({
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <span
-                        className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-black/20"
+                        className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-[var(--pd-hairline-strong)]"
                         style={{ backgroundColor: t.canvas }}
                       />
                       <span className="pd-body-sm whitespace-nowrap font-medium text-[var(--pd-ink-1)]">
@@ -1250,8 +1297,8 @@ export function MobileSettingsPage({
                     <span
                       style={{
                         boxShadow: selected
-                          ? '0 0 0 2px var(--pd-surface-1), 0 0 0 4px var(--pd-accent), 0 8px 18px rgba(0, 0, 0, 0.32)'
-                          : '0 2px 8px rgba(0, 0, 0, 0.22)',
+                          ? '0 0 0 2px var(--pd-surface-1), 0 0 0 4px var(--pd-accent), var(--pd-shadow-sm)'
+                          : 'var(--pd-shadow-sm)',
                       }}
                       className={`relative block h-[52px] w-[52px] shrink-0 overflow-hidden rounded-[22%] transition-transform ${
                         selected ? 'scale-[1.03]' : 'opacity-85 hover:opacity-100'
@@ -1298,7 +1345,7 @@ export function MobileSettingsPage({
         </Card>
 
         {/* Live Preview & Font Scale */}
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
+        <Card surface="surface-1" padding="md" className="space-y-4">
           <div>
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
               Preview &amp; Font Scale
@@ -1351,7 +1398,7 @@ export function MobileSettingsPage({
         </Card>
 
         {/* Mobile Bandwidth & Notifications */}
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-4">
+        <Card surface="surface-1" padding="md" className="space-y-4">
           <div className="space-y-2.5">
             <div>
               <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Live Covers</p>
@@ -1393,7 +1440,7 @@ export function MobileSettingsPage({
           </div>
         </Card>
 
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
+        <Card surface="surface-1" padding="md" className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">Live Media</p>
@@ -1520,7 +1567,7 @@ export function MobileSettingsPage({
 
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-5">
+        <Card surface="surface-1" padding="md" className="space-y-5">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
@@ -1587,11 +1634,10 @@ export function MobileSettingsPage({
       <div className="space-y-4 pb-6">
         <Card
           surface="surface-1"
-          radius="xl"
           padding="md"
           style={
             incognitoListening
-              ? { boxShadow: 'inset 0 0 0 1px rgba(148, 163, 184, 0.36)' }
+              ? { boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--pd-ink-2) 34%, transparent)' }
               : undefined
           }
           className="space-y-1"
@@ -1615,7 +1661,7 @@ export function MobileSettingsPage({
           />
         </Card>
 
-        <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+        <Card surface="surface-1" padding="md" className="space-y-3">
           <div>
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
               Mastering &amp; DSP {isOnline ? '' : '(PC offline)'}
@@ -1688,7 +1734,7 @@ export function MobileSettingsPage({
   // ── 5. ABOUT & UPDATES ──
   return (
     <div className="space-y-4 pb-6">
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3.5">
+      <Card surface="surface-1" padding="md" className="space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">
@@ -1768,7 +1814,7 @@ export function MobileSettingsPage({
         </div>
       </Card>
 
-      <Card surface="surface-1" radius="xl" padding="md" className="space-y-3">
+      <Card surface="surface-1" padding="md" className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <h2 className="pd-body-sm font-semibold text-[var(--pd-ink-1)]">What&apos;s New</h2>

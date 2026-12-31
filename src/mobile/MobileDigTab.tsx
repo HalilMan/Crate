@@ -319,7 +319,7 @@ function MobilePlaylistImportSheet({
         </form>
 
         {importMut.isError && (
-          <Card radius="lg" padding="sm" surface="surface-1">
+          <Card padding="sm" surface="surface-1">
             <p className="selectable pd-body-sm text-[var(--pd-err)]">
               {(importMut.error as Error).message}
             </p>
@@ -328,7 +328,7 @@ function MobilePlaylistImportSheet({
 
         {result && (
           <div className="space-y-3">
-            <Card radius="lg" padding="md" surface="surface-1" className="space-y-3">
+            <Card padding="md" surface="surface-1" className="space-y-3">
               <div className="flex items-center gap-3">
                 <CoverImage
                   src={result.cover_url}
@@ -1508,7 +1508,6 @@ export function MobileDigTab({
 
           {data.url_intent && (
             <Card
-              radius="lg"
               padding="md"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--pd-accent) 10%, var(--pd-surface-2))',
@@ -1562,7 +1561,6 @@ export function MobileDigTab({
 
           {rankedCatalog?.typoNotice && (
             <Card
-              radius="lg"
               padding="sm"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--pd-warn) 10%, var(--pd-surface-2))',

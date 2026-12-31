@@ -96,6 +96,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         ...style,
       }}
       className={`pd-press inline-flex shrink-0 items-center justify-center gap-2 border border-transparent font-medium whitespace-nowrap transition-[background-color,border-color,color,filter,transform] ${
+        variant === 'primary' ? 'pd-btn-primary' : ''
+      } ${
         variant === 'ghost' ? 'bg-transparent text-[var(--pd-ink-2)]' : ''
       } ${
         variant === 'secondary' ? 'pd-btn-secondary' : ''

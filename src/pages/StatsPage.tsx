@@ -1521,7 +1521,7 @@ export function StatsPage({
                     <div>
                       <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Canonical Genres</h2>
                       <p className="pd-caption text-[var(--pd-ink-3)]">
-                        Unified via your GenreAlias rules
+                        Unified via your genre alias rules
                       </p>
                     </div>
                     <Button

@@ -63,7 +63,7 @@ export function KeyboardShortcutsModal() {
         </Button>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-5 pb-4">
         {SHORTCUT_GROUPS.map((group) => (
           <div key={group.title} className="space-y-2">
             <div className="flex items-center gap-2 px-1">

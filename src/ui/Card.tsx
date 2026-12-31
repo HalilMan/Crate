@@ -2,7 +2,6 @@ import type { HTMLAttributes, ReactNode } from 'react';
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   surface?: 'surface-1' | 'surface-2';
-  radius?: 'lg' | 'xl';
   padding?: 'none' | 'sm' | 'md' | 'lg';
   interactive?: boolean;
   children: ReactNode;
@@ -17,7 +16,6 @@ const PAD_CLASS = {
 
 export function Card({
   surface = 'surface-2',
-  radius = 'lg',
   padding = 'md',
   interactive = false,
   className = '',

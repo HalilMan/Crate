@@ -443,7 +443,7 @@ export function MobileStudioTab({
         />
 
         {!isOnline ? (
-          <Card radius="lg" padding="lg" className="pd-body-sm text-center text-[var(--pd-ink-2)]">
+          <Card padding="lg" className="pd-body-sm text-center text-[var(--pd-ink-2)]">
             Studio tools (Mastering &amp; Wanted) require your PC online.
           </Card>
         ) : sub === 'lab' ? (

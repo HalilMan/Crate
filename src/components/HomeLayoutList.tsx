@@ -130,13 +130,13 @@ export function HomeLayoutList<T extends string = HomeSectionId>({
                   ? {
                       transform: `translateY(${dragOffsetY}px) scale(1.01)`,
                       backgroundColor: 'var(--pd-surface-2)',
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       boxShadow: '0 8px 24px rgba(0, 0, 0, 0.28)',
                       position: 'relative',
                       zIndex: 20,
                     }
                   : {
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       backgroundColor: isHovered
                         ? 'color-mix(in srgb, var(--pd-surface-3) 55%, transparent)'
                         : undefined,

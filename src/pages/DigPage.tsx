@@ -1126,7 +1126,7 @@ export function DigPage({
           className={`grid ${proFiltersOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
         >
           <div className="overflow-hidden">
-            <Card radius="xl" padding="md" className="space-y-3">
+            <Card padding="md" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Icon name="tune" size={18} style={{ color: 'var(--pd-accent)' }} />
@@ -1216,7 +1216,6 @@ export function DigPage({
         <>
           {catalogError && (
             <Card
-              radius="lg"
               padding="md"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--pd-err) 12%, var(--pd-surface-2))',
@@ -1233,7 +1232,7 @@ export function DigPage({
               <div className={`grid gap-4 ${gridClass}`}>
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="space-y-2">
-                    <Skeleton className="aspect-square w-full" radius="md" />
+                    <Skeleton className="aspect-square w-full" radius="sm" />
                     <Skeleton className="h-3.5 w-3/4" radius="sm" />
                     <Skeleton className="h-3 w-1/2" radius="sm" />
                   </div>
@@ -1374,7 +1373,7 @@ export function DigPage({
                             ? onOpenLocalArtist(ar.id)
                             : runQuery(ar.display_name, 'catalog')
                         }
-                        style={{ borderRadius: 'var(--r-xl)' }}
+                        style={{ borderRadius: 'var(--r-lg)' }}
                         className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)] cursor-pointer"
                       >
                         <div className="aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
@@ -1424,17 +1423,17 @@ export function DigPage({
                             ? onOpenLocalAlbum(alb.id)
                             : runQuery(`${alb.artist_name} ${alb.title}`, 'catalog')
                         }
-                        style={{ borderRadius: 'var(--r-xl)' }}
+                        style={{ borderRadius: 'var(--r-lg)' }}
                         className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)] cursor-pointer"
                       >
                         <div
-                          style={{ borderRadius: 'var(--r-md)' }}
+                          style={{ borderRadius: 'var(--r-sm)' }}
                           className="aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                         >
                           <CoverImage
                             src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                             alt={alb.title}
-                            radius="md"
+                            radius="sm"
                             className="pd-cover-zoom h-full w-full object-cover"
                           />
                         </div>
@@ -1501,7 +1500,6 @@ export function DigPage({
                 !catalogData.url_intent &&
                 !isDirectSearchUrl(input) && (
                 <Card
-                  radius="lg"
                   padding="sm"
                   style={{
                     backgroundColor: 'color-mix(in srgb, var(--pd-warn) 10%, var(--pd-surface-2))',
@@ -1783,7 +1781,6 @@ export function DigPage({
                           )}
                         </div>
                         <Card
-                          radius="lg"
                           padding="none"
                           data-search-songs-card="true"
                           className="flex h-full flex-1 flex-col justify-between overflow-hidden"
@@ -2224,7 +2221,7 @@ export function DigPage({
               {catalogSection === 'tracks' && filteredCatalogTracks.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
-                  <Card radius="lg" padding="none" className="overflow-hidden py-1">
+                  <Card padding="none" className="overflow-hidden py-1">
                     {filteredCatalogTracks.map((tr: CatalogTrackResult, idx: number) => {
                       const job = findJobForTrack(jobs, {
                         catalogTrackId: tr.id,
@@ -2466,19 +2463,42 @@ export function DigPage({
       {/* Raw Manual Soulseek Peers Mode */}
       {sourceMode === 'peers' && (
         <>
-          {peerSearchMut.error && (
-            <Card
-              radius="lg"
-              padding="md"
-              style={{
-                backgroundColor: 'color-mix(in srgb, var(--pd-err) 12%, var(--pd-surface-2))',
-                color: 'var(--pd-err)',
-              }}
-              className="pd-body-sm"
-            >
-              {(peerSearchMut.error as Error).message}
-            </Card>
-          )}
+          {peerSearchMut.error && (() => {
+            const raw = (peerSearchMut.error as Error)?.message || '';
+            let friendly = 'Could not reach the Soulseek peer network. Check your connection and try again.';
+            if (raw && !raw.trim().startsWith('{') && !/unmocked|not found|404/i.test(raw)) {
+              friendly = raw;
+            } else if (/404|unmocked|unavailable|503/i.test(raw)) {
+              friendly = 'Soulseek peer search is temporarily unavailable. Please try again in a moment.';
+            }
+            return (
+              <Card
+                padding="md"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--pd-err) 12%, var(--pd-surface-2))',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Icon name="error_outline" size={18} className="shrink-0 text-[var(--pd-err)]" />
+                    <p className="pd-body-sm text-[var(--pd-ink-1)]">{friendly}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh"
+                    loading={peerSearchMut.isPending}
+                    onClick={() => {
+                      const q = input.trim();
+                      if (q) peerSearchMut.mutate(q);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              </Card>
+            );
+          })()}
 
           {!peerResult && !peerSearchMut.isPending && (
             <EmptyState
@@ -2530,7 +2550,7 @@ export function DigPage({
                   }
                 />
               ) : (
-                <Card radius="lg" padding="none" className="overflow-hidden py-1">
+                <Card padding="none" className="overflow-hidden py-1">
                   {filteredCandidates.slice(0, peerVisibleCount).map((c, idx) => {
                       const base = c.filename.split(/[\\/]/).pop() ?? c.filename;
                       const cleanName = base.replace(/\.[^.]+$/, '');
@@ -2601,7 +2621,7 @@ export function DigPage({
                               {studioTelemetry ? ` · ${fmtBytes(c.size)}` : ''} ·{' '}
                               <span
                                 style={{
-                                  color: c.has_free_slot ? 'var(--pd-ok)' : 'var(--pd-warn)',
+                                  color: c.has_free_slot ? 'var(--pd-ok-ink)' : 'var(--pd-warn-ink)',
                                 }}
                               >
                                 {c.has_free_slot ? 'Free slot' : `Queue ${c.queue_length}`}

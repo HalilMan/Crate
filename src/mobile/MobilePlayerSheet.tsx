@@ -461,17 +461,17 @@ export function MobilePlayerSheet({
               aria-label={`View full size cover for ${displayTrack.title}`}
               style={{
                 width: 'min(100%, 44dvh)',
-                borderRadius: 'var(--r-md)',
+                borderRadius: 'var(--r-lg)',
                 boxShadow: ambientRgb
-                  ? `0 22px 44px -6px rgba(0, 0, 0, 0.52), 0 8px 24px -4px rgba(${ambientRgb}, 0.24)`
-                  : '0 22px 44px -6px rgba(0, 0, 0, 0.48)',
+                  ? `var(--pd-shadow-lg), 0 8px 24px -4px rgba(${ambientRgb}, 0.22)`
+                  : 'var(--pd-shadow-lg)',
               }}
               className="pd-press aspect-square w-full cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
             >
               <CoverImage
                 src={resolvedCover}
                 alt={displayTrack.title}
-                radius="md"
+                radius="lg"
                 loading="eager"
                 fallbackIconName="album"
                 fallbackIconSize={56}

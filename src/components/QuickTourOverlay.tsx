@@ -120,7 +120,7 @@ export function QuickTourOverlay() {
   const overlay = (
     <div className="fixed inset-0 z-[110]" aria-live="polite">
       {/* Soft dimming backdrop */}
-      <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={finish} />
+      <div className="pd-scrim fixed inset-0" onClick={finish} />
 
       {/* Highlight ring around active target */}
       {rect && (
@@ -145,7 +145,7 @@ export function QuickTourOverlay() {
         aria-label={stop.title}
         style={{
           ...cardStyle,
-          borderRadius: 'var(--r-xl)',
+          borderRadius: 'var(--r-lg)',
         }}
         className="pd-glass pd-pop-in fixed z-[112] w-[calc(100vw-2rem)] max-w-[368px] p-5"
       >

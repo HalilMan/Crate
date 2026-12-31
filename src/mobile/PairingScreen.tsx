@@ -254,7 +254,7 @@ export function PairingScreen({
             <img
               src="/app-icons/icon1.png"
               alt="Crate"
-              className="h-12 w-12 rounded-[14px] object-cover"
+              className="h-12 w-12 rounded-[8px] object-cover"
             />
             <div>
               <h1 className="pd-display-md text-[var(--pd-ink-1)]">Pair Crate Companion</h1>
@@ -263,7 +263,7 @@ export function PairingScreen({
           </div>
         )}
 
-        <Card radius="xl" padding="md" className="space-y-3">
+        <Card padding="md" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Icon name="qr_code_scanner" size={22} className="text-[var(--pd-accent)]" />
@@ -275,7 +275,7 @@ export function PairingScreen({
           {liveScanOpen ? (
             <div
               style={{
-                borderRadius: 'var(--r-md)',
+                borderRadius: 'var(--r-sm)',
                 border: '1px solid var(--pd-hairline-strong)',
               }}
               className="relative overflow-hidden bg-[var(--pd-surface-0)]"
@@ -372,7 +372,7 @@ export function PairingScreen({
           {scanError && <p className="pd-caption text-[var(--pd-warn)]">{scanError}</p>}
         </Card>
 
-        <Card radius="xl" padding="md" className="space-y-4">
+        <Card padding="md" className="space-y-4">
           <label className="block space-y-1.5">
             <span className="pd-caption text-[var(--pd-ink-2)]">
               Caddy HTTPS URL (or paste Pairing JSON)
@@ -404,7 +404,7 @@ export function PairingScreen({
           {statusMsg && (
             <div
               style={{
-                borderRadius: 'var(--r-md)',
+                borderRadius: 'var(--r-sm)',
                 backgroundColor:
                   statusMsg.tone === 'ok'
                     ? 'color-mix(in srgb, var(--pd-ok) 12%, transparent)'

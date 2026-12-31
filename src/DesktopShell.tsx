@@ -483,7 +483,7 @@ function rootViewForSidebarNav(id: SidebarNavId): ViewState {
   }
 }
 
-function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
+function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' | null {
   if ('tabOrigin' in view && view.tabOrigin) {
     return view.tabOrigin;
   }
@@ -507,7 +507,7 @@ function activeSidebarNavForView(view: ViewState): SidebarNavId | 'settings' {
     case 'downloads':
       return 'downloads';
     case 'now_playing':
-      return 'home';
+      return null;
     case 'settings':
       return 'settings';
   }
@@ -708,7 +708,7 @@ export function DesktopShell() {
         current
       ) {
         const curOwner = activeSidebarNavForView(current.view);
-        if (curOwner !== 'settings') {
+        if (curOwner && curOwner !== 'settings') {
           hydratedNext = { ...rawNext, tabOrigin: curOwner };
         }
       }
@@ -800,7 +800,7 @@ export function DesktopShell() {
       const currentNav = current ? activeSidebarNavForView(current.view) : 'home';
 
       // Remember current tab's active view and scroll before leaving it
-      if (current && currentNav !== 'settings') {
+      if (current && currentNav && currentNav !== 'settings') {
         tabMemoryRef.current[currentNav] = {
           view: current.view,
           scrollTop: mainRef.current?.scrollTop ?? 0,
@@ -948,13 +948,14 @@ export function DesktopShell() {
         return;
       }
 
-      if (e.key === '?') {
+      if (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'))) {
         e.preventDefault();
+        e.stopPropagation();
         toggleShortcutsModal();
         return;
       }
 
-      if (e.key === '/') {
+      if (e.key === '/' && !e.shiftKey) {
         e.preventDefault();
         const searchEl = document.querySelector<HTMLInputElement>('[data-crate-search="true"]');
         if (searchEl) {
@@ -1222,7 +1223,7 @@ export function DesktopShell() {
                 ? 'h-full w-full overflow-hidden'
                 : view.tab === 'artist_local' || view.tab === 'artist_catalog'
                   ? `w-full ${playerOpen ? 'pb-28' : 'pb-16'}`
-                  : `mx-auto max-w-[1440px] px-5 py-6 lg:px-8 ${
+                  : `mx-auto max-w-[1440px] px-5 pt-6 lg:px-8 ${
                       playerOpen ? 'pb-28' : 'pb-16'
                     }`
             }

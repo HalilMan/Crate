@@ -114,7 +114,6 @@ export function MasteringHealthStrip({
 
   return (
     <Card
-      radius="xl"
       padding="none"
       surface={compact ? 'surface-1' : 'surface-2'}
       className={collapsible ? 'px-3.5 py-1.5' : compact ? 'px-3.5 py-3' : 'px-4 py-3.5'}

@@ -7,7 +7,7 @@ import { Badge, Icon, IconButton } from '../ui';
 import { useCandidatePickerStore } from '../state/candidatePicker';
 
 const COMPACT_ROW_BTN_CLASS =
-  'pd-press pd-btn-secondary inline-flex h-[28px] shrink-0 cursor-pointer items-center gap-1.5 px-2.5 text-[12px] font-medium text-[var(--pd-ink-1)] whitespace-nowrap transition-[background-color,filter,transform] disabled:cursor-not-allowed disabled:opacity-45';
+  'pd-press pd-btn-secondary inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-[12px] font-medium text-[var(--pd-ink-1)] whitespace-nowrap transition-[background-color,filter,transform] disabled:cursor-not-allowed disabled:opacity-45';
 
 /**
  * Single decluttered action control for Desktop Mastering track rows.
@@ -77,8 +77,8 @@ export function MasteringRowAction({
     return (
       <span
         style={{
-          height: compact ? '24px' : '28px',
-          borderRadius: compact ? '6px' : 'var(--r-sm)',
+          height: compact ? '24px' : 'var(--pd-h-sm)',
+          borderRadius: 'var(--r-sm)',
           backgroundColor: 'var(--pd-surface-3)',
           color: 'var(--pd-ink-2)',
         }}
@@ -95,8 +95,8 @@ export function MasteringRowAction({
       <div className="flex shrink-0 items-center gap-1.5">
         <span
           style={{
-            height: compact ? '24px' : '28px',
-            borderRadius: compact ? '6px' : 'var(--r-sm)',
+            height: compact ? '24px' : 'var(--pd-h-sm)',
+            borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
             color: 'var(--pd-ink-1)',
           }}
@@ -120,7 +120,7 @@ export function MasteringRowAction({
             icon="close"
             label="Cancel download"
             disabled={cancelMut.isPending}
-            style={{ height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }}
+            style={{ height: 'var(--pd-h-sm)', width: 'var(--pd-h-sm)', borderRadius: 'var(--r-sm)' }}
             onClick={() => cancelMut.mutate(job.id)}
           />
         )}
@@ -140,8 +140,8 @@ export function MasteringRowAction({
           aria-label={`Downloading ${pct}%, click to pick source`}
           data-pd-tooltip="Click to change Soulseek source"
           style={{
-            height: compact ? '24px' : '28px',
-            borderRadius: compact ? '6px' : 'var(--r-sm)',
+            height: compact ? '24px' : 'var(--pd-h-sm)',
+            borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
           }}
           className="pd-press flex min-w-[126px] cursor-pointer flex-col justify-center px-2.5 text-left transition-colors hover:brightness-110"
@@ -174,7 +174,7 @@ export function MasteringRowAction({
             icon="close"
             label="Cancel download"
             disabled={cancelMut.isPending}
-            style={{ height: '28px', width: '28px', borderRadius: 'var(--r-sm)' }}
+            style={{ height: 'var(--pd-h-sm)', width: 'var(--pd-h-sm)', borderRadius: 'var(--r-sm)' }}
             onClick={() => cancelMut.mutate(job.id)}
           />
         )}
@@ -187,12 +187,12 @@ export function MasteringRowAction({
     return (
       <span
         style={{
-          height: compact ? '24px' : '28px',
-          borderRadius: compact ? '6px' : 'var(--r-sm)',
+          height: compact ? '24px' : 'var(--pd-h-sm)',
+          borderRadius: 'var(--r-sm)',
           backgroundColor: isImporting
             ? 'color-mix(in srgb, var(--pd-ok) 12%, transparent)'
             : 'color-mix(in srgb, var(--pd-hires) 12%, transparent)',
-          color: isImporting ? 'var(--pd-ok)' : 'var(--pd-hires)',
+          color: isImporting ? 'var(--pd-ok-ink)' : 'var(--pd-hires)',
         }}
         className={`${compact ? 'pd-micro px-2' : 'pd-caption px-2.5'} inline-flex shrink-0 items-center gap-1.5`}
       >

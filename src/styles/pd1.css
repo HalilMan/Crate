@@ -71,7 +71,7 @@ html[data-pd-theme="dark"],
   /* Ink */
   --pd-ink-1: #f7f7f8;
   --pd-ink-2: #a3a3ae;
-  --pd-ink-3: #686875;
+  --pd-ink-3: #8a8a97;
 
   /* Hairlines */
   --pd-hairline: rgba(255, 255, 255, 0.08);
@@ -80,19 +80,31 @@ html[data-pd-theme="dark"],
   /* Default Signature Accent (Crimson-Coral) */
   --pd-accent: #e84855;
   --pd-accent-ink: #ffffff;
+  --pd-accent-ink-text: var(--pd-accent);
   --pd-accent-soft: color-mix(in srgb, var(--pd-accent) 15%, transparent);
   --pd-accent-glow: color-mix(in srgb, var(--pd-accent) 28%, transparent);
 
   /* Protected Semantic Colors (NEVER overridden by Dynamic Color) */
   --pd-ok: #3cc67a;
+  --pd-ok-ink: var(--pd-ok);
   --pd-warn: #f0a93b;
+  --pd-warn-ink: var(--pd-warn);
+  --pd-warn-badge-ink: #141416;
   --pd-err: #f05252;
   --pd-hires: #a78bfa;
 
-  /* Frosted Glass Chrome */
+  /* Frosted Glass Chrome & Theme-Aware Shadows */
+  --pd-glass-bg-strong: color-mix(in srgb, var(--pd-surface-2) 92%, transparent);
   --pd-glass-border: rgba(255, 255, 255, 0.12);
   --pd-glass-hover: rgba(255, 255, 255, 0.08);
   --pd-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --pd-shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.26);
+  --pd-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --pd-shadow-lg: 0 22px 44px -6px rgba(0, 0, 0, 0.52);
+  --pd-cover-shadow: 0 32px 76px rgba(0, 0, 0, 0.52);
+  --pd-sheet-shadow: 0 -12px 36px rgba(0, 0, 0, 0.42);
+  --pd-scrim: rgba(0, 0, 0, 0.55);
+  --pd-scrim-blur: 4px;
 
   /* High-Contrast Toggle / Checkbox OFF Track */
   --pd-toggle-track-off: rgba(255, 255, 255, 0.16);
@@ -105,9 +117,7 @@ html[data-pd-theme="dark"],
 
   /* Shape Language — 3-Tier Platter System (+ 3px M3E connected joint micro-corner) */
   --r-sm: 8px;
-  --r-md: 12px;
   --r-lg: 16px;
-  --r-xl: 16px;
   --r-pill: 9999px;
   --r-joint: 3px;
 
@@ -169,7 +179,7 @@ html[data-theme="linen"],
   /* Ink */
   --pd-ink-1: #141416;
   --pd-ink-2: #4a4a52;
-  --pd-ink-3: #6c6c76;
+  --pd-ink-3: #565660;
 
   /* Hairlines */
   --pd-hairline: rgba(20, 20, 22, 0.12);
@@ -178,19 +188,31 @@ html[data-theme="linen"],
   /* Default Signature Accent (Light) */
   --pd-accent: #d13444;
   --pd-accent-ink: #ffffff;
+  --pd-accent-ink-text: #b3202f;
   --pd-accent-soft: color-mix(in srgb, var(--pd-accent) 13%, transparent);
   --pd-accent-glow: color-mix(in srgb, var(--pd-accent) 22%, transparent);
 
   /* Protected Semantic Colors (Light) */
   --pd-ok: #1b874b;
+  --pd-ok-ink: #12663a;
   --pd-warn: #b86e08;
+  --pd-warn-ink: #8a4f00;
+  --pd-warn-badge-ink: #ffffff;
   --pd-err: #c92a2a;
   --pd-hires: #6d28d9;
 
-  /* Frosted Glass Chrome (Light) */
+  /* Frosted Glass Chrome & Theme-Aware Shadows (Light) */
+  --pd-glass-bg-strong: color-mix(in srgb, var(--pd-surface-2) 94%, transparent);
   --pd-glass-border: rgba(20, 20, 22, 0.12);
   --pd-glass-hover: rgba(20, 20, 22, 0.06);
   --pd-glass-shadow: 0 12px 32px rgba(20, 20, 22, 0.14);
+  --pd-shadow-sm: 0 4px 12px rgba(20, 20, 22, 0.1);
+  --pd-shadow-md: 0 10px 26px rgba(20, 20, 22, 0.14);
+  --pd-shadow-lg: 0 20px 44px -6px rgba(20, 20, 22, 0.18);
+  --pd-cover-shadow: 0 20px 48px rgba(20, 20, 22, 0.18);
+  --pd-sheet-shadow: 0 -10px 32px rgba(20, 20, 22, 0.14);
+  --pd-scrim: rgba(20, 20, 22, 0.42);
+  --pd-scrim-blur: 4px;
 
   /* High-Contrast Toggle / Checkbox OFF Track (Light) */
   --pd-toggle-track-off: rgba(20, 20, 22, 0.22);
@@ -391,6 +413,20 @@ pre,
   -webkit-backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid var(--pd-glass-border);
   box-shadow: var(--pd-glass-shadow);
+}
+
+.pd-glass-strong {
+  background: var(--pd-glass-bg-strong);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid var(--pd-glass-border);
+  box-shadow: var(--pd-glass-shadow);
+}
+
+.pd-scrim {
+  background-color: var(--pd-scrim);
+  backdrop-filter: blur(var(--pd-scrim-blur));
+  -webkit-backdrop-filter: blur(var(--pd-scrim-blur));
 }
 
 /* Global 0px Invisible Scrollbars (Locked P1D + P1A Invariant):
@@ -923,6 +959,12 @@ input[type="number"]::-webkit-outer-spin-button,
 
 .pd-btn-secondary {
   background-color: var(--pd-surface-3);
+}
+
+.pd-btn-primary:disabled {
+  background-color: var(--pd-surface-3) !important;
+  color: var(--pd-ink-3) !important;
+  opacity: 1 !important;
 }
 
 .pd-btn-glass {
@@ -1503,7 +1545,7 @@ video::-webkit-media-controls-overlay-play-button {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background-color: transparent;
   color: var(--pd-ink-2);
   opacity: 0.6;

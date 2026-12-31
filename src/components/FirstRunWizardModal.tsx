@@ -226,19 +226,14 @@ export function FirstRunWizardModal() {
             )}
 
             {step === 2 && (
-              <>
-                <Button size="md" variant="ghost" onClick={() => setStep(3)}>
-                  Skip for now (Library Only)
-                </Button>
-                <Button
-                  size="md"
-                  variant="primary"
-                  iconRight="arrow_forward"
-                  onClick={() => setStep(3)}
-                >
-                  Next
-                </Button>
-              </>
+              <Button
+                size="md"
+                variant="primary"
+                iconRight="arrow_forward"
+                onClick={() => setStep(3)}
+              >
+                Next
+              </Button>
             )}
 
             {step === 3 && (
@@ -305,13 +300,13 @@ export function FirstRunWizardModal() {
               </div>
 
               {detecting ? (
-                <Card radius="lg" padding="md" surface="surface-1">
+                <Card padding="md" surface="surface-1">
                   <p className="pd-body-sm text-[var(--pd-ink-2)]">
                     Scanning your default Music folder…
                   </p>
                 </Card>
               ) : showAutoDetectedHero ? (
-                <Card radius="lg" padding="lg" surface="surface-1" className="space-y-4">
+                <Card padding="lg" surface="surface-1" className="space-y-4">
                   <div className="flex items-start gap-3">
                     <span
                       style={{
@@ -385,7 +380,6 @@ export function FirstRunWizardModal() {
             <div className="space-y-4">
               {detected?.noctis_detected && (
                 <Card
-                  radius="lg"
                   padding="md"
                   surface="surface-1"
                   style={{
@@ -432,7 +426,7 @@ export function FirstRunWizardModal() {
                 </Card>
               )}
 
-              <Card radius="lg" padding="md" surface="surface-1" className="space-y-4">
+              <Card padding="md" surface="surface-1" className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Icon name="dns" size={20} className="text-[var(--pd-accent)]" />
@@ -511,8 +505,8 @@ export function FirstRunWizardModal() {
                     onChange={setTheme}
                     aria-label="Theme"
                     options={[
-                      { value: 'obsidian', label: 'Obsidian Dark', icon: 'dark_mode' },
-                      { value: 'linen', label: 'Paper Light', icon: 'light_mode' },
+                      { value: 'obsidian', label: 'Obsidian', icon: 'dark_mode' },
+                      { value: 'linen', label: 'Paper', icon: 'light_mode' },
                     ]}
                   />
                 </div>
@@ -542,7 +536,7 @@ export function FirstRunWizardModal() {
                             backgroundColor: sw.hex,
                             boxShadow: selected
                               ? '0 0 0 2px var(--pd-surface-2), 0 0 0 4px var(--pd-accent)'
-                              : 'inset 0 0 0 1px rgba(255, 255, 255, 0.2)',
+                              : 'inset 0 0 0 1px var(--pd-hairline-strong)',
                           }}
                           className="pd-press flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white"
                         >

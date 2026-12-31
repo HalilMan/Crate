@@ -97,7 +97,7 @@ export function FoundationsAndControls({
 
         {/* Typography Specimen */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+          <Card padding="lg" surface="surface-2" className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">Cabinet Grotesk (Display)</span>
               <Badge tone="accent">Headings & Heroes</Badge>
@@ -120,7 +120,7 @@ export function FoundationsAndControls({
             </div>
           </Card>
 
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+          <Card padding="lg" surface="surface-2" className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">Rethink Sans (UI + Tabular)</span>
               <Badge tone="ok" icon="spellcheck">
@@ -138,7 +138,7 @@ export function FoundationsAndControls({
                 caption (12px) — Ligature guard test: (3) (12) fi fl -&gt; =&gt; !=
               </div>
               <div
-                style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+                style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
                 className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
               >
                 <span className="pd-caption text-[var(--pd-ink-2)]">Tabular Numerals Check</span>
@@ -155,7 +155,7 @@ export function FoundationsAndControls({
 
         {/* Surface Elevation Ladder + Protected Semantic Swatches */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <Card radius="xl" padding="lg" surface="surface-1" className="lg:col-span-7 space-y-3">
+          <Card padding="lg" surface="surface-1" className="lg:col-span-7 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">Surface Elevation Ladder</span>
               <span className="pd-caption text-[var(--pd-ink-3)]">Tonal depth · Restrained glass</span>
@@ -165,7 +165,7 @@ export function FoundationsAndControls({
                 <div
                   key={s.token}
                   style={{
-                    borderRadius: 'var(--r-md)',
+                    borderRadius: 'var(--r-sm)',
                     backgroundColor: `var(${s.token})`,
                     border: '1px solid var(--pd-hairline-strong)',
                   }}
@@ -182,7 +182,7 @@ export function FoundationsAndControls({
               {/* .pd-glass tile over vibrant gradient backdrop */}
               <div
                 style={{
-                  borderRadius: 'var(--r-md)',
+                  borderRadius: 'var(--r-sm)',
                   background:
                     'linear-gradient(135deg, var(--pd-accent) 0%, #3B82F6 50%, #A855F7 100%)',
                 }}
@@ -199,7 +199,7 @@ export function FoundationsAndControls({
             </div>
           </Card>
 
-          <Card radius="xl" padding="lg" surface="surface-2" className="lg:col-span-5 space-y-3">
+          <Card padding="lg" surface="surface-2" className="lg:col-span-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">Protected Semantic Tokens</span>
               <span className="pd-caption text-[var(--pd-ink-3)]">Immune to accent</span>
@@ -209,7 +209,7 @@ export function FoundationsAndControls({
                 <div
                   key={sw.token}
                   style={{
-                    borderRadius: 'var(--r-md)',
+                    borderRadius: 'var(--r-sm)',
                     backgroundColor: `color-mix(in srgb, var(${sw.token}) 12%, var(--pd-surface-1))`,
                     border: `1px solid color-mix(in srgb, var(${sw.token}) 26%, transparent)`,
                   }}
@@ -240,7 +240,7 @@ export function FoundationsAndControls({
         </div>
 
         {/* Visual Concentric Corner Verifier */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+        <Card padding="lg" surface="surface-2" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">
@@ -360,7 +360,7 @@ export function FoundationsAndControls({
         </div>
 
         {/* Button Matrix */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+        <Card padding="lg" surface="surface-2" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="pd-heading-sm text-[var(--pd-ink-1)]">Button (Real `src/ui/Button`)</span>
             <span className="pd-caption text-[var(--pd-ink-3)]">
@@ -374,7 +374,7 @@ export function FoundationsAndControls({
               return (
                 <div
                   key={sz}
-                  style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+                  style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
                   className="flex flex-wrap items-center gap-2.5 p-3"
                 >
                   <span className="pd-micro pd-tabular w-16 shrink-0 text-[var(--pd-ink-3)]">
@@ -432,7 +432,7 @@ export function FoundationsAndControls({
 
         {/* IconButton Matrix + Toggle / ToggleRow */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <Card radius="xl" padding="lg" surface="surface-2" className="lg:col-span-5 space-y-4">
+          <Card padding="lg" surface="surface-2" className="lg:col-span-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">IconButton</span>
               <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">32 / 38 / 44px</span>
@@ -444,7 +444,7 @@ export function FoundationsAndControls({
                 return (
                   <div
                     key={sz}
-                    style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+                    style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
                     className="flex flex-wrap items-center gap-2.5 p-2.5"
                   >
                     <span className="pd-micro pd-tabular w-14 shrink-0 text-[var(--pd-ink-3)]">
@@ -494,7 +494,7 @@ export function FoundationsAndControls({
             </div>
           </Card>
 
-          <Card radius="xl" padding="lg" surface="surface-2" className="lg:col-span-7 space-y-3">
+          <Card padding="lg" surface="surface-2" className="lg:col-span-7 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">Toggle & ToggleRow Centering</span>
               <Toggle
@@ -542,7 +542,7 @@ export function FoundationsAndControls({
         </div>
 
         {/* Toolbar Height Alignment Row: Input + SearchInput + Portaled Select */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+        <Card padding="lg" surface="surface-2" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">
@@ -557,7 +557,7 @@ export function FoundationsAndControls({
           <div className="space-y-3">
             {/* md = 38px toolbar */}
             <div
-              style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+              style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
               className="space-y-2 p-3"
             >
               <div className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
@@ -603,7 +603,7 @@ export function FoundationsAndControls({
 
             {/* lg = 44px toolbar */}
             <div
-              style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+              style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
               className="space-y-2 p-3"
             >
               <div className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
@@ -649,7 +649,7 @@ export function FoundationsAndControls({
         </Card>
 
         {/* Badges + Cover Badges over Light & Dark Artwork (Telemetry-Reactive) */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="space-y-4">
+        <Card padding="lg" surface="surface-2" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="pd-heading-sm text-[var(--pd-ink-1)]">
@@ -698,11 +698,11 @@ export function FoundationsAndControls({
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {/* Dark cover + OwnedCoverBadge */}
             <div className="space-y-2">
-              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-md)' }}>
+              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-sm)' }}>
                 <CoverImage
                   src={darkCoverAlbum.coverSvg}
                   alt={darkCoverAlbum.title}
-                  radius="md"
+                  radius="sm"
                 />
                 <OwnedCoverBadge corner="top-right" size="md" />
               </div>
@@ -718,11 +718,11 @@ export function FoundationsAndControls({
 
             {/* Light cover + OwnedCoverBadge */}
             <div className="space-y-2">
-              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-md)' }}>
+              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-sm)' }}>
                 <CoverImage
                   src={lightCoverAlbum.coverSvg}
                   alt={lightCoverAlbum.title}
-                  radius="md"
+                  radius="sm"
                 />
                 <OwnedCoverBadge corner="top-right" size="md" />
               </div>
@@ -738,11 +738,11 @@ export function FoundationsAndControls({
 
             {/* Dark cover + MissingCoverBadge */}
             <div className="space-y-2">
-              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-md)' }}>
+              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-sm)' }}>
                 <CoverImage
                   src={SAMPLE_ALBUMS[3].coverSvg}
                   alt={SAMPLE_ALBUMS[3].title}
-                  radius="md"
+                  radius="sm"
                 />
                 <MissingCoverBadge count={2} corner="top-right" size="md" />
               </div>
@@ -758,11 +758,11 @@ export function FoundationsAndControls({
 
             {/* Light cover + MissingCoverBadge */}
             <div className="space-y-2">
-              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-md)' }}>
+              <div className="relative overflow-hidden" style={{ borderRadius: 'var(--r-sm)' }}>
                 <CoverImage
                   src={lightCoverAlbum.coverSvg}
                   alt={lightCoverAlbum.title}
-                  radius="md"
+                  radius="sm"
                 />
                 <MissingCoverBadge count={3} corner="top-right" size="md" />
               </div>
@@ -797,7 +797,7 @@ export function FoundationsAndControls({
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Standard Text Tabs */}
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-3">
+          <Card padding="lg" surface="surface-2" className="space-y-3">
             <div>
               <div className="pd-heading-sm text-[var(--pd-ink-1)]">Standard Artist / Detail Tabs</div>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -819,7 +819,7 @@ export function FoundationsAndControls({
           </Card>
 
           {/* Status + Count Filter Pills */}
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-3">
+          <Card padding="lg" surface="surface-2" className="space-y-3">
             <div>
               <div className="pd-heading-sm text-[var(--pd-ink-1)]">Status + Count Filter Pills</div>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -841,7 +841,7 @@ export function FoundationsAndControls({
           </Card>
 
           {/* 2-Icon Density & View Toggles */}
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-3">
+          <Card padding="lg" surface="surface-2" className="space-y-3">
             <div>
               <div className="pd-heading-sm text-[var(--pd-ink-1)]">2-Icon Density & View Toggles</div>
               <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -914,7 +914,7 @@ export function FoundationsAndControls({
           </Card>
 
           {/* Mobile 44px Touch-Floor Variant */}
-          <Card radius="xl" padding="lg" surface="surface-2" className="space-y-3">
+          <Card padding="lg" surface="surface-2" className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="pd-heading-sm text-[var(--pd-ink-1)]">

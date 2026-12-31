@@ -37,7 +37,7 @@ export function PullToRefreshIndicator({ state }: { state: PullToRefreshState })
         style={{
           backgroundColor: 'var(--pd-surface-2)',
           border: '1px solid var(--pd-hairline-strong)',
-          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)',
+          boxShadow: 'var(--pd-shadow-sm)',
           transform: reduceMotion
             ? undefined
             : `scale(${state.refreshing ? 1 : state.ready ? 1.08 : 0.82 + state.progress * 0.2})`,

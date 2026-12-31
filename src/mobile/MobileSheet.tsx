@@ -123,7 +123,7 @@ export function MobileSheet({
           borderTopLeftRadius: '28px',
           borderTopRightRadius: '28px',
           borderTop: '1px solid var(--pd-hairline-strong)',
-          boxShadow: '0 -12px 36px rgba(0, 0, 0, 0.42)',
+          boxShadow: 'var(--pd-sheet-shadow)',
           transform: dragY !== 0 ? `translateY(${dragY.toFixed(1)}px)` : undefined,
           transition: dragging ? 'none' : 'transform 220ms var(--pd-ease-decel)',
         }}

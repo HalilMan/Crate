@@ -56,7 +56,7 @@ export function Modal({
   const overlay = (
     <div
       onClick={onClose}
-      className={`fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs ${
+      className={`pd-scrim fixed inset-0 z-[110] flex items-center justify-center p-4 ${
         closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'
       }`}
     >

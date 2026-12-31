@@ -577,13 +577,13 @@ export function CommandPalette({
       role="dialog"
       aria-modal="true"
       aria-label="Quick Search & Commands"
-      className={`${
+      className={`pd-scrim ${
         closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'
-      } fixed inset-0 z-[110] flex items-center justify-center overflow-hidden bg-black/65 p-4 backdrop-blur-sm sm:p-6`}
+      } fixed inset-0 z-[110] flex items-center justify-center overflow-hidden p-4 sm:p-6`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ borderRadius: 'var(--r-xl)' }}
+        style={{ borderRadius: 'var(--r-lg)' }}
         className={`pd-glass ${
           closing ? 'pd-pop-out' : 'pd-pop-in'
         } flex max-h-[calc(100dvh-2rem)] min-h-0 w-full max-w-2xl flex-col overflow-hidden`}
@@ -643,7 +643,7 @@ export function CommandPalette({
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={item.run}
                     style={{
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       backgroundColor: active ? 'var(--pd-surface-3)' : 'transparent',
                     }}
                     className="pd-press flex w-full items-center gap-3 px-3 py-2 text-left transition-colors cursor-pointer"

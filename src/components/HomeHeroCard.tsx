@@ -507,7 +507,7 @@ export function HomeHeroCard({
                 ? 'var(--pd-ink-1)'
                 : '#FFFFFF'
               : 'var(--pd-accent-ink)',
-            boxShadow: isQueued ? undefined : '0 6px 16px rgba(0, 0, 0, 0.28)',
+            boxShadow: isQueued ? undefined : 'var(--pd-shadow-sm)',
           }}
           className={`pd-press absolute bottom-3.5 right-3.5 z-20 inline-flex cursor-pointer items-center justify-center transition-transform hover:scale-105 ${
             isMobile ? 'h-11 w-11 min-h-[44px] min-w-[44px]' : 'h-10 w-10'

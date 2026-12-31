@@ -80,7 +80,6 @@ export function IntegritySweepProgressBar({
 
   return (
     <Card
-      radius="xl"
       padding="none"
       surface="surface-1"
       className={compact ? 'px-3.5 py-2.5' : 'px-4 py-3'}

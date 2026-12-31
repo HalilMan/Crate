@@ -303,7 +303,6 @@ export function ShareHealthBar({
 
   return (
     <Card
-      radius="xl"
       padding="none"
       surface="surface-1"
       className={compact ? 'overflow-hidden px-3.5 py-0.5' : 'overflow-hidden px-4 py-1'}

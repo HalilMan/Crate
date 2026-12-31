@@ -145,7 +145,7 @@ function MobileLongPressTrackRow({
         transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 rounded-[12px] px-2 ${
+      className={`-mx-2 flex min-h-[54px] select-none items-center gap-2 rounded-[8px] px-2 ${
         muted ? 'opacity-70' : ''
       }`}
     >
@@ -156,7 +156,7 @@ function MobileLongPressTrackRow({
           if (consumeLongPress()) return;
           if (canPlay && onTap) onTap();
         }}
-        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 rounded-[12px] py-2.5 text-left focus:outline-none ${
+        className={`flex min-h-[54px] min-w-0 flex-1 items-center gap-3 rounded-[8px] py-2.5 text-left focus:outline-none ${
           canPlay ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
@@ -967,8 +967,8 @@ export function MobileAlbumView({
             onClick={() => coverSrc && setCoverLightboxOpen(true)}
             aria-label={`View full size cover for ${title}`}
             style={{
-              borderRadius: 'var(--r-md)',
-              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.34)',
+              borderRadius: 'var(--r-sm)',
+              boxShadow: 'var(--pd-shadow-md)',
             }}
             className="h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
@@ -986,7 +986,7 @@ export function MobileAlbumView({
                   src={coverPrimary}
                   fallbackSrc={coverFallback}
                   alt={title}
-                  radius="md"
+                  radius="sm"
                   loading="eager"
                   className="h-full w-full object-cover"
                 />
@@ -1196,7 +1196,7 @@ export function MobileAlbumView({
             isOnline &&
             ((localQuery.data?.album.expected_tracks ?? 0) > localTracks.length ||
               (Boolean(resolvedProvider && resolvedId) && catalogQuery.isError)) && (
-              <Card radius="xl" padding="md" surface="surface-1" className="space-y-3">
+              <Card padding="md" surface="surface-1" className="space-y-3">
                 <div className="flex items-start gap-2.5">
                   <Icon
                     name={catalogQuery.isError ? 'cloud_off' : 'manage_search'}
@@ -1797,7 +1797,7 @@ function MobilePopularTrackRow({
         transition: 'background-color 120ms var(--pd-ease-decel)',
         WebkitTouchCallout: 'none',
       }}
-      className="-mx-2 flex min-h-[58px] select-none items-center gap-2 rounded-[12px] px-2"
+      className="-mx-2 flex min-h-[58px] select-none items-center gap-2 rounded-[8px] px-2"
     >
       <button
         type="button"
@@ -1806,7 +1806,7 @@ function MobilePopularTrackRow({
           if (consumeLongPress()) return;
           if (canPlay && onTap) onTap();
         }}
-        className={`flex min-h-[58px] min-w-0 flex-1 items-center gap-2.5 rounded-[12px] py-2 text-left focus:outline-none ${
+        className={`flex min-h-[58px] min-w-0 flex-1 items-center gap-2.5 rounded-[8px] py-2 text-left focus:outline-none ${
           canPlay ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
@@ -2533,7 +2533,7 @@ export function MobileArtistView({
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         {items.map((rel) => (
           <div key={rel.key} className="min-w-0">
-            <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--pd-surface-2)]">
+            <div className="relative aspect-square w-full overflow-hidden rounded-[8px] bg-[var(--pd-surface-2)]">
               <button
                 type="button"
                 {...getAlbumPrefetchHandlers({
@@ -2548,7 +2548,7 @@ export function MobileArtistView({
                   src={rel.coverPrimary}
                   fallbackSrc={rel.coverFallback}
                   alt={rel.title}
-                  radius="md"
+                  radius="sm"
                   className="h-full w-full object-cover"
                 />
                 {rel.inLibrary && rel.isComplete && <OwnedCoverBadge />}
@@ -2713,7 +2713,7 @@ export function MobileArtistView({
               onClick={() => headerArt && setAvatarLightboxOpen(true)}
               aria-label={`View full size photo of ${artistName}`}
               style={{
-                boxShadow: '0 10px 26px rgba(0, 0, 0, 0.3)',
+                boxShadow: 'var(--pd-shadow-md)',
               }}
               className="h-[88px] w-[88px] shrink-0 cursor-zoom-in overflow-hidden rounded-full bg-[var(--pd-surface-2)] disabled:cursor-default"
             >
@@ -3005,7 +3005,7 @@ export function MobileArtistView({
             {latestRelease && (
               <section className="space-y-3">
                 <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Latest Release</h2>
-                <Card radius="lg" padding="none" className="overflow-hidden">
+                <Card padding="none" className="overflow-hidden">
                   <div className="flex items-center gap-3 p-2.5">
                     <button
                       type="button"
@@ -3435,7 +3435,7 @@ export function MobileArtistView({
               <div className="grid grid-cols-2 gap-x-3 gap-y-4">
                 {Array.from({ length: 4 }).map((_, i) => (
                   <div key={i} className="space-y-2">
-                    <Skeleton className="aspect-square w-full" radius="md" />
+                    <Skeleton className="aspect-square w-full" radius="sm" />
                     <Skeleton className="h-3.5 w-3/4" radius="sm" />
                     <Skeleton className="h-3 w-1/2" radius="sm" />
                   </div>

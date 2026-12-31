@@ -1,9 +1,29 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('crate.ui.prefs.v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var t = parsed && parsed.theme;
+          var isLight = t === 'linen' || t === 'paper' || t === 'light';
+          var root = document.documentElement;
+          root.dataset.theme = isLight ? 'linen' : 'obsidian';
+          root.dataset.pdTheme = isLight ? 'light' : 'dark';
+          root.classList.toggle('dark', !isLight);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isLight ? '#eae7e1' : '#09090b');
+        } catch (_) {
+          document.documentElement.dataset.theme = 'obsidian';
+          document.documentElement.dataset.pdTheme = 'dark';
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://e-cdns-images.dzcdn.net" crossorigin />
     <link rel="preconnect" href="https://is1-ssl.mzstatic.com" crossorigin />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
@@ -12,7 +32,7 @@
     <link rel="manifest" href="/manifest.json" />
     <title>Crate</title>
   </head>
-  <body class="bg-[#09090b] text-[#f7f7f8] antialiased selection:bg-[#e84855]/30 selection:text-[#f7f7f8]">
+  <body class="bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)] antialiased selection:bg-[var(--pd-accent-soft)] selection:text-[var(--pd-ink-1)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

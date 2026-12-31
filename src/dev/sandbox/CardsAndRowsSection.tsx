@@ -100,7 +100,7 @@ export function CardsAndRowsSection({
       </div>
 
       {/* Unified 17px Section Header + 32px Right Controls */}
-      <Card radius="xl" padding="lg" surface="surface-1" className="space-y-3">
+      <Card padding="lg" surface="surface-1" className="space-y-3">
         <div className="pd-micro text-[var(--pd-ink-3)]">
           Unified 17px (`pd-heading-sm`) Section Header + Locked `sm (32px)` Right Controls
         </div>
@@ -188,18 +188,17 @@ export function CardsAndRowsSection({
             2. Recommended Card (20px = 12px + 8px)
           </div>
           <Card
-            radius="xl"
             padding="none"
             surface="surface-2"
             interactive
             onClick={() => onActionFeedback(`Opened ${currents.title}`)}
             className="group flex h-[214px] flex-col p-2"
           >
-            <div className="relative flex-1 min-h-0 overflow-hidden" style={{ borderRadius: 'var(--r-md)' }}>
+            <div className="relative flex-1 min-h-0 overflow-hidden" style={{ borderRadius: 'var(--r-sm)' }}>
               <CoverImage
                 src={currents.coverSvg}
                 alt={currents.title}
-                radius="md"
+                radius="sm"
                 ratio="none"
                 className="h-full w-full object-cover"
               />
@@ -236,7 +235,6 @@ export function CardsAndRowsSection({
             3. Circular Artist Card (Inline Follow/Ignore)
           </div>
           <Card
-            radius="xl"
             padding="md"
             surface="surface-2"
             className="flex h-[214px] flex-col items-center justify-between text-center"
@@ -292,7 +290,6 @@ export function CardsAndRowsSection({
         <div className="space-y-2">
           <div className="pd-micro text-[var(--pd-ink-3)]">4. Finish These Records Card</div>
           <Card
-            radius="xl"
             padding="md"
             surface="surface-2"
             className="flex h-[214px] flex-col justify-between"
@@ -351,7 +348,7 @@ export function CardsAndRowsSection({
       {/* Standalone 1px Divider Demos: Track Rows + Drag-Reorder Rows */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Interactive Track Rows */}
-        <Card radius="xl" padding="sm" surface="surface-2" className="lg:col-span-7">
+        <Card padding="sm" surface="surface-2" className="lg:col-span-7">
           <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <span className="pd-heading-sm text-[var(--pd-ink-1)]">
               Track Rows (Standalone 1px Dividers)
@@ -397,7 +394,7 @@ export function CardsAndRowsSection({
                       active={isActive}
                       onPlay={() => setActiveTrackId(tr.id)}
                       onClick={() => setActiveTrackId(tr.id)}
-                      className="rounded-[12px]"
+                      className="rounded-[8px]"
                       actions={
                         <div className="flex items-center gap-2">
                           {tr.status === 'upgrade' && (
@@ -434,7 +431,7 @@ export function CardsAndRowsSection({
         </Card>
 
         {/* Drag-Reorder Rows (Settings / Home Layout archetype) */}
-        <Card radius="xl" padding="sm" surface="surface-2" className="lg:col-span-5">
+        <Card padding="sm" surface="surface-2" className="lg:col-span-5">
           <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <span className="pd-heading-sm text-[var(--pd-ink-1)]">Drag-Reorder Rows</span>
             <span className="pd-caption text-[var(--pd-ink-3)]">Drag or nudge arrows</span>
@@ -471,7 +468,7 @@ export function CardsAndRowsSection({
                     onDragEnd={() => setDraggingId(null)}
                     onMouseEnter={() => setHoveredReorderIdx(idx)}
                     style={{
-                      borderRadius: 'var(--r-md)',
+                      borderRadius: 'var(--r-sm)',
                       backgroundColor: isDragging ? 'var(--pd-accent-soft)' : undefined,
                     }}
                     className={`flex items-center justify-between gap-3 px-3 py-2.5 transition-colors ${

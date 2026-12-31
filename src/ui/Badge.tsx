@@ -10,7 +10,7 @@ export interface BadgeProps {
   className?: string;
 }
 
-const TONE_COLOR: Record<BadgeTone, string> = {
+const TONE_BG_COLOR: Record<BadgeTone, string> = {
   ok: 'var(--pd-ok)',
   warn: 'var(--pd-warn)',
   err: 'var(--pd-err)',
@@ -19,8 +19,18 @@ const TONE_COLOR: Record<BadgeTone, string> = {
   neutral: 'var(--pd-ink-2)',
 };
 
+const TONE_TEXT_COLOR: Record<BadgeTone, string> = {
+  ok: 'var(--pd-ok-ink)',
+  warn: 'var(--pd-warn-ink)',
+  err: 'var(--pd-err)',
+  hires: 'var(--pd-hires)',
+  accent: 'var(--pd-accent-ink-text)',
+  neutral: 'var(--pd-ink-2)',
+};
+
 export function Badge({ tone = 'neutral', icon, children, className = '' }: BadgeProps) {
-  const colorVar = TONE_COLOR[tone];
+  const bgVar = TONE_BG_COLOR[tone];
+  const textVar = TONE_TEXT_COLOR[tone];
   return (
     <span
       style={{
@@ -28,8 +38,8 @@ export function Badge({ tone = 'neutral', icon, children, className = '' }: Badg
         backgroundColor:
           tone === 'neutral'
             ? 'var(--pd-surface-3)'
-            : `color-mix(in srgb, ${colorVar} 12%, transparent)`,
-        color: colorVar,
+            : `color-mix(in srgb, ${bgVar} 12%, transparent)`,
+        color: textVar,
       }}
       className={`pd-micro pd-tabular inline-flex h-6 shrink-0 items-center gap-1 px-2.5 whitespace-nowrap ${className}`}
     >

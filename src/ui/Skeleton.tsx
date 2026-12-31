@@ -1,13 +1,11 @@
 import type { CSSProperties } from 'react';
 
-export type SkeletonRadius = 'none' | 'sm' | 'md' | 'lg' | 'xl' | 'pill';
+export type SkeletonRadius = 'none' | 'sm' | 'lg' | 'pill';
 
 const RADIUS_MAP: Record<SkeletonRadius, string> = {
   none: '0px',
   sm: 'var(--r-sm)',
-  md: 'var(--r-md)',
   lg: 'var(--r-lg)',
-  xl: 'var(--r-xl)',
   pill: 'var(--r-pill)',
 };
 
@@ -17,7 +15,7 @@ export interface SkeletonProps {
   style?: CSSProperties;
 }
 
-export function Skeleton({ radius = 'md', className = '', style }: SkeletonProps) {
+export function Skeleton({ radius = 'sm', className = '', style }: SkeletonProps) {
   return (
     <div
       aria-hidden="true"

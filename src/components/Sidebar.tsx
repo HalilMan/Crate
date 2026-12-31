@@ -22,7 +22,7 @@ export const SIDEBAR_NAV_META: Record<SidebarNavId, SidebarNavMeta> = {
 };
 
 export interface SidebarProps {
-  activeNav: SidebarNavId | 'settings';
+  activeNav: SidebarNavId | 'settings' | null;
   onSelectNav: (id: SidebarNavId | 'settings') => void;
   activeDownloadCount: number;
   aggregateDownloadPct: number;
@@ -358,20 +358,11 @@ export function Sidebar({
                   {meta.label}
                 </span>
 
-                {/* Downloads quiet count pill + Studio Telemetry speed */}
-                {hasActiveDownloads && (
-                  <span
-                    style={{
-                      opacity: visuallyCollapsed ? 0 : 1,
-                      maxWidth: visuallyCollapsed ? '0px' : '120px',
-                      marginLeft: visuallyCollapsed ? '0px' : '8px',
-                      transition:
-                        'opacity 150ms var(--pd-ease-decel), max-width var(--pd-dur-decel) var(--pd-ease-decel), margin-left var(--pd-dur-decel) var(--pd-ease-decel)',
-                    }}
-                    className="flex shrink-0 items-center gap-1.5 overflow-hidden"
-                  >
+                {/* Downloads quiet count pill + Studio Telemetry speed (expanded only) */}
+                {!visuallyCollapsed && hasActiveDownloads && (
+                  <span className="ml-2 flex shrink-0 items-center gap-1.5 overflow-hidden">
                     {studioTelemetry && totalLiveSpeedBps > 0 && (
-                      <span className="pd-micro pd-tabular text-[var(--pd-ok)]">
+                      <span className="pd-micro pd-tabular text-[var(--pd-ok-ink)]">
                         {formatSpeed(totalLiveSpeedBps)}
                       </span>
                     )}
@@ -379,7 +370,7 @@ export function Sidebar({
                       style={{
                         borderRadius: 'var(--r-pill)',
                         backgroundColor: active ? 'var(--pd-accent)' : 'var(--pd-accent-soft)',
-                        color: active ? 'var(--pd-accent-ink)' : 'var(--pd-accent)',
+                        color: active ? 'var(--pd-accent-ink)' : 'var(--pd-accent-ink-text)',
                       }}
                       className="pd-micro pd-tabular inline-flex h-5 min-w-[20px] items-center justify-center px-1.5"
                     >
@@ -389,15 +380,13 @@ export function Sidebar({
                 )}
 
                 {/* Collapsed icon-rail quiet count badge */}
-                {hasActiveDownloads && (
+                {visuallyCollapsed && hasActiveDownloads && (
                   <span
                     style={{
                       borderRadius: 'var(--r-pill)',
                       backgroundColor: 'var(--pd-accent)',
                       color: 'var(--pd-accent-ink)',
                       border: '2px solid var(--pd-surface-1)',
-                      opacity: visuallyCollapsed ? 1 : 0,
-                      transition: 'opacity 150ms var(--pd-ease-decel)',
                     }}
                     className="pd-micro pd-tabular pointer-events-none absolute -top-1 -right-1 z-10 inline-flex h-5 min-w-[20px] items-center justify-center px-1 text-[10px] leading-none"
                   >

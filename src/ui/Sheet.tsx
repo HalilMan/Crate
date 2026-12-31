@@ -53,7 +53,7 @@ export function Sheet({
   const overlay = (
     <div
       onClick={onClose}
-      className={`fixed inset-0 z-[110] flex bg-black/50 backdrop-blur-xs ${
+      className={`pd-scrim fixed inset-0 z-[110] flex ${
         isBottom ? 'items-end justify-center p-4' : 'items-stretch justify-end p-3'
       } ${closing ? 'pd-backdrop-out pointer-events-none' : 'pd-backdrop-in'}`}
     >

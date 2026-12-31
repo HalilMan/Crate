@@ -1258,7 +1258,7 @@ export function MobileShell() {
                         style={{
                           borderRadius: 'var(--r-pill)',
                           backgroundColor: warn ? 'var(--pd-warn)' : 'var(--pd-accent)',
-                          color: warn ? '#141416' : 'var(--pd-accent-ink)',
+                          color: warn ? 'var(--pd-warn-badge-ink)' : 'var(--pd-accent-ink)',
                         }}
                         className="pd-micro pd-tabular absolute right-[2px] top-[1px] z-20 inline-flex h-[18px] min-w-[18px] items-center justify-center px-1 text-[10.5px] leading-none"
                       >

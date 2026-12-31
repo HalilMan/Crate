@@ -81,10 +81,19 @@ export function NowPlayingPage({
   const [liveMediaFailed, setLiveMediaFailed] = useState(false);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
 
+  const prevNarrowRef = useRef<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth < 900 : false,
+  );
+
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 899px)');
     const sync = () => {
-      setIsNarrow(window.innerWidth < 900 || mq.matches);
+      const nextNarrow = window.innerWidth < 900 || mq.matches;
+      setIsNarrow(nextNarrow);
+      if (prevNarrowRef.current && !nextNarrow) {
+        setQueueOpen(true);
+      }
+      prevNarrowRef.current = nextNarrow;
     };
     sync();
     mq.addEventListener('change', sync);
@@ -359,8 +368,8 @@ export function NowPlayingPage({
             style={{
               borderRadius: 'var(--r-lg)',
               boxShadow: ambientRgb
-                ? `0 32px 76px rgba(0, 0, 0, 0.56), 0 14px 40px rgba(${ambientRgb}, 0.28), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)`
-                : '0 32px 76px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)',
+                ? `var(--pd-cover-shadow), 0 14px 40px rgba(${ambientRgb}, 0.24), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)`
+                : 'var(--pd-cover-shadow), 0 0 0 1px color-mix(in srgb, var(--pd-ink-1) 8%, transparent)',
             }}
             className="pd-press aspect-square w-[min(480px,54vh,100%)] shrink-0 cursor-zoom-in overflow-hidden bg-[var(--pd-surface-2)] disabled:cursor-default"
           >
@@ -616,7 +625,7 @@ export function NowPlayingPage({
             <aside
               aria-label="Up Next"
               style={{ borderRadius: 'var(--r-lg)' }}
-              className="pd-glass pd-sheet-in-right absolute top-3 right-3 bottom-3 z-30 flex w-[300px] max-w-[calc(100%-24px)] flex-col overflow-hidden"
+              className="pd-glass-strong pd-sheet-in-right absolute top-3 right-3 bottom-3 z-30 flex w-[min(340px,42vw)] max-w-[calc(100%-24px)] flex-col overflow-hidden"
             >
               {renderUpNextContent()}
             </aside>

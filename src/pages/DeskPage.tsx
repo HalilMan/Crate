@@ -562,13 +562,13 @@ export function DeskPage({
       <div className="space-y-8">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-[220px] w-full" radius="xl" />
+            <Skeleton key={i} className="h-[220px] w-full" radius="lg" />
           ))}
         </div>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="space-y-2">
-              <Skeleton className="aspect-square w-full" radius="md" />
+              <Skeleton className="aspect-square w-full" radius="sm" />
               <Skeleton className="h-3.5 w-3/4" radius="sm" />
               <Skeleton className="h-3 w-1/2" radius="sm" />
             </div>
@@ -1021,7 +1021,7 @@ export function DeskPage({
             <div className="flex gap-4 overflow-hidden">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="min-w-[184px] flex-1 space-y-2">
-                  <Skeleton className="aspect-square w-full" radius="md" />
+                  <Skeleton className="aspect-square w-full" radius="sm" />
                   <Skeleton className="h-3.5 w-3/4" radius="sm" />
                   <Skeleton className="h-3 w-1/2" radius="sm" />
                 </div>
@@ -1192,7 +1192,7 @@ export function DeskPage({
           </div>
 
           {incompleteGroups.length === 0 && discographyGaps.length === 0 ? (
-            <Card radius="xl" padding="lg" className="flex items-center justify-between gap-4">
+            <Card padding="lg" className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <Icon name="check_circle" size={22} filled style={{ color: 'var(--pd-ok)' }} />
                 <div>
@@ -1236,7 +1236,6 @@ export function DeskPage({
                 return (
                   <Card
                     key={`${item.provider}-${item.id}`}
-                    radius="lg"
                     padding="md"
                     {...getArtistHoverHandlers({
                       provider: item.provider,
@@ -1355,7 +1354,6 @@ export function DeskPage({
                 return (
                   <Card
                     key={group.catalog_album_id}
-                    radius="lg"
                     padding="md"
                     onContextMenu={(e) =>
                       openCrateContextMenu(
@@ -1507,14 +1505,14 @@ export function DeskPage({
             <div className="flex gap-4 overflow-hidden">
               {Array.from({ length: 5 }).map((_, i) => (
                 <div key={i} className="w-[184px] shrink-0 space-y-2">
-                  <Skeleton className="aspect-square w-full" radius="md" />
+                  <Skeleton className="aspect-square w-full" radius="sm" />
                   <Skeleton className="h-3.5 w-3/4" radius="sm" />
                   <Skeleton className="h-3 w-1/2" radius="sm" />
                 </div>
               ))}
             </div>
           ) : radarReleases.length === 0 ? (
-            <Card radius="xl" padding="lg" className="flex flex-wrap items-center justify-between gap-4">
+            <Card padding="lg" className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <Icon name="podcasts" size={22} style={{ color: 'var(--pd-accent)' }} />
                 <div>
@@ -1643,7 +1641,7 @@ export function DeskPage({
               </div>
             )}
           </div>
-          <Card radius="xl" padding="none" className="overflow-hidden">
+          <Card padding="none" className="overflow-hidden">
             <div className="divide-y divide-[var(--pd-hairline)]">
               {completedImports.map((j) => {
                 let report: ForensicsReport | null = null;

@@ -187,7 +187,7 @@ export function MobileExploreView({
             <CoverImage
               src={item.cover_url}
               alt={item.title}
-              radius="md"
+              radius="sm"
               className="aspect-square w-full"
             />
           </button>
@@ -286,7 +286,7 @@ export function MobileExploreView({
         <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="space-y-2">
-              <Skeleton className="aspect-square w-full" radius="md" />
+              <Skeleton className="aspect-square w-full" radius="sm" />
               <Skeleton className="h-3.5 w-3/4" radius="sm" />
               <Skeleton className="h-3 w-1/2" radius="sm" />
             </div>

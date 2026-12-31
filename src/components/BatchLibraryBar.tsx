@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { Button, IconButton } from '../ui';
+import { useHasActivePlayer } from './MiniPlayerBar';
 
 export function BatchLibraryBar({
   selectedCount,
@@ -16,6 +17,7 @@ export function BatchLibraryBar({
   onMoveToTrash: () => void;
   onClear: () => void;
 }) {
+  const playerActive = useHasActivePlayer();
   if (selectedCount <= 0 || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -23,7 +25,9 @@ export function BatchLibraryBar({
       role="region"
       aria-label="Library batch actions"
       data-testid="batch-library-bar"
-      className="pointer-events-none fixed inset-x-0 bottom-[84px] z-[95] flex justify-center px-4"
+      className={`pointer-events-none fixed inset-x-0 z-[95] flex justify-center px-4 transition-[bottom] duration-200 ${
+        playerActive ? 'bottom-[88px]' : 'bottom-6'
+      }`}
     >
       <div
         style={{

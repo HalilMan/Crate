@@ -104,7 +104,7 @@ function PrivacyPill({
           ? '1px solid color-mix(in srgb, var(--pd-accent) 42%, transparent)'
           : '1px solid var(--pd-hairline)',
       }}
-      className="pd-press pd-caption inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+      className="pd-press pd-caption inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
     >
       <Icon name={icon} size={16} filled={active} />
       <span>{label}</span>

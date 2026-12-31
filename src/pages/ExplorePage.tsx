@@ -332,7 +332,7 @@ export function ExplorePage({
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
             {Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="space-y-2">
-                <Skeleton className="aspect-square w-full" radius="md" />
+                <Skeleton className="aspect-square w-full" radius="sm" />
                 <Skeleton className="h-3.5 w-3/4" radius="sm" />
                 <Skeleton className="h-3 w-1/2" radius="sm" />
               </div>

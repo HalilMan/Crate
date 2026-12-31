@@ -82,7 +82,7 @@ export function PlaylistImportModal({
         </form>
 
         {importMut.isError && (
-          <Card radius="lg" padding="sm" surface="surface-1">
+          <Card padding="sm" surface="surface-1">
             <p className="selectable pd-body-sm text-[var(--pd-err)]">
               {(importMut.error as Error).message}
             </p>
@@ -91,13 +91,13 @@ export function PlaylistImportModal({
 
         {result && (
           <div className="space-y-4">
-            <Card radius="lg" padding="md" surface="surface-1">
+            <Card padding="md" surface="surface-1">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <CoverImage
                     src={result.cover_url}
                     alt={result.playlist_name}
-                    radius="md"
+                    radius="sm"
                     className="h-[52px] w-[52px] shrink-0"
                   />
                   <div className="min-w-0">
@@ -128,7 +128,7 @@ export function PlaylistImportModal({
               </div>
             </Card>
 
-            <Card radius="lg" padding="none" surface="surface-2" className="overflow-hidden">
+            <Card padding="none" surface="surface-2" className="overflow-hidden">
               <div className="divide-y divide-[var(--pd-hairline)]">
                 {result.tracks.map((tr) => (
                   <div key={tr.index} className="flex min-w-0 items-center gap-3 px-3 py-2.5 sm:px-4">

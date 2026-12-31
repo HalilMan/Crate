@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
-export type CoverRadius = 'none' | 'sm' | 'md' | 'lg' | 'pill';
+export type CoverRadius = 'none' | 'sm' | 'lg' | 'pill';
 export type CoverRatio = 'square' | 'none';
 
 const RADIUS_MAP: Record<CoverRadius, string> = {
   none: '0px',
   sm: 'var(--r-sm)',
-  md: 'var(--r-md)',
   lg: 'var(--r-lg)',
   pill: 'var(--r-pill)',
 };
@@ -39,13 +38,13 @@ export function CoverImage({
   src,
   fallbackSrc,
   alt,
-  radius = 'md',
+  radius = 'sm',
   ratio = 'square',
   fallbackIconName = 'album',
   fallbackIconSize = 28,
   fallbackIcon,
   className = 'h-full w-full object-cover',
-  fallbackClassName = 'flex h-full w-full items-center justify-center bg-[var(--pd-surface-3)] text-[var(--pd-ink-3)]',
+  fallbackClassName = 'flex h-full w-full items-center justify-center bg-[var(--pd-surface-3)] text-[var(--pd-ink-2)]/70',
   style,
   loading = 'eager',
   onPrimaryErrorChange,
@@ -97,19 +96,15 @@ export function CoverImage({
   const handleError = () => {
     if (stage === 0 && primary) {
       const isLocalArtwork = primary.includes('/api/v1/artwork/');
-      const isHttpRemote = /^https?:\/\//i.test(primary);
-      if (isLocalArtwork || isHttpRemote) {
+      if (isLocalArtwork) {
         if (retryTimerRef.current !== null) {
           window.clearTimeout(retryTimerRef.current);
         }
-        retryTimerRef.current = window.setTimeout(
-          () => {
-            retryTimerRef.current = null;
-            setRetryTick((t) => t + 1);
-            setStage(1);
-          },
-          isLocalArtwork ? 350 : 450,
-        );
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          setRetryTick((t) => t + 1);
+          setStage(1);
+        }, 300);
         return;
       }
       onPrimaryErrorRef.current?.(true);

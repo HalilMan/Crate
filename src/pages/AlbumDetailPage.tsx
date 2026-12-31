@@ -506,8 +506,8 @@ export function AlbumDetailPage({
   if (isInitialLoading && !hasSeedHero) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-[208px] w-full" radius="xl" />
-        <Card radius="xl" padding="md" className="space-y-3">
+        <Skeleton className="h-[208px] w-full" radius="lg" />
+        <Card padding="md" className="space-y-3">
           {Array.from({ length: 8 }).map((_, i) => (
             <Skeleton key={i} className="h-[44px] w-full" radius="sm" />
           ))}
@@ -518,7 +518,7 @@ export function AlbumDetailPage({
 
   if (loadFailed) {
     return (
-      <Card radius="xl" padding="lg">
+      <Card padding="lg">
         <EmptyState
           icon="error"
           title="Could not load this album"
@@ -597,7 +597,7 @@ export function AlbumDetailPage({
           )
         }
         style={{
-          borderRadius: 'var(--r-xl)',
+          borderRadius: 'var(--r-lg)',
           backgroundColor: 'var(--pd-surface-2)',
           backgroundImage: ambientRgb
             ? `radial-gradient(ellipse 80% 110% at 14% 0%, rgba(${ambientRgb}, 0.34), transparent 68%), linear-gradient(180deg, rgba(${ambientRgb}, 0.14) 0%, transparent 100%)`
@@ -633,7 +633,7 @@ export function AlbumDetailPage({
                   src={coverPrimary}
                   fallbackSrc={coverFallback}
                   alt={title}
-                  radius="md"
+                  radius="sm"
                   loading="eager"
                   fallbackIconSize={44}
                 />
@@ -821,7 +821,7 @@ export function AlbumDetailPage({
 
       {/* Inline Catalog Fallback / Retry Banner when tracks are missing or catalog failed */}
       {isInitialLoading && hasSeedHero && (
-        <Card radius="xl" padding="md" className="space-y-3">
+        <Card padding="md" className="space-y-3">
           {Array.from({ length: 8 }).map((_, i) => (
             <Skeleton key={i} className="h-[44px] w-full" radius="sm" />
           ))}
@@ -832,7 +832,6 @@ export function AlbumDetailPage({
         ((localQuery.data?.album.expected_tracks ?? 0) > localTracks.length ||
           (Boolean(resolvedProvider && resolvedId) && catalogQuery.isError)) && (
           <Card
-            radius="lg"
             padding="sm"
             surface="surface-2"
             className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
@@ -884,7 +883,7 @@ export function AlbumDetailPage({
 
       {/* Unified Tracklist on shared PD1 TrackRow */}
       {!(isInitialLoading && hasSeedHero) && (
-      <Card radius="xl" padding="none" className="overflow-hidden">
+      <Card padding="none" className="overflow-hidden">
         {catTracks.length > 0 ? (
           <div className="divide-y divide-[var(--pd-hairline)]">
             {catTracks.map((t) => {

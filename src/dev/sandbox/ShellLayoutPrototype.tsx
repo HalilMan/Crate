@@ -361,7 +361,7 @@ export function ShellLayoutPrototype({
             width: isNarrow ? 'min(100%, 760px)' : '100%',
             maxWidth: '100%',
             height: '460px',
-            borderRadius: 'var(--r-xl)',
+            borderRadius: 'var(--r-lg)',
             backgroundColor: 'var(--pd-surface-0)',
             border: '1px solid var(--pd-hairline-strong)',
             boxShadow: '0 20px 50px rgba(0, 0, 0, 0.28)',

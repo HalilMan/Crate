@@ -816,7 +816,6 @@ export function MobileDeckTab({
       {/* Offline Queue Block */}
       {offlineItems.length > 0 && (
         <Card
-          radius="lg"
           padding="sm"
           style={{
             border: '1px solid color-mix(in srgb, var(--pd-warn) 35%, transparent)',
@@ -837,7 +836,7 @@ export function MobileDeckTab({
             {offlineItems.map((it) => (
               <div
                 key={it.id}
-                style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-0)' }}
+                style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-0)' }}
                 className="flex min-h-[52px] items-center justify-between gap-2 px-3 py-2"
               >
                 <div className="min-w-0">

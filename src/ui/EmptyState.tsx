@@ -19,7 +19,7 @@ export function EmptyState({
   return (
     <div
       style={{
-        borderRadius: 'var(--r-xl)',
+        borderRadius: 'var(--r-lg)',
         backgroundColor: 'var(--pd-surface-1)',
       }}
       className={`flex flex-col items-center justify-center px-6 py-12 text-center ${className}`}

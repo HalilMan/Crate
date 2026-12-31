@@ -734,7 +734,7 @@ export function MobileDeskTab({
       )}
 
       {!isOnline ? (
-        <Card radius="xl" padding="lg" className="space-y-4 text-center">
+        <Card padding="lg" className="space-y-4 text-center">
           <div className="flex justify-center">
             <Icon name="cloud_off" size={32} className="text-[var(--pd-ink-2)]" />
           </div>
@@ -899,7 +899,7 @@ export function MobileDeskTab({
                               src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                               fallbackSrc={alb.cover_url}
                               alt={alb.title}
-                              radius="md"
+                              radius="sm"
                               className="aspect-square w-full"
                             />
                             <p
@@ -967,7 +967,7 @@ export function MobileDeskTab({
                       <div className="pd-scrollbar-none -mx-4 flex gap-3 overflow-hidden px-4 pb-1">
                         {Array.from({ length: 4 }).map((_, i) => (
                           <div key={i} className="w-[144px] shrink-0 space-y-2">
-                            <Skeleton className="aspect-square w-full" radius="md" />
+                            <Skeleton className="aspect-square w-full" radius="sm" />
                             <Skeleton className="h-3.5 w-3/4" radius="sm" />
                             <Skeleton className="h-3 w-1/2" radius="sm" />
                           </div>

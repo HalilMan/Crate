@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { DuplicateGroup, DuplicateTrackItem } from '../api/types';
 import { mediaUrl } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
+import { useUiPrefsStore } from '../state/uiPrefs';
 import { Badge, Button, Card, CoverImage, EmptyState, Icon, Modal, Skeleton } from '../ui';
 
 function formatBytes(bytes: number): string {
@@ -26,6 +27,11 @@ function formatSpecLine(t: DuplicateTrackItem): string {
   return codec || 'Audio';
 }
 
+function isLosslessCodec(codec?: string | null): boolean {
+  const c = (codec || '').toLowerCase();
+  return ['flac', 'wav', 'aiff', 'aif', 'alac', 'ape', 'wv', 'dsf', 'dff'].includes(c);
+}
+
 export function DuplicatesModal({
   open,
   onClose,
@@ -35,6 +41,7 @@ export function DuplicatesModal({
 }) {
   const qc = useQueryClient();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const [keeperOverrides, setKeeperOverrides] = useState<Record<string, number>>({});
   const autoStartedRef = useRef(false);
 
@@ -336,11 +343,8 @@ export function DuplicatesModal({
                           style={{
                             borderRadius: 'var(--r-sm)',
                             backgroundColor: isKeeper
-                              ? 'color-mix(in srgb, var(--pd-ok) 9%, var(--pd-surface-2))'
+                              ? 'var(--pd-accent-soft)'
                               : 'var(--pd-surface-2)',
-                            border: isKeeper
-                              ? '1px solid color-mix(in srgb, var(--pd-ok) 38%, transparent)'
-                              : '1px solid var(--pd-hairline)',
                           }}
                           className="pd-press flex w-full cursor-pointer items-center justify-between gap-2.5 p-2.5 text-left transition-colors"
                         >
@@ -351,7 +355,7 @@ export function DuplicatesModal({
                                 size={16}
                                 filled={isKeeper}
                                 className={
-                                  isKeeper ? 'text-[var(--pd-ok)]' : 'text-[var(--pd-ink-3)]'
+                                  isKeeper ? 'text-[var(--pd-ok-ink)]' : 'text-[var(--pd-ink-3)]'
                                 }
                               />
                               <span className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
@@ -359,12 +363,14 @@ export function DuplicatesModal({
                               </span>
                             </div>
                             <p className="pd-micro pd-tabular mt-0.5 truncate text-[var(--pd-ink-2)]">
-                              {formatSpecLine(tr)} · {formatBytes(tr.file_size)}
-                              {tr.dr_score != null ? ` · DR${Math.round(tr.dr_score)}` : ''}
+                              {studioTelemetry ? formatSpecLine(tr) : isLosslessCodec(tr.codec) ? 'Lossless' : 'Lossy'} · {formatBytes(tr.file_size)}
+                              {studioTelemetry && tr.dr_score != null ? ` · DR${Math.round(tr.dr_score)}` : ''}
                             </p>
-                            <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                              {tr.filename}
-                            </p>
+                            {studioTelemetry && (
+                              <p className="pd-micro truncate text-[var(--pd-ink-3)]">
+                                {tr.filename}
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 flex-col items-end gap-1">

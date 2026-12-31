@@ -425,20 +425,20 @@ export function MasteringCertificateModal() {
           Running FFT spectral cutoff &amp; 24-bit LSB integrity audit…
         </div>
       ) : error ? (
-        <Card radius="lg" padding="md" surface="surface-1">
+        <Card padding="md" surface="surface-1">
           <p className="selectable pd-body-sm text-[var(--pd-err)]">DSP audit error: {error}</p>
         </Card>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <Card radius="lg" padding="sm" surface="surface-1">
+            <Card padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-3)]">Format</p>
               <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                 {report.codec.toUpperCase()} {report.bit_depth ?? '?'}-bit /{' '}
                 {report.sample_rate ? `${(report.sample_rate / 1000).toFixed(1)} kHz` : '?'}
               </p>
             </Card>
-            <Card radius="lg" padding="sm" surface="surface-1">
+            <Card padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-3)]">Spectral Cutoff</p>
               <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                 {report.detected_cutoff_hz
@@ -446,7 +446,7 @@ export function MasteringCertificateModal() {
                   : 'Full Band'}
               </p>
             </Card>
-            <Card radius="lg" padding="sm" surface="surface-1">
+            <Card padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-3)]">Integrity / LSB</p>
               <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                 {report.integrity_status === 'md5_mismatch'
@@ -469,7 +469,7 @@ export function MasteringCertificateModal() {
                   : ''}
               </p>
             </Card>
-            <Card radius="lg" padding="sm" surface="surface-1">
+            <Card padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-3)]">Source</p>
               <p className="selectable pd-body-sm mt-0.5 truncate font-semibold text-[var(--pd-ink-1)]">
                 {target.peerSource || 'Local Library'}
@@ -484,13 +484,13 @@ export function MasteringCertificateModal() {
             report.upsampled ||
             report.soft_high_end) && (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <Card radius="lg" padding="sm" surface="surface-1">
+              <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">Loudness</p>
                 <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                   {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '—'}
                 </p>
               </Card>
-              <Card radius="lg" padding="sm" surface="surface-1">
+              <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">True Peak</p>
                 <p
                   className={`pd-body-sm pd-tabular mt-0.5 font-semibold ${
@@ -501,14 +501,14 @@ export function MasteringCertificateModal() {
                   {report.clipping_detected ? ' · Clip' : ''}
                 </p>
               </Card>
-              <Card radius="lg" padding="sm" surface="surface-1">
+              <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">Dynamic Range</p>
                 <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                   {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '—'}
                   {report.lra != null ? ` · LRA ${report.lra.toFixed(1)}` : ''}
                 </p>
               </Card>
-              <Card radius="lg" padding="sm" surface="surface-1">
+              <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">Audit Notes</p>
                 <p className="pd-body-sm mt-0.5 font-semibold text-[var(--pd-ink-1)]">
                   {report.fake_24bit
@@ -526,7 +526,7 @@ export function MasteringCertificateModal() {
           )}
 
           {report.reason && (
-            <Card radius="lg" padding="sm" surface="surface-1">
+            <Card padding="sm" surface="surface-1">
               <p className="pd-caption text-[var(--pd-ink-1)]">
                 <span
                   className={
@@ -542,7 +542,7 @@ export function MasteringCertificateModal() {
             </Card>
           )}
 
-          <Card radius="lg" padding="sm" surface="surface-2">
+          <Card padding="sm" surface="surface-2">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
               <Segmented<'full' | 'zoom'>
                 size="sm"
@@ -592,27 +592,36 @@ export function MasteringCertificateModal() {
                   </g>
                 );
               })}
-              {refMarkers.map((hz) => {
-                const rx = freqToX(hz);
-                const label = hz === 22050 ? '22.05k' : `${(hz / 1000).toFixed(0)}k`;
-                return (
-                  <g key={hz}>
-                    <line
-                      x1={rx}
-                      y1={padT}
-                      x2={rx}
-                      y2={padT + plotH}
-                      stroke="var(--pd-hires)"
-                      strokeOpacity="0.35"
-                      strokeDasharray="2 3"
-                      strokeWidth="1"
-                    />
-                    <text x={rx + 3} y={padT + plotH - 6} fill="var(--pd-hires)" fontSize="9">
-                      {label}
-                    </text>
-                  </g>
-                );
-              })}
+              {(() => {
+                let lastLabelX = -Infinity;
+                return refMarkers.map((hz) => {
+                  const rx = freqToX(hz);
+                  const label = hz === 22050 ? '22.05k' : `${(hz / 1000).toFixed(0)}k`;
+                  const collidesPrev = rx - lastLabelX < 40;
+                  const collidesCutoff = cutoffX !== null && Math.abs(rx - cutoffX) < 42;
+                  const showLabel = !collidesPrev && !collidesCutoff && rx < width - 34;
+                  if (showLabel) lastLabelX = rx;
+                  return (
+                    <g key={hz}>
+                      <line
+                        x1={rx}
+                        y1={padT}
+                        x2={rx}
+                        y2={padT + plotH}
+                        stroke="var(--pd-hires)"
+                        strokeOpacity="0.35"
+                        strokeDasharray="2 3"
+                        strokeWidth="1"
+                      />
+                      {showLabel && (
+                        <text x={rx + 3} y={padT + plotH - 6} fill="var(--pd-hires)" fontSize="9">
+                          {label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                });
+              })()}
               <polygon
                 points={areaPoints}
                 fill={isHiRes ? 'var(--pd-hires)' : 'var(--pd-ink-1)'}
@@ -624,27 +633,32 @@ export function MasteringCertificateModal() {
                 strokeWidth="1.75"
                 points={points}
               />
-              {cutoffX !== null && (
-                <g>
-                  <line
-                    x1={cutoffX}
-                    y1={padT}
-                    x2={cutoffX}
-                    y2={padT + plotH}
-                    stroke="var(--pd-accent)"
-                    strokeDasharray="4 4"
-                    strokeWidth="1.5"
-                  />
-                  <text
-                    x={Math.min(cutoffX + 4, width - 108)}
-                    y={padT + 12}
-                    fill="var(--pd-accent)"
-                    fontSize="10"
-                  >
-                    Cutoff {((report.detected_cutoff_hz ?? 0) / 1000).toFixed(1)} kHz
-                  </text>
-                </g>
-              )}
+              {cutoffX !== null && (() => {
+                const anchorEnd = cutoffX > width - 124;
+                return (
+                  <g>
+                    <line
+                      x1={cutoffX}
+                      y1={padT}
+                      x2={cutoffX}
+                      y2={padT + plotH}
+                      stroke="var(--pd-accent)"
+                      strokeDasharray="4 4"
+                      strokeWidth="1.5"
+                    />
+                    <text
+                      x={anchorEnd ? cutoffX - 5 : cutoffX + 5}
+                      y={padT - 4}
+                      textAnchor={anchorEnd ? 'end' : 'start'}
+                      fill="var(--pd-accent)"
+                      fontSize="10"
+                      fontWeight="600"
+                    >
+                      Cutoff {((report.detected_cutoff_hz ?? 0) / 1000).toFixed(1)} kHz
+                    </text>
+                  </g>
+                );
+              })()}
               {hoverPoint && (
                 <g>
                   <line

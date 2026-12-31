@@ -123,7 +123,7 @@ export function OverlaysSection({
       {/* Interactive Trigger Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {/* Modal & ConfirmModal */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
+        <Card padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
           <div>
             <div className="pd-heading-sm text-[var(--pd-ink-1)]">Portaled Modal & Confirm</div>
             <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
@@ -141,7 +141,7 @@ export function OverlaysSection({
         </Card>
 
         {/* Sheet (Right & Bottom) */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
+        <Card padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
           <div>
             <div className="pd-heading-sm text-[var(--pd-ink-1)]">Portaled Sheet</div>
             <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
@@ -175,7 +175,7 @@ export function OverlaysSection({
         </Card>
 
         {/* Square ArtworkLightbox with Live Play/Pause Toggle */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
+        <Card padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4">
           <div>
             <div className="pd-heading-sm text-[var(--pd-ink-1)]">Square ArtworkLightbox</div>
             <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
@@ -205,7 +205,6 @@ export function OverlaysSection({
 
         {/* ContextMenu Trigger + Right-Click Pad */}
         <Card
-          radius="xl"
           padding="lg"
           surface="surface-2"
           onContextMenu={(e) => openCrateContextMenu(e, buildSampleContextItems(), ram.title)}
@@ -242,7 +241,7 @@ export function OverlaysSection({
         </Card>
 
         {/* Custom P1D Tooltip Targets */}
-        <Card radius="xl" padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4 md:col-span-2">
+        <Card padding="lg" surface="surface-2" className="flex flex-col justify-between gap-4 md:col-span-2">
           <div>
             <div className="pd-heading-sm text-[var(--pd-ink-1)]">Custom P1D Tooltip (`TooltipHost`)</div>
             <p className="pd-caption mt-1 text-[var(--pd-ink-2)]">
@@ -281,7 +280,7 @@ export function OverlaysSection({
       </div>
 
       {/* Live MiniPlayerBar Visual Specimen */}
-      <Card radius="xl" padding="lg" surface="surface-1" className="space-y-4">
+      <Card padding="lg" surface="surface-1" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="pd-heading-sm text-[var(--pd-ink-1)]">
@@ -517,7 +516,7 @@ export function OverlaysSection({
           </div>
           <div
             style={{
-              borderRadius: 'var(--r-md)',
+              borderRadius: 'var(--r-sm)',
               background:
                 'linear-gradient(180deg, rgba(167,139,250,0.35) 0%, rgba(60,198,122,0.28) 48%, rgba(9,9,11,0.92) 100%)',
               border: '1px solid var(--pd-hairline-strong)',
@@ -544,7 +543,7 @@ export function OverlaysSection({
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div
-              style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+              style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
               className="p-3"
             >
               <div className="pd-micro text-[var(--pd-ink-3)]">MD5 Integrity</div>
@@ -553,7 +552,7 @@ export function OverlaysSection({
               </div>
             </div>
             <div
-              style={{ borderRadius: 'var(--r-md)', backgroundColor: 'var(--pd-surface-1)' }}
+              style={{ borderRadius: 'var(--r-sm)', backgroundColor: 'var(--pd-surface-1)' }}
               className="p-3"
             >
               <div className="pd-micro text-[var(--pd-ink-3)]">Bitrate</div>

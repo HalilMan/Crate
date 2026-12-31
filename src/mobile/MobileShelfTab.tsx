@@ -684,7 +684,7 @@ export function MobileShelfTab({
         )}
 
         {!isOnline && sub === 'songs' ? (
-          <Card radius="lg" padding="lg" className="pd-body-sm text-center text-[var(--pd-ink-2)]">
+          <Card padding="lg" className="pd-body-sm text-center text-[var(--pd-ink-2)]">
             Songs require your PC online. Browse cached Albums &amp; Artists or use Search to queue
             offline.
           </Card>
@@ -695,7 +695,7 @@ export function MobileShelfTab({
                 <div className="grid grid-cols-2 gap-x-3 gap-y-4">
                   {Array.from({ length: 6 }).map((_, i) => (
                     <div key={i} className="space-y-2">
-                      <Skeleton className="aspect-square w-full" radius="md" />
+                      <Skeleton className="aspect-square w-full" radius="sm" />
                       <Skeleton className="h-3.5 w-3/4" radius="sm" />
                       <Skeleton className="h-3 w-1/2" radius="sm" />
                     </div>
@@ -881,7 +881,7 @@ export function MobileShelfTab({
                                 src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                                 fallbackSrc={alb.cover_url}
                                 alt={entry.displayTitle}
-                                radius="md"
+                                radius="sm"
                                 className="aspect-square w-full"
                               />
                               {isStacked && (

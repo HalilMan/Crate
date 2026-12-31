@@ -185,7 +185,7 @@ export function InlineTrackAction({
       <span
         style={{
           height: chipHeight,
-          borderRadius: compact ? '6px' : 'var(--r-sm)',
+          borderRadius: 'var(--r-sm)',
           backgroundColor: 'var(--pd-surface-3)',
           color: 'var(--pd-ink-2)',
         }}
@@ -211,7 +211,7 @@ export function InlineTrackAction({
           data-pd-tooltip="Queued — click to pick a source manually"
           style={{
             height: '24px',
-            borderRadius: '6px',
+            borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
             color: 'var(--pd-ink-1)',
           }}
@@ -241,7 +241,7 @@ export function InlineTrackAction({
         <span
           style={{
             height: chipHeight,
-            borderRadius: compact ? '6px' : 'var(--r-sm)',
+            borderRadius: 'var(--r-sm)',
             backgroundColor: 'var(--pd-surface-3)',
             color: 'var(--pd-ink-1)',
           }}
@@ -353,7 +353,7 @@ export function InlineTrackAction({
       <span
         style={{
           height: chipHeight,
-          borderRadius: compact ? '6px' : 'var(--r-sm)',
+          borderRadius: 'var(--r-sm)',
           backgroundColor: 'color-mix(in srgb, var(--pd-hires) 12%, transparent)',
           color: 'var(--pd-hires)',
         }}
@@ -370,9 +370,9 @@ export function InlineTrackAction({
       <span
         style={{
           height: chipHeight,
-          borderRadius: compact ? '6px' : 'var(--r-sm)',
+          borderRadius: 'var(--r-sm)',
           backgroundColor: 'color-mix(in srgb, var(--pd-ok) 12%, transparent)',
-          color: 'var(--pd-ok)',
+          color: 'var(--pd-ok-ink)',
         }}
         className={`${compact ? 'pd-micro px-2' : 'pd-caption px-3'} inline-flex items-center gap-1.5`}
       >
@@ -581,6 +581,7 @@ export function InlineAlbumAction({
 }) {
   const setDrawerOpen = useDownloadsUiStore((s) => s.setDrawerOpen);
   const openPicker = useCandidatePickerStore((s) => s.openPicker);
+  const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
 
   const activeJobs = albumJobs.filter(
     (j) =>
@@ -640,7 +641,7 @@ export function InlineAlbumAction({
             {avgPct}% · {activeJobs.length} active
           </span>
           <span className="text-[var(--pd-ink-2)]">
-            {totalSpeed > 0 ? formatSpeed(totalSpeed) : 'Searching'}
+            {studioTelemetry && totalSpeed > 0 ? formatSpeed(totalSpeed) : 'Downloading'}
           </span>
         </div>
         <div

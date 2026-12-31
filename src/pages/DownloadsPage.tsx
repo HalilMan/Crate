@@ -836,7 +836,7 @@ export function DownloadsPage() {
 
       {/* Aggregate Transfer Bar when actively downloading */}
       {counts.downloadingCount > 0 && (
-        <Card radius="xl" padding="md">
+        <Card padding="md">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
               <Icon name="downloading" size={20} filled className="text-[var(--pd-accent)]" />
@@ -928,7 +928,7 @@ export function DownloadsPage() {
       </div>
 
       {actionError && (
-        <Card radius="lg" padding="sm" surface="surface-2">
+        <Card padding="sm" surface="surface-2">
           <div className="flex items-center justify-between gap-3 px-2">
             <div className="flex items-center gap-2 text-[var(--pd-warn)]">
               <Icon name="warning" size={18} />
@@ -948,7 +948,7 @@ export function DownloadsPage() {
       {/* Main Downloads List */}
       <div key={filter} className="pd-view-enter">
       {visibleJobs.length === 0 ? (
-        <Card radius="xl" padding="lg">
+        <Card padding="lg">
           <EmptyState
             icon="download"
             title={jobs.length === 0 ? 'No downloads yet' : 'No matching downloads'}
@@ -1337,7 +1337,7 @@ export function DownloadsPage() {
           })}
         </div>
       ) : (
-        <Card radius="xl" padding="none" className="overflow-hidden">
+        <Card padding="none" className="overflow-hidden">
           <div className="divide-y divide-[var(--pd-hairline)]">
             {visibleJobs.map(renderJobRow)}
           </div>

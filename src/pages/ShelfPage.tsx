@@ -1014,7 +1014,7 @@ export function ShelfPage({
               </>
             )}
 
-            <div className="min-w-[104px] flex-1">
+            <div className="min-w-[240px] flex-1">
               <SearchInput
                 size="md"
                 data-crate-search="true"
@@ -1030,31 +1030,33 @@ export function ShelfPage({
               />
             </div>
 
-            {collectionView === 'albums' && (
-              <IconButton
-                size="md"
-                variant={stackEditions ? 'secondary' : 'ghost'}
-                icon="style"
-                active={stackEditions}
-                filled={stackEditions}
-                aria-pressed={stackEditions}
-                label={`Stack Editions${stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}`}
-                onClick={() => setStackEditions(!stackEditions)}
-              />
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {collectionView === 'albums' && (
+                <IconButton
+                  size="md"
+                  variant={stackEditions ? 'secondary' : 'ghost'}
+                  icon="style"
+                  active={stackEditions}
+                  filled={stackEditions}
+                  aria-pressed={stackEditions}
+                  label={`Stack Editions${stackedGroupCount > 0 ? ` (${stackedGroupCount})` : ''}`}
+                  onClick={() => setStackEditions(!stackEditions)}
+                />
+              )}
 
-            {collectionView !== 'songs' && (
-              <Segmented<CollectionLayout>
-                size="md"
-                value={libraryLayout}
-                onChange={setLibraryLayout}
-                aria-label="Library layout"
-                options={[
-                  { value: 'grid', icon: 'grid_view', tooltip: 'Grid view', ariaLabel: 'Grid view' },
-                  { value: 'list', icon: 'view_list', tooltip: 'List view', ariaLabel: 'List view' },
-                ]}
-              />
-            )}
+              {collectionView !== 'songs' && (
+                <Segmented<CollectionLayout>
+                  size="md"
+                  value={libraryLayout}
+                  onChange={setLibraryLayout}
+                  aria-label="Library layout"
+                  options={[
+                    { value: 'grid', icon: 'grid_view', tooltip: 'Grid view', ariaLabel: 'Grid view' },
+                    { value: 'list', icon: 'view_list', tooltip: 'List view', ariaLabel: 'List view' },
+                  ]}
+                />
+              )}
+            </div>
 
             {((collectionView === 'albums' && libraryLayout === 'list') ||
               collectionView === 'songs') && (
@@ -1141,7 +1143,7 @@ export function ShelfPage({
               <div className={`grid gap-4 ${gridClass}`}>
                 {Array.from({ length: 12 }).map((_, i) => (
                   <div key={i} className="space-y-2">
-                    <Skeleton className="aspect-square w-full" radius="md" />
+                    <Skeleton className="aspect-square w-full" radius="sm" />
                     <Skeleton className="h-3.5 w-3/4" radius="sm" />
                     <Skeleton className="h-3 w-1/2" radius="sm" />
                   </div>
@@ -1168,7 +1170,7 @@ export function ShelfPage({
                 }
               />
             ) : libraryLayout === 'list' ? (
-              <Card radius="xl" padding="none" className="overflow-hidden">
+              <Card padding="none" className="overflow-hidden">
                 <div className="divide-y divide-[var(--pd-hairline)]">
                   {stackedAlbums.map((entry) => {
                     const alb = entry.primary;
@@ -1538,7 +1540,7 @@ export function ShelfPage({
                         )
                       }
                       style={{
-                        borderRadius: 'var(--r-xl)',
+                        borderRadius: 'var(--r-lg)',
                         backgroundColor: isAlbumSelected ? 'var(--pd-accent-soft)' : undefined,
                         boxShadow: isAlbumSelected
                           ? 'inset 0 0 0 1.5px color-mix(in srgb, var(--pd-accent) 60%, transparent)'
@@ -1588,7 +1590,7 @@ export function ShelfPage({
                           </>
                         )}
                         <div
-                          style={{ borderRadius: 'var(--r-md)' }}
+                          style={{ borderRadius: 'var(--r-sm)' }}
                           className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
                         >
                           <LiveCardCover
@@ -1598,7 +1600,7 @@ export function ShelfPage({
                             src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
                             fallbackSrc={alb.cover_url}
                             alt={entry.displayTitle}
-                            radius="md"
+                            radius="sm"
                             className="pd-cover-zoom h-full w-full object-cover"
                           />
                           {isStacked && (
@@ -1654,7 +1656,7 @@ export function ShelfPage({
             <div className={`grid gap-4 ${gridClass}`}>
               {Array.from({ length: 12 }).map((_, i) => (
                 <div key={i} className="space-y-2">
-                  <Skeleton className="aspect-square w-full" radius="md" />
+                  <Skeleton className="aspect-square w-full" radius="sm" />
                   <Skeleton className="h-3.5 w-3/4" radius="sm" />
                   <Skeleton className="h-3 w-1/2" radius="sm" />
                 </div>
@@ -1681,7 +1683,7 @@ export function ShelfPage({
               }
             />
           ) : libraryLayout === 'list' ? (
-            <Card radius="xl" padding="none" className="overflow-hidden">
+            <Card padding="none" className="overflow-hidden">
               <div className="divide-y divide-[var(--pd-hairline)]">
                 {filteredArtists.map((artist) => (
                   <div
@@ -1849,7 +1851,7 @@ export function ShelfPage({
                       artist.display_name,
                     )
                   }
-                  style={{ borderRadius: 'var(--r-xl)' }}
+                  style={{ borderRadius: 'var(--r-lg)' }}
                   className="pd-press group flex flex-col p-2 text-left transition-colors hover:bg-[var(--pd-surface-2)]"
                 >
                   <div className="relative aspect-square w-full overflow-hidden rounded-full bg-[var(--pd-surface-2)]">
@@ -1921,11 +1923,11 @@ export function ShelfPage({
         <div className="space-y-5">
           {missingLoading ? (
             <div className="space-y-3">
-              <Skeleton className="h-24 w-full" radius="xl" />
-              <Skeleton className="h-24 w-full" radius="xl" />
+              <Skeleton className="h-24 w-full" radius="lg" />
+              <Skeleton className="h-24 w-full" radius="lg" />
             </div>
           ) : missingGroups.length === 0 ? (
-            <Card radius="xl" padding="lg">
+            <Card padding="lg">
               <EmptyState
                 icon="auto_awesome"
                 title="Zero missing tracks detected"
@@ -2149,10 +2151,10 @@ export function ShelfPage({
         <div className="space-y-4">
           {auditLoading || !auditData ? (
             <div className="space-y-3">
-              <Skeleton className="h-[88px] w-full" radius="xl" />
+              <Skeleton className="h-[88px] w-full" radius="lg" />
               <Skeleton className="h-10 w-full" radius="pill" />
-              <Skeleton className="h-16 w-full" radius="xl" />
-              <Skeleton className="h-16 w-full" radius="xl" />
+              <Skeleton className="h-16 w-full" radius="lg" />
+              <Skeleton className="h-16 w-full" radius="lg" />
             </div>
           ) : (
             <>
@@ -2222,7 +2224,7 @@ export function ShelfPage({
                   value={labSearch}
                   onValueChange={setLabSearch}
                   placeholder="Filter tracks or albums…"
-                  wrapperClassName="min-w-[160px] flex-1"
+                  wrapperClassName="min-w-[240px] flex-1"
                 />
 
                 <IconButton
@@ -2254,7 +2256,7 @@ export function ShelfPage({
               {/* 3. Issue List: Grouped By Album */}
               <div key={effectiveLabFilter} className="pd-view-enter space-y-3">
                 {masteringData.albumGroups.length === 0 ? (
-                  <Card radius="xl" padding="lg">
+                  <Card padding="lg">
                     <EmptyState
                       icon="verified"
                       title={

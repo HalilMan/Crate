@@ -258,7 +258,7 @@ function AdvancedAccordion({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <Card radius="lg" padding="none" className="overflow-hidden">
+    <Card padding="none" className="overflow-hidden">
       <button
         type="button"
         aria-expanded={open}
@@ -319,10 +319,12 @@ function canonicalizeTab(tab: SettingsTab): CanonicalSection {
 
 function renderTemplatePreview(tpl: string): string {
   const safe = (tpl || '{track} - {title}')
-    .replace(/\{track\}/gi, '04')
+    .replace(/\{track(?::0?(\d+))?\}/gi, (_, pad) => '4'.padStart(pad ? Number(pad) : 2, '0'))
+    .replace(/\{disc(?::0?(\d+))?\}/gi, (_, pad) => '1'.padStart(pad ? Number(pad) : 1, '0'))
     .replace(/\{artist\}/gi, 'PinkPantheress')
     .replace(/\{title\}/gi, 'Capable of love')
-    .replace(/\{album\}/gi, 'Heaven knows');
+    .replace(/\{album\}/gi, 'Heaven knows')
+    .replace(/\{year\}/gi, '2023');
   return `${safe}.flac`;
 }
 
@@ -976,7 +978,7 @@ export function SettingsModal({
           </div>
 
           {settingsSearch.trim() && (
-            <Card radius="lg" padding="sm" className="mt-2.5 border border-[var(--pd-hairline)]">
+            <Card padding="sm" className="mt-2.5 border border-[var(--pd-hairline)]">
               {searchMatches.length === 0 ? (
                 <p className="pd-caption px-2 py-2 text-[var(--pd-ink-3)]">
                   No settings matched &ldquo;{settingsSearch.trim()}&rdquo;. Try font, oled, port, upnp, fanart, noctis, incognito, shortcut, backup, or diagnostic.
@@ -1035,6 +1037,29 @@ export function SettingsModal({
           <nav
             ref={navScrollRef}
             aria-label="Settings categories"
+            style={
+              navScrollState.left && navScrollState.right
+                ? {
+                    maskImage:
+                      'linear-gradient(to right, transparent 0, black 28px, black calc(100% - 28px), transparent 100%)',
+                    WebkitMaskImage:
+                      'linear-gradient(to right, transparent 0, black 28px, black calc(100% - 28px), transparent 100%)',
+                  }
+                : navScrollState.left
+                  ? {
+                      maskImage: 'linear-gradient(to right, transparent 0, black 28px, black 100%)',
+                      WebkitMaskImage:
+                        'linear-gradient(to right, transparent 0, black 28px, black 100%)',
+                    }
+                  : navScrollState.right
+                    ? {
+                        maskImage:
+                          'linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%)',
+                        WebkitMaskImage:
+                          'linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%)',
+                      }
+                    : undefined
+            }
             className="pd-scrollbar-none flex min-w-0 flex-1 shrink-0 gap-1 overflow-x-auto pb-1 lg:w-[228px] lg:flex-col lg:overflow-visible lg:pb-0"
           >
             {SETTINGS_CATEGORIES.map((cat) => {
@@ -1060,11 +1085,9 @@ export function SettingsModal({
                     <span className="whitespace-nowrap lg:truncate">{cat.label}</span>
                   </span>
                   {isSearchHit && (
-                    <span
-                      aria-hidden="true"
-                      style={{ backgroundColor: 'var(--pd-accent)' }}
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    />
+                    <Badge tone="accent" className="shrink-0">
+                      Match
+                    </Badge>
                   )}
                 </button>
               );
@@ -1088,7 +1111,7 @@ export function SettingsModal({
           {/* 1. APPEARANCE */}
           {activeSection === 'appearance' && (
             <>
-              <Card radius="xl" padding="lg" className="space-y-5">
+              <Card padding="lg" className="space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Theme &amp; Dynamic Color</h2>
@@ -1204,7 +1227,7 @@ export function SettingsModal({
                                     backgroundColor: swatch.hex,
                                     boxShadow: selected
                                       ? '0 0 0 2px var(--pd-surface-2), 0 0 0 4px var(--pd-accent)'
-                                      : 'inset 0 0 0 1px rgba(255, 255, 255, 0.18)',
+                                      : 'inset 0 0 0 1px var(--pd-hairline-strong)',
                                   }}
                                   className="pd-press flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white"
                                 >
@@ -1231,7 +1254,7 @@ export function SettingsModal({
               </Card>
 
               {/* Live Appearance Preview Card */}
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div>
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Live Preview</h2>
                   <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -1246,7 +1269,7 @@ export function SettingsModal({
               </Card>
 
               {/* Accessibility, Display, Bandwidth & Notifications */}
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div>
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">
                     Display, Bandwidth &amp; Notifications
@@ -1369,7 +1392,7 @@ export function SettingsModal({
                 </div>
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-5">
+              <Card padding="lg" className="space-y-5">
                 <div>
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">App Icon</h2>
                   <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -1648,7 +1671,7 @@ export function SettingsModal({
           {/* 2. SIDEBAR & NAVIGATION */}
           {activeSection === 'sidebar' && (
             <div className="space-y-4">
-              <Card radius="xl" padding="lg" className="space-y-2">
+              <Card padding="lg" className="space-y-2">
                 <div>
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Behavior</h2>
                   <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -1663,7 +1686,7 @@ export function SettingsModal({
                 />
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-5">
+              <Card padding="lg" className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Sidebar Customization</h2>
@@ -1696,7 +1719,7 @@ export function SettingsModal({
                 />
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-5">
+              <Card padding="lg" className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Home Layout</h2>
@@ -1761,7 +1784,7 @@ export function SettingsModal({
           {/* 3. LIBRARY & FOLDERS */}
           {activeSection === 'library' && (
             <>
-              <Card radius="xl" padding="lg">
+              <Card padding="lg">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Music Library Folder</h2>
@@ -1810,7 +1833,7 @@ export function SettingsModal({
                   <div className="overflow-hidden">
                     <div
                       style={{
-                        borderRadius: 'var(--r-md)',
+                        borderRadius: 'var(--r-sm)',
                         backgroundColor: 'var(--pd-surface-3)',
                       }}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
@@ -1843,7 +1866,7 @@ export function SettingsModal({
                 </div>
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-2">
+              <Card padding="lg" className="space-y-2">
                 <ToggleRow
                   title="Fetch Synced Lyrics on Import"
                   description="Automatically save .lrc lyrics alongside imported lossless tracks."
@@ -2008,7 +2031,7 @@ export function SettingsModal({
           {/* 4. DOWNLOADS & SOULSEEK */}
           {activeSection === 'downloads' && (
             <>
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Soulseek Connection</h2>
@@ -2100,7 +2123,7 @@ export function SettingsModal({
                   <div className="overflow-hidden">
                     <div
                       style={{
-                        borderRadius: 'var(--r-md)',
+                        borderRadius: 'var(--r-sm)',
                         backgroundColor: 'var(--pd-surface-3)',
                       }}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
@@ -2159,7 +2182,7 @@ export function SettingsModal({
                 </div>
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Queue &amp; Limits</h2>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -2265,7 +2288,7 @@ export function SettingsModal({
                     <div className="overflow-hidden">
                       <div
                         style={{
-                          borderRadius: 'var(--r-md)',
+                          borderRadius: 'var(--r-sm)',
                           backgroundColor: 'var(--pd-surface-3)',
                         }}
                         className="mt-2 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
@@ -2432,7 +2455,7 @@ export function SettingsModal({
                             </p>
                             <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
                               {p.reject_count} rejects · {p.stall_count} stalls · {p.fake_count} fakes
-                              {p.avg_speed_bps > 0 ? ` · ${formatSpeed(p.avg_speed_bps)}` : ''}
+                              {studioTelemetry && p.avg_speed_bps > 0 ? ` · ${formatSpeed(p.avg_speed_bps)}` : ''}
                             </p>
                           </div>
                           <Button
@@ -2456,7 +2479,7 @@ export function SettingsModal({
 
           {/* 5. PHONE & REMOTE */}
           {activeSection === 'remote' && (
-            <Card radius="xl" padding="lg" className="space-y-5">
+            <Card padding="lg" className="space-y-5">
               <div>
                 <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Android Companion &amp; Remote Access</h2>
                 <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
@@ -2493,7 +2516,7 @@ export function SettingsModal({
                   <div className="overflow-hidden">
                     <div
                       style={{
-                        borderRadius: 'var(--r-md)',
+                        borderRadius: 'var(--r-sm)',
                         backgroundColor: 'var(--pd-surface-3)',
                       }}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
@@ -2604,7 +2627,13 @@ export function SettingsModal({
                           {copiedKey === 'caddy' ? 'Copied' : 'Copy'}
                         </Button>
                       </div>
-                      <pre className="selectable pd-tabular mt-1 overflow-x-auto rounded-xl bg-[var(--pd-surface-3)] p-3 text-[12px] text-[var(--pd-ink-1)]">
+                      <pre
+                        style={{
+                          fontFamily: 'var(--pd-font-ui)',
+                          borderRadius: 'var(--r-sm)',
+                        }}
+                        className="selectable pd-tabular mt-1 overflow-x-auto bg-[var(--pd-surface-3)] p-3 text-[12px] text-[var(--pd-ink-1)]"
+                      >
                         {caddySnippet}
                       </pre>
                     </div>
@@ -2618,11 +2647,10 @@ export function SettingsModal({
           {activeSection === 'audio' && (
             <div className="space-y-5">
               <Card
-                radius="xl"
                 padding="lg"
                 style={
                   incognitoListening
-                    ? { boxShadow: 'inset 0 0 0 1px rgba(148, 163, 184, 0.34)' }
+                    ? { boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--pd-ink-2) 34%, transparent)' }
                     : undefined
                 }
                 className="space-y-4"
@@ -2706,7 +2734,7 @@ export function SettingsModal({
                 </div>
               </Card>
 
-              <Card radius="xl" padding="lg">
+              <Card padding="lg">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <span
@@ -2813,7 +2841,7 @@ export function SettingsModal({
           {/* 7. ABOUT & UPDATES */}
           {activeSection === 'updates' && (
             <div className="space-y-5">
-              <Card radius="xl" padding="lg" className="space-y-5">
+              <Card padding="lg" className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
                     <span className="block h-12 w-12 shrink-0 overflow-hidden rounded-[22%] shadow-sm">
@@ -2923,7 +2951,7 @@ export function SettingsModal({
               </Card>
 
               {/* Portable .cratebak Backup & Sanitized Diagnostics */}
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div>
                   <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">
                     Backup &amp; Diagnostics
@@ -2994,7 +3022,7 @@ export function SettingsModal({
                 )}
               </Card>
 
-              <Card radius="xl" padding="lg" className="space-y-4">
+              <Card padding="lg" className="space-y-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <div>
                     <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">What&apos;s New</h3>
@@ -3017,7 +3045,7 @@ export function SettingsModal({
                           type="button"
                           aria-expanded={expanded}
                           onClick={() => toggleReleaseExpanded(rel.version)}
-                          style={{ borderRadius: 'var(--r-md)' }}
+                          style={{ borderRadius: 'var(--r-sm)' }}
                           className="group -mx-2 flex w-[calc(100%+16px)] cursor-pointer items-center justify-between gap-3 px-2 py-1.5 text-left transition-colors hover:bg-[var(--pd-surface-3)]/50"
                         >
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
