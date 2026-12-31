@@ -888,13 +888,7 @@ export function MobileShelfTab({
                                 <span
                                   data-testid="stacked-edition-pill"
                                   aria-label={`${entry.editions.length} editions`}
-                                  style={{
-                                    borderRadius: 'var(--r-pill)',
-                                    backgroundColor: 'rgba(12, 12, 15, 0.78)',
-                                    border: '1px solid rgba(255, 255, 255, 0.14)',
-                                    color: '#f7f7f8',
-                                  }}
-                                  className="pd-micro pd-tabular pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 px-2 py-0.5 font-medium backdrop-blur-sm"
+                                  className="pd-cover-scrim-pill pd-micro pd-tabular pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 px-2 py-0.5 font-medium"
                                 >
                                   <Icon name="layers" size={13} />
                                   <span>{entry.editions.length}</span>

@@ -90,7 +90,7 @@ export function MobileExploreView({
       if (missingTracks.length === 0) {
         pushToast({
           title: 'Already in library',
-          subtitle: `${item.artist_name} — ${item.title}`,
+          subtitle: `${item.artist_name} · ${item.title}`,
           tone: 'default',
         });
         return;
@@ -167,62 +167,15 @@ export function MobileExploreView({
     return (
       <div
         key={`${item.provider}-${item.id}`}
-        className={compactWidth ? 'w-[144px] shrink-0' : 'min-w-0'}
+        style={{
+          borderRadius: 'var(--r-lg)',
+          backgroundColor: 'var(--pd-surface-1)',
+          border: '1px solid var(--pd-hairline)',
+        }}
+        className={`flex flex-col justify-between gap-2.5 p-2 ${
+          compactWidth ? 'w-[156px] shrink-0' : 'min-w-0'
+        }`}
       >
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() =>
-              onOpenCatalogAlbum(item.provider, item.id, null, {
-                title: item.title,
-                artistName: item.artist_name,
-                coverUrl: item.cover_url,
-                year: item.release_date ? item.release_date.slice(0, 4) : null,
-                releaseType: item.release_type,
-                trackCount: item.track_count,
-              })
-            }
-            className="pd-press block w-full text-left"
-          >
-            <CoverImage
-              src={item.cover_url}
-              alt={item.title}
-              radius="sm"
-              className="aspect-square w-full"
-            />
-          </button>
-          {isAlbumOwned(item) && <OwnedCoverBadge />}
-          <button
-            type="button"
-            aria-label={isQueued ? `View ${item.title} in Downloads` : `Grab ${item.title}`}
-            disabled={isGrabbing}
-            onClick={() => {
-              if (isQueued && onOpenDownloads) {
-                onOpenDownloads();
-              } else if (!isQueued) {
-                void grabRelease(item);
-              }
-            }}
-            className="pd-press absolute bottom-1 right-1 z-10 flex h-11 w-11 items-end justify-end p-1"
-          >
-            <span
-              style={
-                isQueued
-                  ? { backgroundColor: 'var(--pd-accent)', color: 'var(--pd-accent-ink)' }
-                  : undefined
-              }
-              className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-xs ring-1 ring-white/15 ${
-                isQueued ? '' : 'bg-black/70 text-white'
-              }`}
-            >
-              <Icon
-                name={isGrabbing ? 'progress_activity' : isQueued ? 'downloading' : 'download'}
-                size={19}
-                className={isGrabbing ? 'animate-spin' : ''}
-              />
-            </span>
-          </button>
-        </div>
         <button
           type="button"
           onClick={() =>
@@ -235,17 +188,49 @@ export function MobileExploreView({
               trackCount: item.track_count,
             })
           }
-          className="mt-2 block w-full text-left"
+          className="pd-press flex min-w-0 flex-col text-left"
         >
-          <p className="pd-body-sm w-full truncate font-medium text-[var(--pd-ink-1)]">
+          <div
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className="relative aspect-square w-full overflow-hidden bg-[var(--pd-surface-2)]"
+          >
+            <CoverImage
+              src={item.cover_url}
+              alt={item.title}
+              radius="sm"
+              className="h-full w-full"
+            />
+            {isAlbumOwned(item) && <OwnedCoverBadge />}
+          </div>
+          <p className="pd-body-sm mt-2 w-full truncate font-medium text-[var(--pd-ink-1)]">
             {item.title}
           </p>
           <p className="pd-caption w-full truncate text-[var(--pd-ink-2)]">
             {item.artist_name}
             {item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}
           </p>
-          <p className="pd-micro mt-0.5 w-full truncate text-[var(--pd-ink-3)]">{item.reason}</p>
+          {item.reason && (
+            <p className="pd-micro mt-0.5 w-full truncate text-[var(--pd-ink-3)]">{item.reason}</p>
+          )}
         </button>
+        <Button
+          size="md"
+          variant={isQueued ? 'primary' : 'secondary'}
+          fullWidth
+          icon={isQueued ? 'downloading' : 'download'}
+          loading={isGrabbing}
+          disabled={isGrabbing}
+          className="min-h-[44px]"
+          onClick={() => {
+            if (isQueued && onOpenDownloads) {
+              onOpenDownloads();
+            } else if (!isQueued) {
+              void grabRelease(item);
+            }
+          }}
+        >
+          {isQueued ? 'Hunting...' : 'Grab'}
+        </Button>
       </div>
     );
   };

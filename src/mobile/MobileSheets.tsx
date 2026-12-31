@@ -1157,7 +1157,7 @@ export function MobileSettingsPage({
           >
             Manage Genre Aliases
           </Button>
-          <GenreAliasModal open={genreAliasOpen} onClose={() => setGenreAliasOpen(false)} />
+          <GenreAliasModal mobile open={genreAliasOpen} onClose={() => setGenreAliasOpen(false)} />
         </Card>
       </div>
     );
@@ -1370,9 +1370,8 @@ export function MobileSettingsPage({
                 </Badge>
                 {fontScale !== 1 && (
                   <Button
-                    size="sm"
+                    size="lg"
                     variant="ghost"
-                    style={{ minHeight: '44px', height: '44px' }}
                     onClick={() => setFontScale(1)}
                   >
                     Reset
@@ -1536,17 +1535,10 @@ export function MobileSettingsPage({
             </div>
             <Button
               variant="secondary"
-              size="sm"
+              size="lg"
               icon="delete_sweep"
               disabled={!isOnline}
               loading={clearMediaCacheMut.isPending}
-              style={{
-                borderRadius: 'var(--r-pill)',
-                minHeight: '44px',
-                height: '44px',
-                paddingLeft: '14px',
-                paddingRight: '14px',
-              }}
               onClick={() => clearMediaCacheMut.mutate()}
             >
               Clear
@@ -1575,8 +1567,7 @@ export function MobileSettingsPage({
               </span>
               <Button
                 variant="ghost"
-                size="sm"
-                style={{ minHeight: '44px', height: '44px' }}
+                size="lg"
                 onClick={resetHomeCustomization}
               >
                 Reset

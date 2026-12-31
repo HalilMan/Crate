@@ -470,7 +470,7 @@ export function PairingScreen({
         paddingTop: 'var(--p1a-safe-top)',
         paddingBottom: 'var(--p1a-safe-bottom)',
       }}
-      className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]"
+      className="pd-scrollbar-none h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]"
     >
       {content}
     </div>

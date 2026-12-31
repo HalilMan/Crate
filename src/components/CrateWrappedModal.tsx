@@ -9,6 +9,7 @@ export interface CrateWrappedModalProps {
   onClose: () => void;
   stats: StatsOverviewResponse;
   range: StatsRange;
+  isMobile?: boolean;
 }
 
 const RANGE_LABELS: Record<StatsRange, string> = {
@@ -84,11 +85,13 @@ function PrivacyPill({
   active,
   icon,
   label,
+  mobile = false,
   onClick,
 }: {
   active: boolean;
   icon: string;
   label: string;
+  mobile?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -104,7 +107,9 @@ function PrivacyPill({
           ? '1px solid color-mix(in srgb, var(--pd-accent) 42%, transparent)'
           : '1px solid var(--pd-hairline)',
       }}
-      className="pd-press pd-caption inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)]"
+      className={`pd-press pd-caption inline-flex cursor-pointer items-center gap-1.5 px-3 font-medium transition-colors hover:text-[var(--pd-ink-1)] ${
+        mobile ? 'min-h-[44px]' : 'h-8'
+      }`}
     >
       <Icon name={icon} size={16} filled={active} />
       <span>{label}</span>
@@ -117,6 +122,7 @@ export function CrateWrappedModal({
   onClose,
   stats,
   range,
+  isMobile = false,
 }: CrateWrappedModalProps) {
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -187,20 +193,21 @@ export function CrateWrappedModal({
       open={open}
       onClose={onClose}
       title="Crate Wrapped"
-      subtitle="Privacy-aware local snapshot — rendered on your device with zero cloud calls"
+      subtitle="Privacy-aware local snapshot, rendered on your device with zero cloud calls"
       maxWidth="lg"
+      closeButtonSize={isMobile ? 'lg' : 'sm'}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="pd-caption text-[var(--pd-ink-3)]">
             2× retina PNG · OKLCH theme matched
           </span>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="md" onClick={onClose}>
+            <Button variant="secondary" size={isMobile ? 'lg' : 'md'} onClick={onClose}>
               Close
             </Button>
             <Button
               variant="primary"
-              size="md"
+              size={isMobile ? 'lg' : 'md'}
               icon="download"
               loading={exporting}
               onClick={() => void handleSavePng()}
@@ -222,18 +229,21 @@ export function CrateWrappedModal({
           </div>
           <div className="flex flex-wrap gap-2">
             <PrivacyPill
+              mobile={isMobile}
               active={hideNames}
               icon={hideNames ? 'visibility_off' : 'person'}
               label={hideNames ? 'Artist & Album Blurred' : 'Blur Artist & Album'}
               onClick={() => setHideNames((v) => !v)}
             />
             <PrivacyPill
+              mobile={isMobile}
               active={hideHours}
               icon={hideHours ? 'visibility_off' : 'schedule'}
               label={hideHours ? 'Hours & Plays Blurred' : 'Blur Hours & Plays'}
               onClick={() => setHideHours((v) => !v)}
             />
             <PrivacyPill
+              mobile={isMobile}
               active={hideCollectorCounts}
               icon={hideCollectorCounts ? 'visibility_off' : 'shield'}
               label={hideCollectorCounts ? 'Collector Counts Blurred' : 'Blur Collector Counts'}

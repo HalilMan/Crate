@@ -67,7 +67,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           aria-label="Clear search"
           onClick={handleClear}
           className={`pd-press inline-flex items-center justify-center rounded-full text-[var(--pd-ink-3)] hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer ${
-            rest.size === 'lg' ? 'h-8 w-8' : 'h-6 w-6'
+            rest.size === 'lg' ? 'h-11 w-11 -mr-1.5' : 'h-6 w-6'
           }`}
         >
           <Icon name="close" size={rest.size === 'lg' ? 18 : 16} />

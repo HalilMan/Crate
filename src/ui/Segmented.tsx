@@ -140,7 +140,7 @@ export function Segmented<T extends string>({
             data-pd-tooltip={opt.tooltip}
             onClick={() => onChange(opt.value)}
             style={{
-              height: '100%',
+              height: size === 'lg' ? '44px' : '100%',
               width: iconOnly && !fullWidth ? `calc(${spec.height} - ${inset * 2 + 2}px)` : undefined,
               borderRadius: 'var(--r-pill)',
               fontSize: fullWidth && options.length >= 4 && size === 'lg' ? '13px' : spec.fontSize,
@@ -148,6 +148,8 @@ export function Segmented<T extends string>({
               color: active ? 'var(--pd-ink-1)' : 'var(--pd-ink-2)',
             }}
             className={`pd-press relative z-[1] inline-flex shrink-0 items-center justify-center font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              size === 'lg' ? '-my-[5px] min-h-[44px] min-w-[44px] py-1' : ''
+            } ${
               iconOnly
                 ? 'px-0'
                 : fullWidth

@@ -11,6 +11,7 @@ export interface ModalProps {
   subtitle?: string;
   ariaLabel?: string;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl';
+  closeButtonSize?: 'sm' | 'md' | 'lg';
   glass?: boolean;
   className?: string;
   children: ReactNode;
@@ -31,6 +32,7 @@ export function Modal({
   subtitle,
   ariaLabel,
   maxWidth = 'md',
+  closeButtonSize = 'sm',
   glass = true,
   className = '',
   children,
@@ -90,7 +92,14 @@ export function Modal({
                 <p className="pd-caption mt-0.5 truncate text-[var(--pd-ink-2)]">{subtitle}</p>
               )}
             </div>
-            <IconButton icon="close" label="Close" size="sm" variant="ghost" pill onClick={onClose} />
+            <IconButton
+              icon="close"
+              label="Close"
+              size={closeButtonSize}
+              variant="ghost"
+              pill
+              onClick={onClose}
+            />
           </div>
         )}
 

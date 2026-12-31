@@ -24,6 +24,7 @@ import {
   Segmented,
 } from '../ui';
 import { hapticMedium } from './mobileNative';
+import { MobileToolbarPill } from './MobilePrimitives';
 import { MobileSheet } from './MobileSheet';
 import {
   MobileActionSheet,
@@ -460,10 +461,18 @@ export function MobileDeckTab({
   }, [filtered, groupByAlbum]);
 
   const hasBulkActions =
-    isOnline && (counts.suspect > 0 || counts.action > 0 || counts.failed > 0 || counts.done > 0);
+    groupByAlbum ||
+    (isOnline && (counts.suspect > 0 || counts.action > 0 || counts.failed > 0 || counts.done > 0));
 
   const openBulkMenu = () => {
     const actions: MobileActionSheetItem[] = [];
+    if (groupByAlbum) {
+      actions.push({
+        label: compactGrouped ? 'Switch to Standard Density' : 'Switch to Compact Density',
+        icon: compactGrouped ? 'view_agenda' : 'view_headline',
+        onSelect: () => setCompactGrouped(!compactGrouped),
+      });
+    }
     if (counts.suspect > 0) {
       actions.push({
         label: `Approve Suspect (${counts.suspect})`,
@@ -887,64 +896,27 @@ export function MobileDeckTab({
             size="lg"
             value={search}
             onValueChange={setSearch}
-            placeholder={studioTelemetry ? 'Filter track or peer' : 'Filter tracks or albums'}
+            placeholder="Filter downloads"
             wrapperClassName="min-w-0 flex-1"
           />
-          <div
-            style={{
-              height: 'var(--pd-h-lg)',
-              borderRadius: 'var(--r-pill)',
-              backgroundColor: 'var(--pd-surface-2)',
-              boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-            }}
-            className="inline-flex shrink-0 items-center overflow-hidden"
-          >
-            <button
-              type="button"
-              aria-label="Group by album"
-              aria-pressed={groupByAlbum}
-              onClick={() => setGroupByAlbum(!groupByAlbum)}
-              style={{
-                backgroundColor: groupByAlbum ? 'var(--pd-accent-soft)' : 'transparent',
-                color: groupByAlbum ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-              }}
-              className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-            >
-              <Icon name="layers" size={20} filled={groupByAlbum} />
-            </button>
-            {groupByAlbum && (
-              <>
-                <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
-                <button
-                  type="button"
-                  aria-label={compactGrouped ? 'Standard Grouped' : 'Compact Grouped'}
-                  aria-pressed={compactGrouped}
-                  onClick={() => setCompactGrouped(!compactGrouped)}
-                  style={{
-                    backgroundColor: compactGrouped ? 'var(--pd-accent-soft)' : 'transparent',
-                    color: compactGrouped ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon
-                    name={compactGrouped ? 'view_headline' : 'view_agenda'}
-                    size={20}
-                    filled={compactGrouped}
-                  />
-                </button>
-              </>
-            )}
-            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]" />
-            <button
-              type="button"
-              aria-label="Queue actions"
-              disabled={!hasBulkActions}
-              onClick={openBulkMenu}
-              className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Icon name="more_vert" size={20} />
-            </button>
-          </div>
+          <MobileToolbarPill
+            items={[
+              {
+                key: 'group',
+                icon: 'layers',
+                label: 'Group by album',
+                active: groupByAlbum,
+                onClick: () => setGroupByAlbum(!groupByAlbum),
+              },
+              {
+                key: 'actions',
+                icon: 'more_vert',
+                label: 'Queue actions',
+                disabled: !hasBulkActions,
+                onClick: openBulkMenu,
+              },
+            ]}
+          />
         </div>
       </div>
 

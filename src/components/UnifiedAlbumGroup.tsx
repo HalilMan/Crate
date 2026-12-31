@@ -203,50 +203,68 @@ export function UnifiedAlbumGroup({
         )}
 
         {/* Flush-Left 44x44 Album Cover on Shared X-Axis + Desktop Cover-Hover Chevron */}
-        <div
-          style={{ borderRadius: 'var(--r-sm)' }}
-          className="relative h-11 w-11 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] shadow-sm"
-        >
-          <CoverImage
-            src={coverUrl}
-            alt={title}
-            radius="sm"
-            className="h-11 w-11 object-cover"
-          />
-          {!mobile && (
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white transition-opacity duration-150 ${
-                expanded
-                  ? 'opacity-0 group-hover/hdr:opacity-100'
-                  : 'opacity-75 group-hover/hdr:opacity-100'
-              }`}
-            >
-              <Icon
-                name="expand_more"
-                size={22}
-                className={`transition-transform duration-200 ${
-                  expanded ? 'rotate-180' : 'rotate-0'
+        {mobile && onTitleClick ? (
+          <button
+            type="button"
+            aria-label={titleTooltip ?? `Open ${title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTitleClick();
+            }}
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className="pd-press relative h-11 w-11 shrink-0 cursor-pointer overflow-hidden bg-[var(--pd-surface-3)] shadow-sm"
+          >
+            <CoverImage
+              src={coverUrl}
+              alt={title}
+              radius="sm"
+              className="h-11 w-11 object-cover"
+            />
+          </button>
+        ) : (
+          <div
+            style={{ borderRadius: 'var(--r-sm)' }}
+            className="relative h-11 w-11 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] shadow-sm"
+          >
+            <CoverImage
+              src={coverUrl}
+              alt={title}
+              radius="sm"
+              className="h-11 w-11 object-cover"
+            />
+            {!mobile && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white transition-opacity duration-150 ${
+                  expanded
+                    ? 'opacity-0 group-hover/hdr:opacity-100'
+                    : 'opacity-75 group-hover/hdr:opacity-100'
                 }`}
-              />
-            </div>
-          )}
-        </div>
+              >
+                <Icon
+                  name="expand_more"
+                  size={22}
+                  className={`transition-transform duration-200 ${
+                    expanded ? 'rotate-180' : 'rotate-0'
+                  }`}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Title + Artist / Summary */}
         <div className="min-w-0 flex-1">
           {kindLabel && <p className="pd-micro text-[var(--pd-ink-3)]">{kindLabel}</p>}
-          {onTitleClick ? (
+          {onTitleClick && !mobile ? (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onTitleClick();
               }}
-              data-pd-tooltip={mobile ? undefined : titleTooltip}
-              className={`${
-                mobile ? 'pd-body-sm' : 'pd-body-md'
-              } block max-w-full truncate text-left font-semibold text-[var(--pd-ink-1)] cursor-pointer hover:underline`}
+              data-pd-tooltip={titleTooltip}
+              className="pd-body-md block max-w-full truncate text-left font-semibold text-[var(--pd-ink-1)] cursor-pointer hover:underline"
             >
               {title}
             </button>
@@ -259,7 +277,13 @@ export function UnifiedAlbumGroup({
               {title}
             </p>
           )}
-          <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">{subtitle}</p>
+          <div
+            className={`pd-caption pd-tabular text-[var(--pd-ink-2)] ${
+              typeof subtitle === 'string' ? 'truncate' : 'min-w-0'
+            }`}
+          >
+            {subtitle}
+          </div>
         </div>
 
         {/* Right-aligned Badges, Actions, and Touch Expand Cue */}

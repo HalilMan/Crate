@@ -29,43 +29,13 @@ import {
   Segmented,
 } from '../ui';
 import { hapticMedium } from './mobileNative';
+import { MobileFilterChip, MobileToolbarPill } from './MobilePrimitives';
 import { MobileSheet } from './MobileSheet';
 import { MobileActionSheet, type MobileActionSheetItem, type MobileCertPayload } from './MobileSheets';
 import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { usePullToRefresh } from './usePullToRefresh';
 
 export type MobileStudioSub = 'lab' | 'wanted';
-
-function StudioFilterChip({
-  active,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      style={{
-        borderRadius: 'var(--r-pill)',
-        backgroundColor: active ? 'var(--pd-accent-soft)' : 'var(--pd-surface-1)',
-        border: active
-          ? '1px solid color-mix(in srgb, var(--pd-accent) 40%, transparent)'
-          : '1px solid var(--pd-hairline)',
-        color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-      }}
-      className={`pd-press pd-body-sm inline-flex min-h-[44px] items-center whitespace-nowrap px-3.5 cursor-pointer transition-colors ${
-        active ? 'font-semibold' : 'font-medium hover:text-[var(--pd-ink-1)]'
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
 
 export function MobileStudioTab({
   scrollRef,
@@ -353,7 +323,7 @@ export function MobileStudioTab({
   const primaryLabAction = useMemo(() => {
     if (effectiveLabFilter === 'corrupted' && masteringData.activeCorruptedCount > 0) {
       return {
-        label: `Fix Corrupted (${masteringData.activeCorruptedCount})`,
+        label: `Fix (${masteringData.activeCorruptedCount})`,
         icon: 'swap_horiz',
         variant: 'danger' as const,
         loading: enqueueMut.isPending,
@@ -383,7 +353,7 @@ export function MobileStudioTab({
     }
     if (masteringData.activeCorruptedCount > 0) {
       return {
-        label: `Fix Corrupted (${masteringData.activeCorruptedCount})`,
+        label: `Fix (${masteringData.activeCorruptedCount})`,
         icon: 'swap_horiz',
         variant: 'danger' as const,
         loading: enqueueMut.isPending,
@@ -474,7 +444,7 @@ export function MobileStudioTab({
                 <button
                   type="button"
                   onClick={() => setBestAvailableSheetOpen(true)}
-                  className="pd-press pd-caption pd-tabular inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)] hover:text-[var(--pd-ink-1)]"
+                  className="pd-press pd-caption pd-tabular inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[var(--pd-ink-2)] transition-colors hover:bg-[var(--pd-surface-2)] hover:text-[var(--pd-ink-1)]"
                 >
                   <Icon name="lock" size={14} />
                   Best Available ({audit?.best_available_count})
@@ -503,7 +473,7 @@ export function MobileStudioTab({
               ]}
             />
 
-            {/* 3. Single Compact Control Row: 1 primary CTA + unified density/expand/actions pill */}
+            {/* 3. Single Compact Control Row: 1 primary CTA + 2-icon density/tools pill (88px) */}
             <div className="flex w-full min-w-0 items-center gap-2">
               <Button
                 size="lg"
@@ -517,77 +487,25 @@ export function MobileStudioTab({
                 {primaryLabAction.label}
               </Button>
 
-              <div
-                style={{
-                  height: 'var(--pd-h-lg)',
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: 'var(--pd-surface-2)',
-                  boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-                }}
-                className="inline-flex shrink-0 items-center overflow-hidden"
-              >
-                <button
-                  type="button"
-                  aria-label={labCompactGrouped ? 'Standard Grouped' : 'Compact Grouped'}
-                  aria-pressed={labCompactGrouped}
-                  onClick={() => setLabCompactGrouped(!labCompactGrouped)}
-                  style={{
-                    backgroundColor: labCompactGrouped ? 'var(--pd-accent-soft)' : 'transparent',
-                    color: labCompactGrouped ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon
-                    name={labCompactGrouped ? 'view_headline' : 'view_agenda'}
-                    size={20}
-                    filled={labCompactGrouped}
-                  />
-                </button>
-                {masteringData.albumGroups.length > 0 && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]"
-                    />
-                    <button
-                      type="button"
-                      aria-label={anyLabExpanded ? 'Collapse all' : 'Expand all'}
-                      onClick={() =>
-                        setMasteringExpandedGroups(
-                          anyLabExpanded ? [] : masteringData.albumGroups.map((g) => g.key),
-                        )
-                      }
-                      className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
-                    >
-                      <Icon name={anyLabExpanded ? 'unfold_less' : 'unfold_more'} size={20} />
-                    </button>
-                  </>
-                )}
-                <span
-                  aria-hidden="true"
-                  className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]"
-                />
-                <button
-                  type="button"
-                  aria-label="Mastering actions and sort"
-                  aria-pressed={hasLabSecondarySort}
-                  onClick={() => setLabActionsSheetOpen(true)}
-                  style={{
-                    backgroundColor: hasLabSecondarySort ? 'var(--pd-accent-soft)' : 'transparent',
-                    color: hasLabSecondarySort ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press relative inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon name="tune" size={20} filled={hasLabSecondarySort} />
-                  {hasLabSecondarySort && (
-                    <span
-                      aria-hidden="true"
-                      style={{ backgroundColor: 'var(--pd-accent)' }}
-                      className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full"
-                    />
-                  )}
-                </button>
-              </div>
+              <MobileToolbarPill
+                items={[
+                  {
+                    key: 'density',
+                    icon: labCompactGrouped ? 'view_headline' : 'view_agenda',
+                    label: labCompactGrouped ? 'Standard Grouped' : 'Compact Grouped',
+                    active: labCompactGrouped,
+                    onClick: () => setLabCompactGrouped(!labCompactGrouped),
+                  },
+                  {
+                    key: 'tools',
+                    icon: 'tune',
+                    label: 'Mastering actions and sort',
+                    active: hasLabSecondarySort,
+                    badgeDot: hasLabSecondarySort,
+                    onClick: () => setLabActionsSheetOpen(true),
+                  },
+                ]}
+              />
             </div>
 
             {/* 4. Issue List: Grouped By Album with uncrushed titles (status moved into subtitle) */}
@@ -718,21 +636,19 @@ export function MobileStudioTab({
                       title={group.albumTitle}
                       onTitleClick={() => onOpenLocalAlbum(group.albumId)}
                       subtitle={
-                        <span className="inline-flex max-w-full items-center gap-1.5">
-                          <span className="truncate">{group.artistName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            aria-hidden="true"
-                            style={{ backgroundColor: statusColor }}
-                            className="inline-block h-2 w-2 shrink-0 rounded-full"
-                          />
-                          <span
-                            style={{ color: statusColor }}
-                            className="shrink-0 font-medium"
-                          >
-                            {statusText}
-                          </span>
-                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="truncate">{group.artistName}</p>
+                          <p className="pd-micro flex items-center gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              style={{ backgroundColor: statusColor }}
+                              className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                            />
+                            <span style={{ color: statusColor }} className="truncate font-medium">
+                              {statusText}
+                            </span>
+                          </p>
+                        </div>
                       }
                       coverUrl={albumCoverUrl}
                       expanded={isExpanded}
@@ -786,46 +702,25 @@ export function MobileStudioTab({
                 placeholder="Filter wanted..."
                 wrapperClassName="min-w-0 flex-1"
               />
-              <div
-                style={{
-                  height: 'var(--pd-h-lg)',
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: 'var(--pd-surface-2)',
-                  boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-                }}
-                className="inline-flex shrink-0 items-center overflow-hidden"
-              >
-                <button
-                  type="button"
-                  aria-label="Sort wanted"
-                  aria-pressed={hasWantedFilter}
-                  onClick={() => setWantedFilterSheetOpen(true)}
-                  style={{
-                    backgroundColor: hasWantedFilter ? 'var(--pd-accent-soft)' : 'transparent',
-                    color: hasWantedFilter ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                  }}
-                  className="pd-press relative inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                >
-                  <Icon name="tune" size={20} filled={hasWantedFilter} />
-                </button>
-                <span
-                  aria-hidden="true"
-                  className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]"
-                />
-                <button
-                  type="button"
-                  aria-label="Scan wanted tracks"
-                  disabled={scanMissingMut.isPending}
-                  onClick={() => void handleRefresh()}
-                  className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)] disabled:opacity-50"
-                >
-                  <Icon
-                    name="refresh"
-                    size={20}
-                    className={scanMissingMut.isPending ? 'animate-spin' : ''}
-                  />
-                </button>
-              </div>
+              <MobileToolbarPill
+                items={[
+                  {
+                    key: 'sort',
+                    icon: 'tune',
+                    label: 'Sort wanted',
+                    active: hasWantedFilter,
+                    onClick: () => setWantedFilterSheetOpen(true),
+                  },
+                  {
+                    key: 'scan',
+                    icon: 'refresh',
+                    label: 'Scan wanted tracks',
+                    disabled: scanMissingMut.isPending,
+                    spin: scanMissingMut.isPending,
+                    onClick: () => void handleRefresh(),
+                  },
+                ]}
+              />
             </div>
 
             {/* Unified Wanted toolbar row */}
@@ -834,51 +729,26 @@ export function MobileStudioTab({
                 {missing?.total_missing_tracks ?? 0} missing tracks
               </span>
               {filteredGroups.length > 0 && (
-                <div
-                  style={{
-                    height: 'var(--pd-h-lg)',
-                    borderRadius: 'var(--r-pill)',
-                    backgroundColor: 'var(--pd-surface-2)',
-                    boxShadow: 'inset 0 0 0 1px var(--pd-hairline-strong)',
-                  }}
-                  className="inline-flex shrink-0 items-center overflow-hidden"
-                >
-                  <button
-                    type="button"
-                    aria-label={wantedCompactGrouped ? 'Standard Grouped' : 'Compact Grouped'}
-                    aria-pressed={wantedCompactGrouped}
-                    onClick={() => setWantedCompactGrouped(!wantedCompactGrouped)}
-                    style={{
-                      backgroundColor: wantedCompactGrouped
-                        ? 'var(--pd-accent-soft)'
-                        : 'transparent',
-                      color: wantedCompactGrouped ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                    }}
-                    className="pd-press inline-flex h-full w-11 items-center justify-center transition-colors hover:text-[var(--pd-ink-1)]"
-                  >
-                    <Icon
-                      name={wantedCompactGrouped ? 'view_headline' : 'view_agenda'}
-                      size={20}
-                      filled={wantedCompactGrouped}
-                    />
-                  </button>
-                  <span
-                    aria-hidden="true"
-                    className="h-5 w-px shrink-0 bg-[var(--pd-hairline-strong)]"
-                  />
-                  <button
-                    type="button"
-                    aria-label={allWantedCollapsed ? 'Expand all' : 'Collapse all'}
-                    onClick={() =>
-                      setWantedCollapsedGroups(
-                        allWantedCollapsed ? [] : filteredGroups.map((g) => g.catalog_album_id),
-                      )
-                    }
-                    className="pd-press inline-flex h-full w-11 items-center justify-center text-[var(--pd-ink-2)] transition-colors hover:text-[var(--pd-ink-1)]"
-                  >
-                    <Icon name={allWantedCollapsed ? 'unfold_more' : 'unfold_less'} size={20} />
-                  </button>
-                </div>
+                <MobileToolbarPill
+                  items={[
+                    {
+                      key: 'density',
+                      icon: wantedCompactGrouped ? 'view_headline' : 'view_agenda',
+                      label: wantedCompactGrouped ? 'Standard Grouped' : 'Compact Grouped',
+                      active: wantedCompactGrouped,
+                      onClick: () => setWantedCompactGrouped(!wantedCompactGrouped),
+                    },
+                    {
+                      key: 'expand',
+                      icon: allWantedCollapsed ? 'unfold_more' : 'unfold_less',
+                      label: allWantedCollapsed ? 'Expand all' : 'Collapse all',
+                      onClick: () =>
+                        setWantedCollapsedGroups(
+                          allWantedCollapsed ? [] : filteredGroups.map((g) => g.catalog_album_id),
+                        ),
+                    },
+                  ]}
+                />
               )}
             </div>
 
@@ -951,7 +821,14 @@ export function MobileStudioTab({
                       mobile
                       title={g.album_title}
                       onTitleClick={openAlbum}
-                      subtitle={`${g.artist_name} · ${g.tracks.length} missing`}
+                      subtitle={
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="truncate">{g.artist_name}</p>
+                          <p className="pd-micro pd-tabular text-[var(--pd-ink-3)]">
+                            {g.tracks.length} missing
+                          </p>
+                        </div>
+                      }
                       coverUrl={albumCoverUrl}
                       expanded={!isCollapsed}
                       onToggleExpand={() => toggleWantedGroupCollapsed(g.catalog_album_id)}
@@ -1004,6 +881,22 @@ export function MobileStudioTab({
           <div className="space-y-2">
             <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Actions</p>
             <div className="space-y-2">
+              {masteringData.albumGroups.length > 0 && (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  icon={anyLabExpanded ? 'unfold_less' : 'unfold_more'}
+                  fullWidth
+                  onClick={() => {
+                    setMasteringExpandedGroups(
+                      anyLabExpanded ? [] : masteringData.albumGroups.map((g) => g.key),
+                    );
+                    setLabActionsSheetOpen(false);
+                  }}
+                >
+                  {anyLabExpanded ? 'Collapse All Albums' : 'Expand All Albums'}
+                </Button>
+              )}
               <Button
                 size="lg"
                 variant="secondary"
@@ -1094,7 +987,7 @@ export function MobileStudioTab({
                   { value: 'bitrate', label: 'Lowest Bitrate' },
                 ] as const
               ).map((opt) => (
-                <StudioFilterChip
+                <MobileFilterChip
                   key={opt.value}
                   active={labSort === opt.value}
                   label={opt.label}
@@ -1147,7 +1040,7 @@ export function MobileStudioTab({
                   { value: 'title', label: 'Album (A-Z)' },
                 ] as const
               ).map((opt) => (
-                <StudioFilterChip
+                <MobileFilterChip
                   key={opt.value}
                   active={wantedSort === opt.value}
                   label={opt.label}

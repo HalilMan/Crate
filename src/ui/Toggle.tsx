@@ -34,7 +34,7 @@ export function Toggle({
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`inline-flex shrink-0 items-center gap-2.5 rounded-full leading-none ${
+      className={`inline-flex min-h-[44px] shrink-0 items-center gap-2.5 rounded-full leading-none ${
         disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'
       } ${className}`}
       {...rest}

@@ -1304,6 +1304,26 @@ html[data-pd-theme="light"] .p1a-live-cover-scrim,
   );
 }
 
+/* Unified artwork-anchored status pill & play overlay scrim (dark & light safe) */
+.pd-cover-scrim-pill {
+  border-radius: var(--r-pill);
+  background-color: rgba(12, 12, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f7f7f8;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.pd-cover-scrim-overlay {
+  background-color: rgba(12, 12, 15, 0.44);
+  color: #f7f7f8;
+}
+
+.pd-cover-scrim-overlay-active {
+  background-color: rgba(12, 12, 15, 0.56);
+  color: #f7f7f8;
+}
+
 .pd-artist-banner-scrim-desktop {
   background:
     linear-gradient(

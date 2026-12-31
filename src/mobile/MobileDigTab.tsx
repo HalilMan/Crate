@@ -51,8 +51,10 @@ import {
   OwnedCoverBadge,
   SearchInput,
   Segmented,
+  Skeleton,
 } from '../ui';
 import { hapticMedium } from './mobileNative';
+import { MobileFilterChip } from './MobilePrimitives';
 import { MobileSheet } from './MobileSheet';
 import { MobileActionSheet, type MobileActionSheetItem } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
@@ -1136,29 +1138,12 @@ export function MobileDigTab({
             }
             className="pd-scrollbar-none -mx-4 flex scroll-pl-4 scroll-pr-4 items-center gap-1.5 overflow-x-auto px-4"
           >
-            <button
-              type="button"
-              aria-label="Sort and filter"
-              aria-pressed={hasActiveFilter}
+            <MobileFilterChip
+              icon="tune"
+              ariaLabel="Sort and filter"
+              active={hasActiveFilter}
               onClick={() => setFilterSheetOpen(true)}
-              className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
-            >
-              <span
-                style={{
-                  borderRadius: 'var(--r-pill)',
-                  backgroundColor: hasActiveFilter
-                    ? 'var(--pd-accent-soft)'
-                    : 'var(--pd-surface-2)',
-                  border: hasActiveFilter
-                    ? '1px solid color-mix(in srgb, var(--pd-accent) 34%, transparent)'
-                    : '1px solid var(--pd-hairline-strong)',
-                  color: hasActiveFilter ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                }}
-                className="pd-press inline-flex h-8 w-8 items-center justify-center transition-colors group-hover:text-[var(--pd-ink-1)]"
-              >
-                <Icon name="tune" size={16} />
-              </span>
-            </button>
+            />
 
             {effectiveMode === 'catalog'
               ? (
@@ -1172,11 +1157,11 @@ export function MobileDigTab({
                 ).map((item) => {
                   const active = catalogSection === item.value;
                   return (
-                    <button
+                    <MobileFilterChip
                       key={item.value}
-                      type="button"
                       role="tab"
-                      aria-selected={active}
+                      active={active}
+                      label={item.label}
                       onClick={() =>
                         setCatalogSection((prev) =>
                           item.value === 'all'
@@ -1186,26 +1171,7 @@ export function MobileDigTab({
                               : item.value,
                         )
                       }
-                      className="group inline-flex min-w-[44px] shrink-0 cursor-pointer items-center justify-center py-1.5"
-                    >
-                      <span
-                        style={{
-                          borderRadius: 'var(--r-pill)',
-                          backgroundColor: active
-                            ? 'var(--pd-accent-soft)'
-                            : 'var(--pd-surface-2)',
-                          border: active
-                            ? '1px solid color-mix(in srgb, var(--pd-accent) 34%, transparent)'
-                            : '1px solid var(--pd-hairline)',
-                          color: active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                        }}
-                        className={`pd-press inline-flex h-8 items-center whitespace-nowrap px-3 text-[12px] leading-none transition-colors ${
-                          active ? 'font-semibold' : 'font-medium'
-                        }`}
-                      >
-                        {item.label}
-                      </span>
-                    </button>
+                    />
                   );
                 })
               : (
@@ -1239,47 +1205,32 @@ export function MobileDigTab({
                     },
                   ] as const
                 ).map((item) => (
-                  <button
+                  <MobileFilterChip
                     key={item.key}
-                    type="button"
                     role="tab"
-                    aria-selected={item.active}
+                    active={item.active}
+                    label={item.label}
                     onClick={item.onClick}
-                    className="group inline-flex shrink-0 cursor-pointer items-center py-1.5"
-                  >
-                    <span
-                      style={{
-                        borderRadius: 'var(--r-pill)',
-                        backgroundColor: item.active
-                          ? 'var(--pd-accent-soft)'
-                          : 'var(--pd-surface-2)',
-                        border: item.active
-                          ? '1px solid color-mix(in srgb, var(--pd-accent) 34%, transparent)'
-                          : '1px solid var(--pd-hairline)',
-                        color: item.active ? 'var(--pd-accent)' : 'var(--pd-ink-2)',
-                      }}
-                      className={`pd-press inline-flex h-8 items-center whitespace-nowrap px-3 text-[12px] leading-none transition-colors ${
-                        item.active ? 'font-semibold' : 'font-medium'
-                      }`}
-                    >
-                      {item.label}
-                    </span>
-                  </button>
+                  />
                 ))}
           </div>
         )}
       </form>
 
       {effectiveMode === 'catalog' && catalogStream.isStreaming && !hasCatalogHits && (
-        <div className="flex items-center justify-center gap-2 py-10 text-[var(--pd-ink-2)]">
-          <Icon
-            name="progress_activity"
-            size={20}
-            className="animate-spin text-[var(--pd-accent)]"
-          />
-          <span className="pd-body-sm">
-            Searching {isOnline ? 'Crate Catalog' : 'Deezer / iTunes'}…
-          </span>
+        <div
+          aria-label={isOnline ? 'Searching Crate Catalog' : 'Searching Deezer and iTunes'}
+          className="space-y-3 py-2"
+        >
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-3 py-1">
+              <Skeleton className="h-12 w-12 shrink-0" radius="sm" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-3/4" radius="sm" />
+                <Skeleton className="h-3 w-1/2" radius="sm" />
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -1813,11 +1764,11 @@ export function MobileDigTab({
                             className="h-full w-full"
                           />
                           {rowActive ? (
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                            <span className="pd-cover-scrim-overlay-active absolute inset-0 flex items-center justify-center">
                               <MicroEqualizer active={rowPlaying} />
                             </span>
                           ) : canPlay ? (
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                            <span className="pd-cover-scrim-overlay absolute inset-0 flex items-center justify-center">
                               <Icon name="play_arrow" size={20} filled />
                             </span>
                           ) : null}
@@ -2337,11 +2288,11 @@ export function MobileDigTab({
                             className="h-full w-full"
                           />
                           {rowActive ? (
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                            <span className="pd-cover-scrim-overlay-active absolute inset-0 flex items-center justify-center">
                               <MicroEqualizer active={rowPlaying} />
                             </span>
                           ) : canPlay ? (
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                            <span className="pd-cover-scrim-overlay absolute inset-0 flex items-center justify-center">
                               <Icon name="play_arrow" size={20} filled />
                             </span>
                           ) : null}
@@ -2428,13 +2379,16 @@ export function MobileDigTab({
       {effectiveMode === 'peers' && (
         <div className="space-y-3">
           {peerSearchMut.isPending && (
-            <div className="flex items-center justify-center gap-2 py-10 text-[var(--pd-ink-2)]">
-              <Icon
-                name="progress_activity"
-                size={20}
-                className="animate-spin text-[var(--pd-accent)]"
-              />
-              <span className="pd-body-sm">Querying Soulseek peers…</span>
+            <div aria-label="Querying Soulseek peers" className="space-y-3 py-2">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3 py-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-4 w-4/5" radius="sm" />
+                    <Skeleton className="h-3 w-2/5" radius="sm" />
+                  </div>
+                  <Skeleton className="h-11 w-11 shrink-0" radius="pill" />
+                </div>
+              ))}
             </div>
           )}
           {activePeerData && (
@@ -2450,6 +2404,24 @@ export function MobileDigTab({
                 c.upload_speed_bps >= 1048576
                   ? `${(c.upload_speed_bps / 1048576).toFixed(1)} MB/s`
                   : `${Math.round(c.upload_speed_bps / 1024)} KB/s`;
+              const codecLower = (c.codec || '').toLowerCase();
+              const isLossless =
+                codecLower === 'flac' ||
+                codecLower === 'wav' ||
+                codecLower === 'alac' ||
+                codecLower === 'aiff' ||
+                codecLower === 'ape' ||
+                codecLower === 'wv';
+              const isHiRes =
+                isLossless && ((c.bit_depth ?? 0) >= 24 || (c.sample_rate ?? 0) > 48000);
+              const qualityLabel = isHiRes
+                ? 'Hi-Res'
+                : isLossless
+                  ? 'Lossless'
+                  : codecLower === 'mp3'
+                    ? 'MP3'
+                    : 'Lossy';
+              const qualityTone = isHiRes ? 'hires' : isLossless ? 'ok' : 'warn';
 
               return (
                 <div key={`${c.username}-${c.filename}-${idx}`}>
@@ -2462,9 +2434,7 @@ export function MobileDigTab({
                       title: fileName,
                       subtitle: studioTelemetry
                         ? `${c.username} · ${c.codec.toUpperCase()} · ${speedLabel}`
-                        : c.has_free_slot
-                          ? 'Open slot'
-                          : `Queue ${c.queue_length}`,
+                        : `${qualityLabel} · ${c.has_free_slot ? 'Open slot' : 'Queued'}`,
                       actions: [
                         {
                           label: 'Grab From Peer',
@@ -2485,14 +2455,17 @@ export function MobileDigTab({
                         ? `${c.codec.toUpperCase()}${c.bit_depth ? ` ${c.bit_depth}b` : ''}${c.sample_rate ? `/${Math.round(c.sample_rate / 1000)}k` : ''} · ${c.username} · ${c.has_free_slot ? 'Open' : `Q${c.queue_length}`} · ${speedLabel}`
                         : c.has_free_slot
                           ? 'Open slot'
-                          : `Queue ${c.queue_length}`}
+                          : 'Queued'}
                     </p>
                   </div>
                   <div
                     data-longpress-ignore="true"
                     onClick={(e) => e.stopPropagation()}
-                    className="flex shrink-0 items-center"
+                    className="flex shrink-0 items-center gap-2"
                   >
+                    {!studioTelemetry && (
+                      <Badge tone={qualityTone}>{qualityLabel}</Badge>
+                    )}
                     <IconButton
                       icon="download"
                       size="lg"

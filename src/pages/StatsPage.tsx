@@ -885,8 +885,8 @@ export function StatsPage({
                 {formatDuration(stats.listening.total_listening_minutes)}
               </p>
               <p
-                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] ${
-                  isMobile ? 'pd-micro' : 'pd-caption'
+                className={`pd-tabular mt-1 text-[var(--pd-ink-3)] ${
+                  isMobile ? 'pd-micro leading-snug' : 'pd-caption truncate'
                 }`}
               >
                 {stats.listening.unique_artists.toLocaleString()} artists ·{' '}
@@ -912,11 +912,12 @@ export function StatsPage({
                 {stats.listening.total_plays.toLocaleString()}
               </p>
               <p
-                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] ${
-                  isMobile ? 'pd-micro' : 'pd-caption'
+                className={`pd-tabular mt-1 text-[var(--pd-ink-3)] ${
+                  isMobile ? 'pd-micro leading-snug' : 'pd-caption truncate'
                 }`}
               >
-                {stats.listening.recorded_plays.toLocaleString()} Crate
+                {stats.listening.recorded_plays.toLocaleString()}{' '}
+                {isMobile ? 'local' : 'Crate'}
                 {stats.listening.external_plays > 0
                   ? ` · ${stats.listening.external_plays.toLocaleString()} Noctis`
                   : ''}
@@ -979,8 +980,8 @@ export function StatsPage({
                 ).toLocaleString()}
               </p>
               <p
-                className={`pd-tabular mt-1 truncate text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)] ${
-                  isMobile ? 'pd-micro' : 'pd-caption'
+                className={`pd-tabular mt-1 text-[var(--pd-ink-3)] group-hover:text-[var(--pd-ink-2)] ${
+                  isMobile ? 'pd-micro leading-snug' : 'pd-caption truncate'
                 }`}
               >
                 {stats.collector.fakes_blocked.total_fakes_blocked} blocked ·{' '}
@@ -1742,6 +1743,7 @@ export function StatsPage({
                 onClose={() => setWrappedOpen(false)}
                 stats={stats}
                 range={range}
+                isMobile={isMobile}
               />
             </Suspense>
           )}
@@ -1752,6 +1754,7 @@ export function StatsPage({
         open={genreModalOpen}
         onClose={() => setGenreModalOpen(false)}
         observedGenres={stats?.collector.top_genres ?? []}
+        mobile={isMobile}
       />
     </div>
   );

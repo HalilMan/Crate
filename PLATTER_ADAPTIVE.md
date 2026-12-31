@@ -104,20 +104,21 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ## 5. Android 16 / M3E Bottom Navigation Bar
 
-- **Container:** Full-width fixed/docked bottom bar (`height: calc(var(--p1a-nav-h) + var(--p1a-safe-bottom))`, `padding-bottom: var(--p1a-safe-bottom)`), styled with `.p1a-bottom-nav` frosted chrome featuring a **top hairline ONLY** (`border: none; border-top: 1px solid var(--pd-hairline); box-shadow: none`) — zero side/bottom box borders.
-- **4 Locked Destinations:**
+- **Container:** Full-width fixed/docked bottom bar (`height: calc(var(--p1a-nav-h) + var(--p1a-safe-bottom))`, `padding-bottom: var(--p1a-safe-bottom)`), styled with `.p1a-bottom-nav` frosted chrome featuring a **top hairline ONLY** (`border: none; border-top: 1px solid var(--pd-hairline); box-shadow: none`) with zero side/bottom box borders.
+- **5 Locked Destinations:**
   1. `Home` (`home`)
   2. `Search` (`search`)
   3. `Library` (`library_music`)
-  4. `Downloads` (`download`)
+  4. `Studio` (`graphic_eq`)
+  5. `Downloads` (`download`)
 - **M3E Pill Indicator Geometry:**
   - Each tab fills equal width (`flex-1`), `min-h-[56px]`, centered vertically inside the `68px` content band.
-  - **Active Icon Pill:** `64×32px` (`w-16 h-8`), `--r-pill` (`9999px`), background `var(--pd-accent-soft)`, smooth scale-x entrance (`220ms var(--pd-ease-spring)`). Inactive state uses `background: transparent` with identical `64×32px` footprint so layout never shifts.
-  - **Icon Morph:** `24px` `Material Symbols Rounded` centered inside the `64×32px` pill; smoothly morphs `'FILL' 0, 'wght' 400` -> `'FILL' 1, 'wght' 500` (`180ms`) and transitions color from `var(--pd-ink-2)` to `var(--pd-accent)`.
-  - **Label:** `12px` (`Rethink Sans`, `500` inactive / `600` active, Sentence Case) seated `4px` below the `64×32px` pill.
+  - **Active Icon Pill:** `48x32px` (`w-12 h-8`), `--r-pill` (`9999px`), background `var(--pd-accent-soft)`, smooth scale-x entrance (`220ms var(--pd-ease-spring)`). Inactive state uses `background: transparent` with identical `48x32px` footprint so layout never shifts.
+  - **Icon Morph:** `24px` `Material Symbols Rounded` centered inside the `48x32px` pill; smoothly morphs `'FILL' 0, 'wght' 400` -> `'FILL' 1, 'wght' 500` (`180ms`) and transitions color from `var(--pd-ink-2)` to `var(--pd-accent)`.
+  - **Label:** `11px` single-line (`Rethink Sans`, `500` inactive / `600` active, Sentence Case) seated `4px` below the `48x32px` pill, fitting all 5 destinations cleanly down to `320px` width with zero label clipping.
 - **Clean Top-Right Badge:**
-  - Anchored to the top-right corner of the `64×32px` icon pill (`top: 2px; right: 10px`) — e.g., active download count or offline queued count.
-  - Uses `min-w-[18px] h-[18px] px-1`, `--r-pill`, `11px` `Rethink Sans` `600` `tabular-nums`, solid `var(--pd-accent)` with `var(--pd-accent-ink)` (or `var(--pd-warn)` for offline queue / needs-action). Never shifts the icon or collides with the label.
+  - Anchored to the top-right corner of the `48x32px` icon pill (`top: 2px; right: 6px`), e.g., active download count or offline queued count.
+  - Uses `min-w-[18px] h-[18px] px-1`, `--r-pill`, `11px` `Rethink Sans` `600` `tabular-nums`, solid `var(--pd-accent)` with `var(--pd-accent-ink)` (or `var(--pd-warn)` with `var(--pd-warn-ink)` for offline queue / needs-action). Never shifts the icon or collides with the label.
 
 ---
 
