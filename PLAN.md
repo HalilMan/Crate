@@ -2,7 +2,7 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.5.0`** (v2.0.0 P1D redesign + v2.0.1-v2.0.3 polish & discographies + v2.1.0-v2.1.1 P1A Android & adaptive icons + v2.2.0 animated covers & watcher + v2.3.0 Fix Match, Noctis Bridge & Linux ksni + v2.4.0 NDJSON search & rounded panels + v2.5.0 5-template Home Hero, Noctis affinity search, Soulseek swap matrix, batch integrity sweep, Chromaprint duplicates, Collector's Stats & Crate Wrapped, Settings overhaul, and 5-tab Android Studio nav)
+> Shipped Baseline: **`v2.5.0`** (`v2.5.1` ready on branch `fix/v2.5.1-importer-trash-and-live-polish`)
 
 ---
 
@@ -110,7 +110,23 @@
 
 ---
 
-## Post-`v2.5.0` Roadmap
+## Milestone `v2.5.1` - Pre-Import Metadata Hygiene, AppData Trash Isolation & Live Audit Polish ✅ READY
+- [x] **Pre-Import Metadata Hygiene & Album-Split Prevention:** Canonical `ALBUMARTIST` and folder-root anchoring (featured credits stay in track `ARTIST`), sibling album folder and tag casing lock against disk + SQLite `local_albums`, and Soulseek promo comment/URL sanitization with clean `TRACKNUMBER`/`TRACKTOTAL`/`DISCNUMBER`/`DISCTOTAL`/release year and single-`CoverFront` protection.
+- [x] **AppData Staging & Trash Isolation + Auto-Purge:** Moved Crate staging and Trash out of `<library_path>/.incoming` and `<library_path>/.trash` into `app_data_dir/staging` and `app_data_dir/trash`, preserved backwards-compatible Undo for legacy `.trash`, added configurable `trash_retention_days` (`7 | 14 | 30 | Never`) with lazy startup and idle pruning, loopback-only Trash APIs, and the `Trash & Cleanup` card in `Settings -> Library & Folders`.
+- [x] **Windows Reveal in Explorer Fix:** Replaced quoted `/select,<path>` with normalized `raw_arg` `/select,"<clean_path>"` stripping `\\?\` prefixes and rejecting unsafe quotes so spaces, brackets, and Unicode paths highlight reliably.
+- [x] **Desktop & Mobile Audit Fixes:** Concentric `p-2` surfaces + standalone hover-hiding hairlines on Library Songs/Albums/Artists lists, top-aligned Search Songs + hover-only Pause overlays, streamlined Album Detail hero paired-edition indicator, Paper contrast, telemetry gates, frontend crash/re-render fixes, and mobile P1A `44px` touch floor + `320px` polish.
+- [x] **Version Bump & Verification:** Bumped version to `2.5.1` across `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `android/app/build.gradle` (`versionCode 20106`), and `scripts/showcase-mock.mjs`, and updated `src/data/changelog.ts`.
+
+---
+
+## Milestone `v2.5.2` - Phase 2 Architecture & Polish (Next)
+- [ ] **`parking_lot` Lock Migration:** Replace standard `std::sync::Mutex`/`RwLock` hotspots across backend state and DB/cache guards with `parking_lot` for poison-free, lower-overhead locking.
+- [ ] **Backend & Frontend Monolith Splits:** Split oversized modules (`orchestrator.rs`, `routes/library.rs`, `routes/stats.rs`, `SettingsModal.tsx`, `ShelfPage.tsx`, `DigPage.tsx`, `MobileDetailViews.tsx`) into focused, maintainable submodules.
+- [ ] **Material Symbols Icon Strategy Review:** Evaluate bundling/subsetting and icon styling refinements across Desktop and Mobile.
+
+---
+
+## Post-`v2.5.x` Roadmap
 - [ ] **Pro Soulseek Phase 1:** Browse Peer Shared Folders (directory tree + queue albums/discographies) and dedicated **Uploads & Share Health** tab inside Downloads.
 - [ ] **`Noctis.Plugins.Crate v1.1`:** Support Noctis API `1.11` with `Ctrl+K` Search integration and native `AlbumPage` status/upgrade hooks.
 - [ ] **Android Offline Pinning:** Pin albums/tracks directly onto the Android device for offline playback on the go.

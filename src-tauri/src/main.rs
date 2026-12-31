@@ -84,11 +84,35 @@ fn start_backend_services(
         state.library_watcher_tx.subscribe(),
     );
     let wal_db = db.clone();
+    let wal_cfg = cfg_arc.clone();
     let wal_integrity = state.integrity_sweep.clone();
     let wal_duplicates = state.duplicate_scan.clone();
     rt.spawn(async move {
-        // Polite idle WAL checkpointing so crate.db-wal never grows unbounded.
-        tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+        // Lazy one-time Trash auto-purge ~60s after startup so boot stays instant
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        {
+            let retention_days = wal_cfg.read().map(|c| c.trash_retention_days).unwrap_or(14);
+            if retention_days > 0 {
+                let tdir = config::crate_trash_dir();
+                if let Ok((removed, freed)) = tokio::task::spawn_blocking(move || {
+                    importer::tagger::purge_expired_trash_files(&tdir, retention_days)
+                })
+                .await
+                {
+                    if removed > 0 {
+                        tracing::info!(
+                            "Auto-purged {} expired Crate Trash file(s) ({} bytes, retention={}d)",
+                            removed,
+                            freed,
+                            retention_days
+                        );
+                    }
+                }
+            }
+        }
+
+        // Polite idle WAL checkpointing & Trash auto-purge so crate.db-wal and Trash stay tidy.
+        tokio::time::sleep(std::time::Duration::from_secs(4 * 60)).await;
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
         loop {
             interval.tick().await;
@@ -96,6 +120,25 @@ fn start_backend_services(
             let dup_running = wal_duplicates.status.read().map(|s| s.running).unwrap_or(false);
             if sweep_running || dup_running {
                 continue;
+            }
+            // Auto-purge expired files in Crate's AppData trash (when trash_retention_days > 0)
+            let retention_days = wal_cfg.read().map(|c| c.trash_retention_days).unwrap_or(14);
+            if retention_days > 0 {
+                let tdir = config::crate_trash_dir();
+                if let Ok((removed, freed)) = tokio::task::spawn_blocking(move || {
+                    importer::tagger::purge_expired_trash_files(&tdir, retention_days)
+                })
+                .await
+                {
+                    if removed > 0 {
+                        tracing::info!(
+                            "Idle auto-purged {} expired Crate Trash file(s) ({} bytes, retention={}d)",
+                            removed,
+                            freed,
+                            retention_days
+                        );
+                    }
+                }
             }
             // Prune expired catalog_cache entries older than 7 days past expiry (preserving stale-while-revalidate headroom)
             let cutoff = chrono::Utc::now().timestamp() - 7 * 86_400;

@@ -1,6 +1,6 @@
 use crate::db::local_search::{delete_local_entity_fts, fold_search_text};
 use crate::db::Database;
-use crate::importer::tagger::{move_file_atomic, move_file_to_trash};
+use crate::importer::tagger::{move_file_atomic, move_file_to_trash_in};
 use anyhow::{Context, Result};
 use chromaprint::{Algorithm, Fingerprinter};
 use chrono::Utc;
@@ -951,11 +951,22 @@ pub fn record_undo_entry(
 }
 
 /// Safely resolves duplicate groups by preserving keeper `.lrc`/`.elrc` sidecars (never
-/// overwriting existing lyrics), moving removed files into `<library_root>/.trash/`,
+/// overwriting existing lyrics), moving removed files into Crate's AppData trash,
 /// updating SQLite + FTS5, and recording a `library_undo_log` entry for 1-click Undo.
 pub async fn resolve_duplicates(
     db: &Database,
     library_root: &Path,
+    resolutions: Vec<DuplicateResolutionItem>,
+    dry_run: bool,
+) -> Result<DuplicateResolveResult> {
+    let tdir = crate::config::crate_trash_dir();
+    resolve_duplicates_with_trash_dir(db, library_root, &tdir, resolutions, dry_run).await
+}
+
+pub async fn resolve_duplicates_with_trash_dir(
+    db: &Database,
+    library_root: &Path,
+    target_trash_dir: &Path,
     resolutions: Vec<DuplicateResolutionItem>,
     dry_run: bool,
 ) -> Result<DuplicateResolveResult> {
@@ -1061,6 +1072,7 @@ pub async fn resolve_duplicates(
 
     let _suppress = crate::library::watcher::begin_library_op_suppression();
     let lib_root_owned = library_root.to_path_buf();
+    let trash_dir_owned = target_trash_dir.to_path_buf();
 
     let (moved_entries, preserved_lyrics_count, errors) =
         tokio::task::spawn_blocking(move || -> (Vec<UndoMovedFileEntry>, usize, Vec<String>) {
@@ -1090,7 +1102,7 @@ pub async fn resolve_duplicates(
                         }
                     };
 
-                match move_file_to_trash(&m.remove_path, &lib_root_owned) {
+                match move_file_to_trash_in(&m.remove_path, &lib_root_owned, &trash_dir_owned) {
                     Ok(trash_path) => {
                         entries.push(UndoMovedFileEntry {
                             track_id: m.remove_track_id,
@@ -1151,11 +1163,22 @@ pub async fn resolve_duplicates(
     })
 }
 
-/// Restores moved files from `<library_root>/.trash/` back to their original paths using
-/// the recorded `library_undo_log` entry (latest non-undone entry if `undo_id` is `None`).
+/// Restores moved files from EITHER Crate's AppData trash OR legacy `<library_root>/.trash/`
+/// back to their original paths using the recorded `library_undo_log` entry
+/// (latest non-undone entry if `undo_id` is `None`).
 pub async fn undo_library_trash(
     db: &Database,
     library_root: &Path,
+    requested_undo_id: Option<String>,
+) -> Result<UndoResult> {
+    let tdir = crate::config::crate_trash_dir();
+    undo_library_trash_with_trash_dir(db, library_root, &tdir, requested_undo_id).await
+}
+
+pub async fn undo_library_trash_with_trash_dir(
+    db: &Database,
+    library_root: &Path,
+    app_trash_dir: &Path,
     requested_undo_id: Option<String>,
 ) -> Result<UndoResult> {
     let row: Option<(String, String, String, String)> = db
@@ -1191,13 +1214,20 @@ pub async fn undo_library_trash(
         serde_json::from_str(&entries_json).context("parse library_undo_log entries")?;
     let _suppress = crate::library::watcher::begin_library_op_suppression();
     let lib_root_owned = library_root.to_path_buf();
+    let app_trash_owned = app_trash_dir.to_path_buf();
 
     let (restored_count, errors) =
         tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>)> {
             let canon_root = std::fs::canonicalize(&lib_root_owned)
                 .with_context(|| format!("canonicalize library root {:?}", lib_root_owned))?;
-            let trash_root = crate::config::trash_dir(&canon_root);
-            let canon_trash = std::fs::canonicalize(&trash_root).unwrap_or(trash_root);
+            let mut allowed_trash_roots: Vec<PathBuf> = Vec::new();
+            if let Ok(p) = std::fs::canonicalize(&app_trash_owned) {
+                allowed_trash_roots.push(p);
+            }
+            let legacy_trash_root = crate::config::legacy_trash_dir(&canon_root);
+            if let Ok(p) = std::fs::canonicalize(&legacy_trash_root) {
+                allowed_trash_roots.push(p);
+            }
 
             let mut restored = 0usize;
             let mut errs = Vec::new();
@@ -1217,9 +1247,9 @@ pub async fn undo_library_trash(
                         continue;
                     }
                 };
-                if !canon_src.starts_with(&canon_trash) {
+                if !allowed_trash_roots.iter().any(|r| canon_src.starts_with(r)) {
                     errs.push(format!(
-                        "Refusing to restore file outside .trash: {}",
+                        "Refusing to restore file outside Trash: {}",
                         trash_path.display()
                     ));
                     continue;
@@ -1570,9 +1600,13 @@ mod tests {
             .await
             .unwrap();
 
-        let res = resolve_duplicates(
+        let app_trash_tmp = tempfile::tempdir().unwrap();
+        let app_trash_dir = app_trash_tmp.path().join("trash");
+
+        let res = resolve_duplicates_with_trash_dir(
             &db,
             lib_root,
+            &app_trash_dir,
             vec![DuplicateResolutionItem {
                 keeper_track_id: keeper_id,
                 remove_track_ids: vec![dupe_id],
@@ -1586,7 +1620,7 @@ mod tests {
         assert_eq!(res.preserved_lyrics_count, 1);
         assert!(res.undo_id.is_some());
         assert!(keeper_flac.exists());
-        assert!(!dupe_mp3_alt.exists(), "duplicate should be moved to .trash/");
+        assert!(!dupe_mp3_alt.exists(), "duplicate should be moved to AppData trash");
         assert!(
             keeper_flac.with_extension("lrc").exists(),
             "keeper must inherit .lrc sidecar from duplicate"
@@ -1595,22 +1629,60 @@ mod tests {
             dupe_lrc.exists(),
             "original .lrc sidecar must never be deleted"
         );
+        assert!(
+            !lib_root.join(".trash").exists(),
+            "Music library must not create .trash for new deletions"
+        );
         assert_eq!(
-            std::fs::read_dir(lib_root.join(".trash")).unwrap().count(),
+            std::fs::read_dir(&app_trash_dir).unwrap().count(),
             1
         );
 
-        // Undo must restore the moved duplicate file cleanly from .trash/
-        let undo = undo_library_trash(&db, lib_root, res.undo_id)
+        // Undo must restore the moved duplicate file cleanly from AppData trash
+        let undo = undo_library_trash_with_trash_dir(&db, lib_root, &app_trash_dir, res.undo_id)
             .await
             .unwrap();
         assert!(undo.ok);
         assert_eq!(undo.restored_count, 1);
         assert!(dupe_mp3_alt.exists(), "undo must restore trashed file");
         assert_eq!(
-            std::fs::read_dir(lib_root.join(".trash")).unwrap().count(),
+            std::fs::read_dir(&app_trash_dir).unwrap().count(),
             0
         );
+
+        // Backwards compatibility: undo must also restore files recorded in legacy <library>/.trash
+        let legacy_trash = lib_root.join(".trash");
+        std::fs::create_dir_all(&legacy_trash).unwrap();
+        let legacy_trashed_file = legacy_trash.join("legacy_deleted.mp3");
+        let legacy_restore_dest = album_dir.join("02 - Bodysnatchers.mp3");
+        std::fs::write(&legacy_trashed_file, b"legacy-mp3-data").unwrap();
+        let legacy_undo_id = db
+            .run({
+                let entries = vec![UndoMovedFileEntry {
+                    track_id: 999,
+                    original_path: legacy_restore_dest.to_string_lossy().to_string(),
+                    trash_path: legacy_trashed_file.to_string_lossy().to_string(),
+                    title: "Bodysnatchers".to_string(),
+                    artist_name: "Radiohead".to_string(),
+                    album_title: "In Rainbows".to_string(),
+                    file_size: 15,
+                    copied_sidecars: Vec::new(),
+                }];
+                move |conn| record_undo_entry(conn, "batch_trash", "legacy undo", &entries)
+            })
+            .await
+            .unwrap();
+        let legacy_undo =
+            undo_library_trash_with_trash_dir(&db, lib_root, &app_trash_dir, Some(legacy_undo_id))
+                .await
+                .unwrap();
+        assert!(legacy_undo.ok);
+        assert_eq!(legacy_undo.restored_count, 1);
+        assert!(
+            legacy_restore_dest.exists(),
+            "undo must remain backwards-compatible with legacy Music/.trash"
+        );
+        assert!(!legacy_trashed_file.exists());
     }
 
     #[tokio::test]

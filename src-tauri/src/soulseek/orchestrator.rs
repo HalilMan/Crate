@@ -1,9 +1,14 @@
-use crate::config::{incoming_dir, slskd_staging_complete_dir, AppConfig};
+use crate::config::{
+    crate_staging_dir, crate_trash_dir, legacy_incoming_dir, slskd_staging_complete_dir, AppConfig,
+};
 use crate::db::{Database, DownloadJob};
 use crate::forensics::identity::{read_embedded_identity, verify_embedded_identity, IdentityVerdict};
 use crate::forensics::{audit_audio_file, compute_full_file_md5, ForensicsReport, VerdictKind};
 use crate::importer::lyrics::fetch_and_save_lyrics_if_missing;
-use crate::importer::tagger::{move_staging_file_to_trash, tag_and_import_file, ImportMetadata};
+use crate::importer::tagger::{
+    move_staging_file_to_trash_in, resolve_catalog_album_import_hints, tag_and_import_file,
+    ImportMetadata,
+};
 use crate::library::scanner::{scan_library, upsert_single_local_file};
 use crate::missing::diff::remove_imported_track_from_missing_cache;
 use crate::soulseek::client::{
@@ -973,13 +978,22 @@ pub async fn claim_next_queued_batch(db: &Database) -> Vec<DownloadJob> {
                  WHERE status = 'queued'
                    AND chosen_peer IS NULL
                    AND explicit_pick = 0
-                   AND LOWER(TRIM(target_artist)) = LOWER(TRIM(?1))
-                   AND LOWER(TRIM(target_album)) = LOWER(TRIM(?2))
+                   AND (
+                        (?3 IS NOT NULL AND catalog_album_id = ?3)
+                        OR (
+                            LOWER(TRIM(target_artist)) = LOWER(TRIM(?1))
+                            AND LOWER(TRIM(target_album)) = LOWER(TRIM(?2))
+                        )
+                   )
                  ORDER BY COALESCE(target_disc_number, 1) ASC, COALESCE(target_track_number, 999) ASC, created_at ASC
                  LIMIT 50",
             )?;
             let rows = st_all.query_map(
-                params![first_job.target_artist, first_job.target_album],
+                params![
+                    first_job.target_artist,
+                    first_job.target_album,
+                    first_job.catalog_album_id
+                ],
                 row_to_job,
             )?;
             let collected: Vec<DownloadJob> = rows.flatten().collect();
@@ -1149,14 +1163,45 @@ pub async fn record_rejected_file_hash(
 }
 
 /// Atomically rolls back a rejected candidate file: hashes it, records the hash in
-/// `rejected_file_hashes`, moves it safely to `<library_root>/.trash/` (never permanently
-/// unlinking it), increments `fake_strikes` on the peer (`>= 3` -> `shadow_banned`),
-/// and emits a clear `swap_rolled_back` WS event.
+/// `rejected_file_hashes`, moves it safely to Crate's AppData trash (never permanently
+/// unlinking it and never polluting the Music folder), increments `fake_strikes` on the
+/// peer (`>= 3` -> `shadow_banned`), and emits a clear `swap_rolled_back` WS event.
 #[allow(clippy::too_many_arguments)]
 pub async fn rollback_rejected_candidate(
     db: &Database,
     library_root: &Path,
     allowed_roots: &[PathBuf],
+    events: &broadcast::Sender<serde_json::Value>,
+    job: &DownloadJob,
+    username: &str,
+    remote_path: &str,
+    candidate_path: &Path,
+    reason: &str,
+    is_fake_strike: bool,
+) -> anyhow::Result<Option<PathBuf>> {
+    let tdir = crate_trash_dir();
+    rollback_rejected_candidate_in(
+        db,
+        library_root,
+        allowed_roots,
+        &tdir,
+        events,
+        job,
+        username,
+        remote_path,
+        candidate_path,
+        reason,
+        is_fake_strike,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn rollback_rejected_candidate_in(
+    db: &Database,
+    _library_root: &Path,
+    allowed_roots: &[PathBuf],
+    target_trash_dir: &Path,
     events: &broadcast::Sender<serde_json::Value>,
     job: &DownloadJob,
     username: &str,
@@ -1175,11 +1220,11 @@ pub async fn rollback_rejected_candidate(
             file_hash = h;
         }
         let p_move = candidate_path.to_path_buf();
-        let lib_c = library_root.to_path_buf();
+        let trash_c = target_trash_dir.to_path_buf();
         let roots_c = allowed_roots.to_vec();
         let moved = tokio::task::spawn_blocking(move || {
             let root_refs: Vec<&Path> = roots_c.iter().map(|p| p.as_path()).collect();
-            move_staging_file_to_trash(&p_move, &root_refs, &lib_c)
+            move_staging_file_to_trash_in(&p_move, &root_refs, &trash_c)
         })
         .await??;
         trashed_path = Some(moved);
@@ -2607,7 +2652,7 @@ async fn run_single_candidate_transfer(
         cand.size
     };
     let staging_root = slskd_staging_complete_dir();
-    let legacy_root = incoming_dir(Path::new(&cfg.library_path)).join("slskd");
+    let legacy_root = legacy_incoming_dir(Path::new(&cfg.library_path)).join("slskd");
     let cand_filename = cand.filename.clone();
     let local_dl_path = tokio::task::spawn_blocking(move || {
         locate_downloaded_file(
@@ -2751,8 +2796,9 @@ async fn postprocess_downloaded_file(
     let lib_root = PathBuf::from(&cfg.library_path);
     let allowed_trash_roots = vec![
         lib_root.clone(),
-        incoming_dir(&lib_root),
+        crate_staging_dir(),
         slskd_staging_complete_dir(),
+        legacy_incoming_dir(&lib_root),
     ];
 
     // Check persistent content-hash blacklist BEFORE spending time on swap/import
@@ -3081,16 +3127,21 @@ async fn postprocess_downloaded_file(
     )
     .await;
 
+    let album_hints = resolve_catalog_album_import_hints(db, job).await;
     let imported_dest = match tag_and_import_file(
         cfg,
         db,
         local_dl_path,
         ImportMetadata {
             artist: job.target_artist.clone(),
+            album_artist: album_hints.album_artist,
             album: job.target_album.clone(),
             title: job.target_track.clone(),
             track_number: job.target_track_number.map(|n| n as u32),
+            track_total: album_hints.track_total,
             disc_number: job.target_disc_number.map(|n| n as u32),
+            disc_total: album_hints.disc_total,
+            release_year: album_hints.release_year,
             isrc: job.target_isrc.clone(),
             cover_url: job.cover_url.clone(),
             replace_local_track_id: job.replace_local_track_id,
@@ -4422,7 +4473,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let lib_root = tmp.path().join("lib");
         let album_dir = lib_root.join("Artist").join("Album");
-        let staging_dir = tmp.path().join("staging");
+        let staging_dir = tmp.path().join("appdata").join("staging");
+        let app_trash_dir = tmp.path().join("appdata").join("trash");
         std::fs::create_dir_all(&album_dir).unwrap();
         std::fs::create_dir_all(&staging_dir).unwrap();
 
@@ -4438,10 +4490,11 @@ mod tests {
         for strike in 1..=3 {
             let fake_b = staging_dir.join(format!("fake_{}.flac", strike));
             std::fs::write(&fake_b, format!("fake-mp3-in-flac-{}", strike)).unwrap();
-            let trashed = rollback_rejected_candidate(
+            let trashed = rollback_rejected_candidate_in(
                 &db,
                 &lib_root,
                 &[lib_root.clone(), staging_dir.clone()],
+                &app_trash_dir,
                 &tx,
                 &job,
                 "bad_uploader",
@@ -4452,16 +4505,21 @@ mod tests {
             )
             .await
             .unwrap()
-            .expect("candidate B must be moved to .trash");
+            .expect("candidate B must be moved to AppData trash");
 
             assert!(!fake_b.exists(), "staging candidate must be moved away");
-            assert!(trashed.exists(), "rolled-back file must live in .trash");
-            let canon_trash = std::fs::canonicalize(&lib_root).unwrap().join(".trash");
+            assert!(trashed.exists(), "rolled-back file must live in AppData trash");
+            let canon_trash = std::fs::canonicalize(&app_trash_dir).unwrap();
+            let canon_trashed = std::fs::canonicalize(&trashed).unwrap();
             assert!(
-                trashed.starts_with(&canon_trash),
+                canon_trashed.starts_with(&canon_trash),
                 "expected {:?} inside {:?}",
-                trashed,
+                canon_trashed,
                 canon_trash
+            );
+            assert!(
+                !lib_root.join(".trash").exists(),
+                "Music library must never accumulate a .trash folder"
             );
 
             let ev = rx.recv().await.unwrap();

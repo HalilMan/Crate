@@ -229,6 +229,8 @@ export function ShelfPage({
   const [localCollectionScope, setLocalCollectionScope] = useState<CollectionFilter>(
     controlledCollectionScope ?? 'all',
   );
+  const [hoveredAlbumIdx, setHoveredAlbumIdx] = useState<number | null>(null);
+  const [hoveredArtistIdx, setHoveredArtistIdx] = useState<number | null>(null);
 
   const collectionView = controlledCollectionView ?? localCollectionView;
   const albumSort = controlledAlbumSort ?? localAlbumSort;
@@ -1170,9 +1172,9 @@ export function ShelfPage({
                 }
               />
             ) : libraryLayout === 'list' ? (
-              <Card padding="none" className="overflow-hidden">
-                <div className="divide-y divide-[var(--pd-hairline)]">
-                  {stackedAlbums.map((entry) => {
+              <Card padding="none" className="overflow-hidden p-2" data-testid="library-albums-list">
+                <div className="flex flex-col">
+                  {stackedAlbums.map((entry, idx) => {
                     const alb = entry.primary;
                     const isStacked = entry.editions.length > 1;
                     const total = alb.expected_tracks ?? 0;
@@ -1180,6 +1182,14 @@ export function ShelfPage({
                     const isLossy = entry.anyUpgradeable;
 
                     const isAlbumSelected = Boolean(selectedAlbumIds[alb.id]);
+                    const prevEntry = idx > 0 ? stackedAlbums[idx - 1] : null;
+                    const prevAlbumSelected =
+                      prevEntry != null && Boolean(selectedAlbumIds[prevEntry.primary.id]);
+                    const hideTopSep =
+                      isAlbumSelected ||
+                      prevAlbumSelected ||
+                      hoveredAlbumIdx === idx ||
+                      hoveredAlbumIdx === idx - 1;
                     const toggleAlbumSelection = (shiftKey = false) => {
                       const orderedIds = stackedAlbums.map((e) => e.primary.id);
                       setSelectedAlbumIds((prev) => {
@@ -1229,84 +1239,96 @@ export function ShelfPage({
                     };
 
                     return (
-                      <div
-                        key={entry.key}
-                        onClick={(e) => handleOpenEntry(e)}
-                        onContextMenu={(e) =>
-                          pdOpenCrateContextMenu(
-                            e,
-                            [
-                              ...(isStacked
-                                ? [
-                                    {
-                                      label: `Choose Edition (${entry.editions.length})`,
-                                      icon: 'layers',
-                                      onSelect: () => setEditionPickerStack(entry),
-                                    },
-                                  ]
-                                : []),
-                              {
-                                label: 'Open Album',
-                                icon: 'album',
-                                onSelect: () => onOpenLocalAlbum(alb.id),
-                              },
-                              { type: 'separator' },
-                              {
-                                label: 'Copy Album Title',
-                                icon: 'content_copy',
-                                onSelect: () =>
-                                  void pdCopyTextWithToast(
-                                    `${alb.artist_name} — ${entry.displayTitle}`,
-                                    'Copied album title',
-                                  ),
-                              },
-                              ...(alb.folder_path
-                                ? [
-                                    {
-                                      label: 'Copy Folder Path',
-                                      icon: 'content_copy',
-                                      onSelect: () =>
-                                        void pdCopyTextWithToast(
-                                          alb.folder_path,
-                                          'Copied folder path',
-                                        ),
-                                    },
-                                  ]
-                                : []),
-                              ...(!isNativeMobile()
-                                ? [
-                                    { type: 'separator' as const },
-                                    {
-                                      label: 'Reveal in Explorer',
-                                      icon: 'folder_open',
-                                      onSelect: () => {
-                                        void api
-                                          .revealInExplorer({ album_id: alb.id })
-                                          .catch((err) =>
-                                            pushToast({
-                                              title: 'Could not open Explorer',
-                                              subtitle: (err as Error).message,
-                                              tone: 'error',
-                                            }),
-                                          );
+                      <div key={entry.key}>
+                        {idx > 0 && (
+                          <div
+                            aria-hidden="true"
+                            className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                              hideTopSep ? 'opacity-0' : 'opacity-100'
+                            }`}
+                          />
+                        )}
+                        <div
+                          onMouseEnter={() => setHoveredAlbumIdx(idx)}
+                          onMouseLeave={() =>
+                            setHoveredAlbumIdx((cur) => (cur === idx ? null : cur))
+                          }
+                          onClick={(e) => handleOpenEntry(e)}
+                          onContextMenu={(e) =>
+                            pdOpenCrateContextMenu(
+                              e,
+                              [
+                                ...(isStacked
+                                  ? [
+                                      {
+                                        label: `Choose Edition (${entry.editions.length})`,
+                                        icon: 'layers',
+                                        onSelect: () => setEditionPickerStack(entry),
                                       },
-                                    },
-                                  ]
-                                : []),
-                            ],
-                            entry.displayTitle,
-                          )
-                        }
-                        className={`group flex cursor-pointer items-center transition-colors ${
-                          libraryCompactList
-                            ? 'min-h-[40px] gap-3 px-3.5 py-1'
-                            : 'min-h-[58px] gap-3.5 px-4 py-2'
-                        } ${
-                          isAlbumSelected
-                            ? 'bg-[var(--pd-accent-soft)]'
-                            : 'hover:bg-[var(--pd-surface-3)]/50'
-                        }`}
-                      >
+                                    ]
+                                  : []),
+                                {
+                                  label: 'Open Album',
+                                  icon: 'album',
+                                  onSelect: () => onOpenLocalAlbum(alb.id),
+                                },
+                                { type: 'separator' },
+                                {
+                                  label: 'Copy Album Title',
+                                  icon: 'content_copy',
+                                  onSelect: () =>
+                                    void pdCopyTextWithToast(
+                                      `${alb.artist_name} - ${entry.displayTitle}`,
+                                      'Copied album title',
+                                    ),
+                                },
+                                ...(alb.folder_path
+                                  ? [
+                                      {
+                                        label: 'Copy Folder Path',
+                                        icon: 'content_copy',
+                                        onSelect: () =>
+                                          void pdCopyTextWithToast(
+                                            alb.folder_path,
+                                            'Copied folder path',
+                                          ),
+                                      },
+                                    ]
+                                  : []),
+                                ...(!isNativeMobile()
+                                  ? [
+                                      { type: 'separator' as const },
+                                      {
+                                        label: 'Reveal in Explorer',
+                                        icon: 'folder_open',
+                                        onSelect: () => {
+                                          void api
+                                            .revealInExplorer({ album_id: alb.id })
+                                            .catch((err) =>
+                                              pushToast({
+                                                title: 'Could not open Explorer',
+                                                subtitle: (err as Error).message,
+                                                tone: 'error',
+                                              }),
+                                            );
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ],
+                              entry.displayTitle,
+                            )
+                          }
+                          className={`group flex cursor-pointer items-center rounded-[8px] transition-colors ${
+                            libraryCompactList
+                              ? 'min-h-[40px] gap-3 px-3 py-1'
+                              : 'min-h-[58px] gap-3.5 px-3 py-2'
+                          } ${
+                            isAlbumSelected
+                              ? 'bg-[var(--pd-accent-soft)]'
+                              : 'hover:bg-[var(--pd-surface-3)]/50'
+                          }`}
+                        >
                         {selectMode && (
                           <span onClick={(e) => e.stopPropagation()}>
                             <Checkbox
@@ -1410,6 +1432,7 @@ export function ShelfPage({
                           size={20}
                           className="shrink-0 text-[var(--pd-ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--pd-ink-1)]"
                         />
+                        </div>
                       </div>
                     );
                   })}
@@ -1683,63 +1706,83 @@ export function ShelfPage({
               }
             />
           ) : libraryLayout === 'list' ? (
-            <Card padding="none" className="overflow-hidden">
-              <div className="divide-y divide-[var(--pd-hairline)]">
-                {filteredArtists.map((artist) => (
-                  <div
-                    key={artist.id}
-                    {...getArtistHoverHandlers({
-                      localArtistId: artist.id,
-                      artistName: artist.display_name,
-                      provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
-                      catalogId: artist.deezer_id ?? artist.itunes_id,
-                    })}
-                    onClick={() => {
-                      const portrait = resolveArtistPortrait({
-                        localArtistId: artist.id,
-                        bannerPath: artist.banner_path,
-                        localImageUrl: artist.image_url,
-                        size: 320,
-                      });
-                      onOpenLocalArtist(artist.id, {
-                        name: artist.display_name,
-                        imageUrl: portrait.primary ?? portrait.fallback,
-                      });
-                    }}
-                    onContextMenu={(e) =>
-                      pdOpenCrateContextMenu(
-                        e,
-                        [
-                          {
-                            label: 'Open Artist',
-                            icon: 'person',
-                            onSelect: () => onOpenLocalArtist(artist.id),
-                          },
-                          {
-                            label: artist.track_discography
-                              ? 'Unfollow Artist'
-                              : 'Follow Artist',
-                            icon: 'favorite',
-                            onSelect: () =>
-                              patchArtistMut.mutate({
-                                id: artist.id,
-                                name: artist.display_name,
-                                track_discography: !artist.track_discography,
-                              }),
-                          },
-                          { type: 'separator' },
-                          {
-                            label: 'Copy Artist Name',
-                            icon: 'content_copy',
-                            onSelect: () =>
-                              void pdCopyTextWithToast(artist.display_name, 'Copied artist name'),
-                          },
-                        ],
-                        artist.display_name,
-                      )
-                    }
-                    className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
-                  >
+            <Card padding="none" className="overflow-hidden p-2">
+              <div className="flex flex-col">
+                {filteredArtists.map((artist, idx) => {
+                  const hideArtistSep =
+                    hoveredArtistIdx === idx || hoveredArtistIdx === idx - 1;
+                  const artistHoverHandlers = getArtistHoverHandlers({
+                    localArtistId: artist.id,
+                    artistName: artist.display_name,
+                    provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
+                    catalogId: artist.deezer_id ?? artist.itunes_id,
+                  });
+                  return (
+                    <div key={artist.id}>
+                      {idx > 0 && (
+                        <div
+                          aria-hidden="true"
+                          className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                            hideArtistSep ? 'opacity-0' : 'opacity-100'
+                          }`}
+                        />
+                      )}
+                      <div
+                        {...artistHoverHandlers}
+                        onMouseEnter={() => {
+                          setHoveredArtistIdx(idx);
+                          artistHoverHandlers.onMouseEnter?.();
+                        }}
+                        onMouseLeave={() => {
+                          setHoveredArtistIdx((cur) => (cur === idx ? null : cur));
+                          artistHoverHandlers.onMouseLeave?.();
+                        }}
+                        onClick={() => {
+                          const portrait = resolveArtistPortrait({
+                            localArtistId: artist.id,
+                            bannerPath: artist.banner_path,
+                            localImageUrl: artist.image_url,
+                            size: 320,
+                          });
+                          onOpenLocalArtist(artist.id, {
+                            name: artist.display_name,
+                            imageUrl: portrait.primary ?? portrait.fallback,
+                          });
+                        }}
+                        onContextMenu={(e) =>
+                          pdOpenCrateContextMenu(
+                            e,
+                            [
+                              {
+                                label: 'Open Artist',
+                                icon: 'person',
+                                onSelect: () => onOpenLocalArtist(artist.id),
+                              },
+                              {
+                                label: artist.track_discography
+                                  ? 'Unfollow Artist'
+                                  : 'Follow Artist',
+                                icon: 'favorite',
+                                onSelect: () =>
+                                  patchArtistMut.mutate({
+                                    id: artist.id,
+                                    name: artist.display_name,
+                                    track_discography: !artist.track_discography,
+                                  }),
+                              },
+                              { type: 'separator' },
+                              {
+                                label: 'Copy Artist Name',
+                                icon: 'content_copy',
+                                onSelect: () =>
+                                  void pdCopyTextWithToast(artist.display_name, 'Copied artist name'),
+                              },
+                            ],
+                            artist.display_name,
+                          )
+                        }
+                        className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 rounded-[8px] px-3 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
+                      >
                     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
                       {(() => {
                         const portrait = resolveArtistPortrait({
@@ -1792,7 +1835,9 @@ export function ShelfPage({
                       />
                     </div>
                   </div>
-                ))}
+                </div>
+                  );
+                })}
               </div>
             </Card>
           ) : (

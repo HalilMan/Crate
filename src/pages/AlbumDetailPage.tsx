@@ -642,10 +642,45 @@ export function AlbumDetailPage({
           </button>
 
           <div className="min-w-0 flex-1">
-            {releaseType && (
-              <span className="pd-caption font-medium text-[var(--pd-ink-2)]">{releaseType}</span>
+            {(releaseType || (!editionSiblings && effectiveLocalAlbumId && pairs.length > 0)) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {releaseType && (
+                  <span className="pd-caption font-medium text-[var(--pd-ink-2)]">
+                    {releaseType}
+                  </span>
+                )}
+                {!editionSiblings && effectiveLocalAlbumId && pairs.length > 0 && (
+                  <>
+                    {releaseType && (
+                      <span aria-hidden="true" className="pd-caption text-[var(--pd-ink-3)]">
+                        ·
+                      </span>
+                    )}
+                    {pairs.map((p) => (
+                      <span
+                        key={p.album_id}
+                        data-testid="album-paired-indicator"
+                        className="pd-caption inline-flex items-center gap-1 text-[var(--pd-ink-3)]"
+                      >
+                        <Icon name="link" size={14} style={{ color: 'var(--pd-accent)' }} />
+                        <span className="max-w-[240px] truncate">Paired with {p.title}</span>
+                        {!p.is_auto && (
+                          <button
+                            type="button"
+                            onClick={() => removePairMut.mutate(p.album_id)}
+                            aria-label={`Unmerge ${p.title}`}
+                            className="ml-0.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[var(--pd-ink-3)] transition-colors hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-err)]"
+                          >
+                            <Icon name="close" size={13} />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </>
+                )}
+              </div>
             )}
-            <h1 className={`pd-display-lg selectable truncate text-[var(--pd-ink-1)] ${releaseType ? 'mt-1' : ''}`}>
+            <h1 className={`pd-display-lg selectable truncate text-[var(--pd-ink-1)] ${releaseType || (!editionSiblings && effectiveLocalAlbumId && pairs.length > 0) ? 'mt-1' : ''}`}>
               {title}
             </h1>
 
@@ -676,33 +711,6 @@ export function AlbumDetailPage({
                 </>
               )}
             </p>
-
-            {/* Merged / Paired editions chips */}
-            {effectiveLocalAlbumId && pairs.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {pairs.map((p) => (
-                  <span
-                    key={p.album_id}
-                    style={{ borderRadius: 'var(--r-pill)' }}
-                    className="pd-caption inline-flex h-8 items-center gap-1.5 bg-[var(--pd-surface-3)]/85 pl-3 pr-0.5 text-[var(--pd-ink-1)]"
-                  >
-                    <Icon name="link" size={14} style={{ color: 'var(--pd-accent)' }} />
-                    <span className="max-w-[200px] truncate">{p.title}</span>
-                    {!p.is_auto && (
-                      <IconButton
-                        size="sm"
-                        variant="ghost"
-                        pill
-                        icon="close"
-                        label={`Unmerge ${p.title}`}
-                        onClick={() => removePairMut.mutate(p.album_id)}
-                        className="hover:text-[var(--pd-err)]"
-                      />
-                    )}
-                  </span>
-                ))}
-              </div>
-            )}
 
             {/* Primary action FIRST + housekeeping tucked into ••• menu */}
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -816,6 +824,34 @@ export function AlbumDetailPage({
               </button>
             );
           })}
+          {effectiveLocalAlbumId && pairs.length > 0 && (
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              {pairs.map((p) => (
+                <span
+                  key={p.album_id}
+                  data-testid="album-paired-indicator"
+                  style={{ borderRadius: 'var(--r-pill)' }}
+                  className={`pd-caption inline-flex h-8 items-center gap-1.5 bg-[var(--pd-surface-2)] text-[var(--pd-ink-2)] ${
+                    p.is_auto ? 'px-3' : 'pl-3 pr-1'
+                  }`}
+                >
+                  <Icon name="link" size={14} style={{ color: 'var(--pd-accent)' }} />
+                  <span className="max-w-[200px] truncate">{p.title}</span>
+                  {!p.is_auto && (
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      pill
+                      icon="close"
+                      label={`Unmerge ${p.title}`}
+                      onClick={() => removePairMut.mutate(p.album_id)}
+                      className="hover:text-[var(--pd-err)]"
+                    />
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

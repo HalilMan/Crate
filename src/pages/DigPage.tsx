@@ -463,6 +463,9 @@ export function DigPage({
         catalogData.url_intent),
   );
 
+  const [hoveredHeroSongIdx, setHoveredHeroSongIdx] = useState<number | null>(null);
+  const [hoveredAllSongIdx, setHoveredAllSongIdx] = useState<number | null>(null);
+
   const peerSeqRef = useRef(0);
   const peerSearchMut = useMutation({
     mutationFn: async (q: string) => {
@@ -1783,7 +1786,7 @@ export function DigPage({
                         <Card
                           padding="none"
                           data-search-songs-card="true"
-                          className="flex h-full flex-1 flex-col justify-between overflow-hidden"
+                          className="flex h-full flex-1 flex-col justify-start overflow-hidden p-2"
                         >
                           {topHeroTracks.map((tr: CatalogTrackResult, idx: number) => {
                             const job = findJobForTrack(jobs, {
@@ -1806,22 +1809,41 @@ export function DigPage({
                               srcUrl: tr.preview_url ?? '',
                             });
                             const rowPlaying = rowActive && isPlayerPlaying;
+                            const prevTr = idx > 0 ? topHeroTracks[idx - 1] : null;
+                            const prevActive =
+                              prevTr != null &&
+                              isSamePlayerTrack(currentTrack, {
+                                localTrackId: prevTr.local_track_id ?? null,
+                                catalogTrackId: prevTr.id,
+                                srcUrl: prevTr.preview_url ?? '',
+                              });
+                            const hideHeroSep =
+                              rowActive ||
+                              prevActive ||
+                              hoveredHeroSongIdx === idx ||
+                              hoveredHeroSongIdx === idx - 1;
 
                             return (
                               <div
                                 key={`${tr.provider}-${tr.id}`}
-                                className="flex flex-1 flex-col justify-center"
+                                onMouseEnter={() => setHoveredHeroSongIdx(idx)}
+                                onMouseLeave={() =>
+                                  setHoveredHeroSongIdx((cur) => (cur === idx ? null : cur))
+                                }
+                                className="flex flex-col"
                               >
                                 {idx > 0 && (
                                   <div
                                     aria-hidden="true"
-                                    className="mx-4 h-px shrink-0 bg-[var(--pd-hairline)]"
+                                    className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                                      hideHeroSep ? 'opacity-0' : 'opacity-100'
+                                    }`}
                                   />
                                 )}
                                 <TrackRow
                                   active={rowActive}
                                   playing={rowPlaying}
-                                  className="flex-1 py-1.5"
+                                  className="rounded-[8px] py-2"
                                   leading={
                                     <button
                                       type="button"
@@ -1850,27 +1872,15 @@ export function DigPage({
                                         fallbackIconSize={18}
                                       />
                                       <div
-                                        className={`absolute inset-0 flex items-center justify-center bg-black/55 transition-opacity ${
-                                          rowActive
-                                            ? 'opacity-100'
-                                            : 'opacity-0 group-hover/art:opacity-100'
-                                        }`}
+                                        data-search-play-overlay="true"
+                                        className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/art:opacity-100"
                                       >
-                                        {rowPlaying ? (
-                                          <>
-                                            <span className="group-hover/art:hidden">
-                                              <MicroEqualizer active />
-                                            </span>
-                                            <Icon
-                                              name="pause"
-                                              size={18}
-                                              filled
-                                              className="hidden text-white group-hover/art:inline-flex"
-                                            />
-                                          </>
-                                        ) : (
-                                          <Icon name="play_arrow" size={18} filled className="text-white" />
-                                        )}
+                                        <Icon
+                                          name={rowPlaying ? 'pause' : 'play_arrow'}
+                                          size={18}
+                                          filled
+                                          className="text-white"
+                                        />
                                       </div>
                                     </button>
                                   }
@@ -2221,7 +2231,7 @@ export function DigPage({
               {catalogSection === 'tracks' && filteredCatalogTracks.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
-                  <Card padding="none" className="overflow-hidden py-1">
+                  <Card padding="none" className="overflow-hidden p-2">
                     {filteredCatalogTracks.map((tr: CatalogTrackResult, idx: number) => {
                       const job = findJobForTrack(jobs, {
                         catalogTrackId: tr.id,
@@ -2243,18 +2253,40 @@ export function DigPage({
                         srcUrl: tr.preview_url ?? '',
                       });
                       const rowPlaying = rowActive && isPlayerPlaying;
+                      const prevTr = idx > 0 ? filteredCatalogTracks[idx - 1] : null;
+                      const prevActive =
+                        prevTr != null &&
+                        isSamePlayerTrack(currentTrack, {
+                          localTrackId: prevTr.local_track_id ?? null,
+                          catalogTrackId: prevTr.id,
+                          srcUrl: prevTr.preview_url ?? '',
+                        });
+                      const hideSongSep =
+                        rowActive ||
+                        prevActive ||
+                        hoveredAllSongIdx === idx ||
+                        hoveredAllSongIdx === idx - 1;
 
                       return (
-                        <div key={`${tr.provider}-${tr.id}`}>
+                        <div
+                          key={`${tr.provider}-${tr.id}`}
+                          onMouseEnter={() => setHoveredAllSongIdx(idx)}
+                          onMouseLeave={() =>
+                            setHoveredAllSongIdx((cur) => (cur === idx ? null : cur))
+                          }
+                        >
                           {idx > 0 && (
                             <div
                               aria-hidden="true"
-                              className="mx-4 h-px bg-[var(--pd-hairline)]"
+                              className={`mx-3 h-px bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                                hideSongSep ? 'opacity-0' : 'opacity-100'
+                              }`}
                             />
                           )}
                           <TrackRow
                             active={rowActive}
                             playing={rowPlaying}
+                            className="rounded-[8px]"
                             onContextMenu={(e) =>
                               openCrateContextMenu(
                                 e,
@@ -2368,27 +2400,15 @@ export function DigPage({
                                   fallbackIconSize={18}
                                 />
                                 <div
-                                  className={`absolute inset-0 flex items-center justify-center bg-black/55 transition-opacity ${
-                                    rowActive
-                                      ? 'opacity-100'
-                                      : 'opacity-0 group-hover/art:opacity-100'
-                                  }`}
+                                  data-search-play-overlay="true"
+                                  className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/art:opacity-100"
                                 >
-                                  {rowPlaying ? (
-                                    <>
-                                      <span className="group-hover/art:hidden">
-                                        <MicroEqualizer active />
-                                      </span>
-                                      <Icon
-                                        name="pause"
-                                        size={18}
-                                        filled
-                                        className="hidden text-white group-hover/art:inline-flex"
-                                      />
-                                    </>
-                                  ) : (
-                                    <Icon name="play_arrow" size={18} filled className="text-white" />
-                                  )}
+                                  <Icon
+                                    name={rowPlaying ? 'pause' : 'play_arrow'}
+                                    size={18}
+                                    filled
+                                    className="text-white"
+                                  />
                                 </div>
                               </button>
                             }

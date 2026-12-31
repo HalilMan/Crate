@@ -39,11 +39,43 @@ pub fn sanitize_windows_component(input: &str) -> String {
     }
 }
 
-fn canonical_folder_key(s: &str) -> String {
+pub(crate) fn canonical_folder_key(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
+}
+
+/// Resolves an existing album subdirectory under `artist_dir` using a case-insensitive
+/// normalized match so `Heaven Knows` locks onto an existing `Heaven knows` folder.
+pub fn resolve_existing_album_dir(artist_dir: &Path, album: &str) -> Option<String> {
+    let sanitized = sanitize_windows_component(album);
+    let target_key = canonical_folder_key(&sanitized);
+    if target_key.is_empty() {
+        return None;
+    }
+
+    let entries = std::fs::read_dir(artist_dir).ok()?;
+    let mut fuzzy_match: Option<String> = None;
+    for entry in entries.flatten() {
+        if let Ok(ft) = entry.file_type() {
+            if !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if name.eq_ignore_ascii_case(&sanitized) {
+                return Some(name);
+            }
+            if fuzzy_match.is_none() && canonical_folder_key(&name) == target_key {
+                fuzzy_match = Some(name);
+            }
+        }
+    }
+
+    fuzzy_match
 }
 
 /// Resolves an artist folder name against existing directories in `library_root`

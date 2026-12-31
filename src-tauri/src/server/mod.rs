@@ -292,6 +292,7 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         || path == "/api/v1/system/backup"
         || path.starts_with("/api/v1/system/backup/")
         || path == "/api/v1/system/onboarding-detect"
+        || path == "/api/v1/system/empty-trash"
     {
         return (
             StatusCode::FORBIDDEN,
@@ -682,6 +683,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/system/pick-folder", post(routes::audit::pick_library_folder))
         .route("/api/v1/system/open-url", post(routes::system::open_external_url))
         .route("/api/v1/system/cleanup-staging", post(routes::audit::cleanup_staging))
+        .route(
+            "/api/v1/system/trash-stats",
+            get(routes::system::get_trash_stats),
+        )
+        .route(
+            "/api/v1/system/empty-trash",
+            post(routes::system::empty_trash),
+        )
         .route(
             "/api/v1/system/diagnostics",
             get(routes::system::get_system_diagnostics),

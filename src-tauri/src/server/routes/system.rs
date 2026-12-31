@@ -1124,6 +1124,179 @@ pub async fn open_external_url(
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct TrashStatsResponse {
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub legacy_file_count: usize,
+    pub legacy_total_bytes: u64,
+    pub retention_days: u32,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct EmptyTrashBody {
+    #[serde(default)]
+    pub include_legacy: bool,
+}
+
+/// GET /api/v1/system/trash-stats
+/// Returns Crate AppData trash stats, legacy `<library_path>/.trash` stats, and retention setting.
+pub async fn get_trash_stats(State(st): State<AppState>) -> Response {
+    let (lib_path, retention_days) = {
+        let cfg = st.cfg.read().unwrap();
+        (PathBuf::from(&cfg.library_path), cfg.trash_retention_days)
+    };
+    let app_trash = crate::config::crate_trash_dir();
+    let legacy_trash = crate::config::legacy_trash_dir(&lib_path);
+
+    let (app_stats, legacy_stats) = tokio::task::spawn_blocking(move || {
+        let a = crate::importer::tagger::compute_trash_dir_stats(&app_trash);
+        let l = crate::importer::tagger::compute_trash_dir_stats(&legacy_trash);
+        (a, l)
+    })
+    .await
+    .unwrap_or_default();
+
+    Json(TrashStatsResponse {
+        file_count: app_stats.file_count,
+        total_bytes: app_stats.total_bytes,
+        legacy_file_count: legacy_stats.file_count,
+        legacy_total_bytes: legacy_stats.total_bytes,
+        retention_days,
+    })
+    .into_response()
+}
+
+/// POST /api/v1/system/empty-trash
+/// Loopback-only: safely deletes files inside `app_data_dir/trash` (and `<library_path>/.trash`
+/// ONLY when `include_legacy: true`), clearing matching `library_undo_log` rows.
+pub async fn empty_trash(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
+    body: Option<Json<EmptyTrashBody>>,
+) -> Response {
+    if let Some(denied) = ensure_local_only(&st, &headers, peer, "Empty Trash") {
+        return denied;
+    }
+
+    let include_legacy = body.map(|b| b.0.include_legacy).unwrap_or(false);
+    let lib_path = PathBuf::from(&st.cfg.read().unwrap().library_path);
+    let app_trash = crate::config::crate_trash_dir();
+    let legacy_trash = crate::config::legacy_trash_dir(&lib_path);
+
+    let app_trash_canon_before = std::fs::canonicalize(&app_trash).ok();
+    let legacy_trash_canon_before = if include_legacy {
+        std::fs::canonicalize(&legacy_trash).ok()
+    } else {
+        None
+    };
+
+    let app_trash_for_task = app_trash.clone();
+    let legacy_trash_for_task = legacy_trash.clone();
+    let empty_res = tokio::task::spawn_blocking(move || -> anyhow::Result<(usize, u64, usize, u64)> {
+        let (removed_files, freed_bytes) =
+            crate::importer::tagger::empty_trash_directory(&app_trash_for_task, false)?;
+        let (legacy_removed_files, legacy_freed_bytes) = if include_legacy {
+            crate::importer::tagger::empty_trash_directory(&legacy_trash_for_task, true)?
+        } else {
+            (0, 0)
+        };
+        Ok((
+            removed_files,
+            freed_bytes,
+            legacy_removed_files,
+            legacy_freed_bytes,
+        ))
+    })
+    .await;
+
+    let (removed_files, freed_bytes, legacy_removed_files, legacy_freed_bytes) = match empty_res {
+        Ok(Ok(tuple)) => tuple,
+        Ok(Err(e)) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": format!("Failed to empty Trash: {}", e)
+                })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": format!("Empty Trash task failed: {}", e)
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut emptied_prefixes: Vec<String> = vec![app_trash.to_string_lossy().to_ascii_lowercase()];
+    if let Some(c) = app_trash_canon_before {
+        emptied_prefixes.push(c.to_string_lossy().to_ascii_lowercase());
+    }
+    if include_legacy {
+        emptied_prefixes.push(legacy_trash.to_string_lossy().to_ascii_lowercase());
+        if let Some(c) = legacy_trash_canon_before {
+            emptied_prefixes.push(c.to_string_lossy().to_ascii_lowercase());
+        }
+    }
+
+    let cleared_undo_rows: usize = st
+        .db
+        .run(move |conn| {
+            let mut stmt =
+                conn.prepare("SELECT id, entries_json FROM library_undo_log")?;
+            let rows: Vec<(String, String)> = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .flatten()
+                .collect();
+            drop(stmt);
+
+            let mut to_delete: Vec<String> = Vec::new();
+            for (row_id, entries_json) in rows {
+                let entries: Vec<crate::library::duplicates::UndoMovedFileEntry> =
+                    serde_json::from_str(&entries_json).unwrap_or_default();
+                if entries.is_empty() {
+                    continue;
+                }
+                let matches_emptied = entries.iter().all(|e| {
+                    let norm = e.trash_path.to_ascii_lowercase();
+                    let stripped = norm.strip_prefix(r"\\?\").unwrap_or(&norm);
+                    let in_emptied = emptied_prefixes.iter().any(|pref| {
+                        let p_strip = pref.strip_prefix(r"\\?\").unwrap_or(pref);
+                        norm.starts_with(pref) || stripped.starts_with(p_strip)
+                    });
+                    in_emptied && !Path::new(&e.trash_path).exists()
+                });
+                if matches_emptied {
+                    to_delete.push(row_id);
+                }
+            }
+            let count = to_delete.len();
+            for id in to_delete {
+                conn.execute("DELETE FROM library_undo_log WHERE id = ?1", rusqlite::params![id])?;
+            }
+            Ok(count)
+        })
+        .await
+        .unwrap_or(0);
+
+    Json(serde_json::json!({
+        "ok": true,
+        "removed_files": removed_files,
+        "freed_bytes": freed_bytes,
+        "legacy_removed_files": legacy_removed_files,
+        "legacy_freed_bytes": legacy_freed_bytes,
+        "cleared_undo_rows": cleared_undo_rows,
+    }))
+    .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

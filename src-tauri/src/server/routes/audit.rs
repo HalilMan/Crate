@@ -1,6 +1,6 @@
 use crate::config::{
-    generate_hex_key, incoming_dir, save_config, slskd_staging_complete_dir,
-    slskd_staging_incomplete_dir, PublicSettings,
+    crate_staging_dir, generate_hex_key, legacy_incoming_dir, save_config,
+    slskd_staging_complete_dir, slskd_staging_incomplete_dir, PublicSettings,
 };
 use crate::db::LocalTrack;
 use crate::forensics::{
@@ -720,6 +720,7 @@ pub struct UpdateSettingsBody {
     pub live_media_ytdlp_enabled: Option<bool>,
     pub upload_slots: Option<usize>,
     pub upload_speed_limit_kib: Option<u32>,
+    pub trash_retention_days: Option<u32>,
 }
 
 pub async fn update_settings(
@@ -747,7 +748,8 @@ pub async fn update_settings(
         || body.local_only_folders.is_some()
         || body.live_media_ytdlp_enabled.is_some()
         || body.upload_slots.is_some()
-        || body.upload_speed_limit_kib.is_some();
+        || body.upload_speed_limit_kib.is_some()
+        || body.trash_retention_days.is_some();
     if touches_host_sensitive && !is_local {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -903,6 +905,9 @@ pub async fn update_settings(
                 cfg.upload_speed_limit_kib = normalized;
                 needs_slskd_restart = true;
             }
+        }
+        if let Some(trd) = body.trash_retention_days {
+            cfg.trash_retention_days = trd.min(3650);
         }
         cfg.clone()
     };
@@ -1405,9 +1410,10 @@ pub async fn cleanup_staging(
 
     let lib_path = st.cfg.read().unwrap().library_path.clone();
     let dirs_to_clean = vec![
-        incoming_dir(&PathBuf::from(&lib_path)),
+        crate_staging_dir(),
         slskd_staging_incomplete_dir(),
         slskd_staging_complete_dir(),
+        legacy_incoming_dir(&PathBuf::from(&lib_path)),
     ];
 
     let (removed_files, freed_bytes) = tokio::task::spawn_blocking(move || {

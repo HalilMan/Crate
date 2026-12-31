@@ -2259,6 +2259,30 @@ pub async fn artwork_album(
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// Formats a Windows `explorer.exe` raw argument `/select,"<clean_path>"` safely:
+/// normalizes `/` to `\`, strips extended-length `\\?\` prefixes, and rejects
+/// embedded quotes or control characters so spaces, brackets, and Unicode work reliably.
+pub fn format_windows_explorer_select_arg(raw_path: &str) -> Result<String, &'static str> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path");
+    }
+    if trimmed.contains('"')
+        || trimmed.contains('\0')
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+    {
+        return Err("Path contains unsafe characters for Windows Explorer");
+    }
+    let normalized = trimmed.replace('/', "\\");
+    let clean = normalized
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{}", rest))
+        .or_else(|| normalized.strip_prefix(r"\\?\").map(|s| s.to_string()))
+        .unwrap_or(normalized);
+    Ok(format!("/select,\"{}\"", clean))
+}
+
 #[derive(Deserialize)]
 pub struct RevealBody {
     pub album_id: Option<i64>,
@@ -2350,13 +2374,31 @@ pub async fn reveal_in_explorer(
 
             #[cfg(target_os = "windows")]
             let display_path = {
+                use std::os::windows::process::CommandExt;
                 let raw = target_canon.to_string_lossy();
-                let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+                let normalized = raw.replace('/', "\\");
+                let clean = normalized
+                    .strip_prefix(r"\\?\UNC\")
+                    .map(|rest| format!(r"\\{}", rest))
+                    .or_else(|| normalized.strip_prefix(r"\\?\").map(|s| s.to_string()))
+                    .unwrap_or(normalized);
+                if clean.contains('"')
+                    || clean.contains('\0')
+                    || clean.contains('\r')
+                    || clean.contains('\n')
+                {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "Path contains unsupported quote or control characters".to_string(),
+                    ));
+                }
                 let mut cmd = std::process::Command::new("explorer.exe");
                 if is_file {
-                    cmd.arg(format!("/select,{}", clean));
+                    let select_arg = format_windows_explorer_select_arg(&clean)
+                        .map_err(|msg| (StatusCode::BAD_REQUEST, msg.to_string()))?;
+                    cmd.raw_arg(select_arg);
                 } else {
-                    cmd.arg(&clean);
+                    cmd.raw_arg(format!("\"{}\"", clean));
                 }
                 let _ = cmd.spawn();
                 clean
@@ -3960,5 +4002,29 @@ mod tests {
 
         let valid = super::sanitize_mime_header("image/png");
         assert_eq!(valid, HeaderValue::from_static("image/png"));
+    }
+
+    #[test]
+    fn windows_explorer_raw_arg_strips_extended_prefix_normalizes_slashes_and_rejects_quotes() {
+        let with_prefix = r"\\?\C:\Users\demo\Music\Pz’\Heaven knows\13 - Boy's a liar [Pt. 2].flac";
+        assert_eq!(
+            super::format_windows_explorer_select_arg(with_prefix).unwrap(),
+            r#"/select,"C:\Users\demo\Music\Pz’\Heaven knows\13 - Boy's a liar [Pt. 2].flac""#
+        );
+
+        let forward = "C:/Users/demo/Music/PinkPantheress/Heaven knows/01 - Another life.flac";
+        assert_eq!(
+            super::format_windows_explorer_select_arg(forward).unwrap(),
+            r#"/select,"C:\Users\demo\Music\PinkPantheress\Heaven knows\01 - Another life.flac""#
+        );
+
+        let unc = r"\\?\UNC\nas\Music\Track.flac";
+        assert_eq!(
+            super::format_windows_explorer_select_arg(unc).unwrap(),
+            r#"/select,"\\nas\Music\Track.flac""#
+        );
+
+        assert!(super::format_windows_explorer_select_arg(r#"C:\Music\bad"quote.flac"#).is_err());
+        assert!(super::format_windows_explorer_select_arg("").is_err());
     }
 }

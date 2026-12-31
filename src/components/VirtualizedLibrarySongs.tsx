@@ -473,6 +473,9 @@ export function VirtualizedLibrarySongs({
         }
 
         const isSelected = Boolean(selectedTrackIds?.[track.id]);
+        const prevSelected = prevTrack != null && Boolean(selectedTrackIds?.[prevTrack.id]);
+        const hideDesktopTopSeparator =
+          hideTopSeparator || isSelected || prevSelected;
         const badge = isTrackCorrupted(track)
           ? { label: 'Corrupted', tone: 'err' as const }
           : track.quality_tier === 'suspect'
@@ -499,15 +502,16 @@ export function VirtualizedLibrarySongs({
             }}
             className="flex flex-col justify-center"
           >
-            {!hideTopSeparator && (
+            {vRow.index > 0 && (
               <div
                 aria-hidden="true"
-                style={{ backgroundColor: 'var(--pd-hairline)' }}
-                className="mx-4 h-px shrink-0"
+                className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                  hideDesktopTopSeparator ? 'opacity-0' : 'opacity-100'
+                }`}
               />
             )}
             <TrackRow
-              className={compact ? '!min-h-[38px] !py-1' : undefined}
+              className={`rounded-[8px] ${compact ? '!min-h-[38px] !py-1' : ''}`}
               leading={
                 <div className="flex items-center gap-2.5">
                   {selectMode && onToggleSelectTrack && (
@@ -647,7 +651,7 @@ export function VirtualizedLibrarySongs({
           </div>
         )
       ) : (
-        <Card padding="none" className="overflow-hidden">
+        <Card padding="none" className="overflow-hidden p-2">
           {useParentScroll ? (
             innerList
           ) : (

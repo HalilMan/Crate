@@ -156,6 +156,15 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     keywords: ['library', 'folder', 'path', 'music', 'scan', 'ignored', 'lyrics', 'lrc', 'startup', 'tray', 'staging'],
   },
   {
+    id: 'search-trash',
+    section: 'library',
+    sectionLabel: 'Library & Folders',
+    title: 'Trash & Cleanup',
+    subtitle: 'Auto-purge retention, empty Crate Trash, and clean legacy Music/.trash',
+    icon: 'delete_sweep',
+    keywords: ['trash', 'cleanup', 'retention', 'purge', 'empty', 'legacy', 'noctis', 'delete', 'space'],
+  },
+  {
     id: 'search-soulseek-port',
     section: 'downloads',
     sectionLabel: 'Downloads & Soulseek',
@@ -496,6 +505,11 @@ export function SettingsModal({
     queryFn: api.getMediaCacheStats,
     enabled: isOpen && activeSection === 'appearance',
   });
+  const { data: trashStats, refetch: refetchTrashStats } = useQuery({
+    queryKey: ['system', 'trash-stats'],
+    queryFn: api.getTrashStats,
+    enabled: isOpen && activeSection === 'library',
+  });
 
   const {
     checking: updateChecking,
@@ -535,6 +549,9 @@ export function SettingsModal({
   const [remoteAccessEnabled, setRemoteAccessEnabled] = useState(true);
   const [confirmResetSidebarOpen, setConfirmResetSidebarOpen] = useState(false);
   const [confirmResetPeer, setConfirmResetPeer] = useState<string | null>(null);
+  const [trashRetentionDays, setTrashRetentionDays] = useState<number>(14);
+  const [emptyTrashConfirm, setEmptyTrashConfirm] = useState<'app' | 'legacy' | null>(null);
+  const [trashNotice, setTrashNotice] = useState<string | null>(null);
   const [customTitlebar, setCustomTitlebar] = useState(getInitialCustomTitlebar);
   const [appIcon, setAppIcon] = useState('icon1');
   const [liveMediaLocal, setLiveMediaLocal] = useState(true);
@@ -619,6 +636,7 @@ export function SettingsModal({
     setLiveMediaLocal(settings.live_media_local_enabled ?? true);
     setLiveMediaApple(settings.live_media_apple_enabled ?? true);
     setLiveMediaYtdlp(settings.live_media_ytdlp_enabled ?? false);
+    setTrashRetentionDays(settings.trash_retention_days ?? 14);
   }, [settings]);
 
   const effectiveRemoteUrl = (remotePublicUrl || pairing?.url || '').trim().replace(/\/+$/, '');
@@ -710,6 +728,27 @@ export function SettingsModal({
         stagingNoticeTimerRef.current = null;
         setStagingNotice(null);
       }, 4000);
+    },
+  });
+
+  const emptyTrashMut = useMutation({
+    mutationFn: (includeLegacy: boolean) => api.emptyTrash(includeLegacy),
+    onSuccess: (res, includeLegacy) => {
+      setEmptyTrashConfirm(null);
+      qc.invalidateQueries({ queryKey: ['system', 'trash-stats'] });
+      void refetchTrashStats();
+      const totalFiles = res.removed_files + (includeLegacy ? res.legacy_removed_files : 0);
+      const totalBytes = res.freed_bytes + (includeLegacy ? res.legacy_freed_bytes : 0);
+      setTrashNotice(
+        totalFiles > 0
+          ? `Removed ${totalFiles} ${totalFiles === 1 ? 'file' : 'files'}, freed ${formatMediaCacheBytes(totalBytes)}`
+          : 'Trash is already empty',
+      );
+      flashSaved('library');
+    },
+    onError: (err) => {
+      setEmptyTrashConfirm(null);
+      setTrashNotice((err as Error).message || 'Could not empty Trash');
     },
   });
 
@@ -1876,6 +1915,106 @@ export function SettingsModal({
                     patchMut.mutate({ fetch_lyrics_on_import: v, _section: 'library' });
                   }}
                 />
+              </Card>
+
+              <Card padding="lg" className="space-y-4" data-testid="settings-trash-card">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Trash &amp; Cleanup</h2>
+                    <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                      Soft-deleted duplicates and replaced files are isolated inside Crate app data, outside your Music folder.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="delete_sweep"
+                    disabled={(trashStats?.file_count ?? 0) === 0 || emptyTrashMut.isPending}
+                    loading={emptyTrashMut.isPending && emptyTrashConfirm === 'app'}
+                    onClick={() => setEmptyTrashConfirm('app')}
+                  >
+                    Empty Trash
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="pd-body-sm pd-tabular font-medium text-[var(--pd-ink-1)]">
+                      {trashStats
+                        ? trashStats.file_count === 0
+                          ? 'Crate Trash is empty'
+                          : `${trashStats.file_count.toLocaleString()} ${trashStats.file_count === 1 ? 'file' : 'files'} · ${formatMediaCacheBytes(trashStats.total_bytes)}`
+                        : 'Checking Trash size...'}
+                    </p>
+                    <p className="pd-caption text-[var(--pd-ink-2)]">
+                      {trashNotice ??
+                        (trashRetentionDays === 0
+                          ? 'Auto-purge is turned off. Files stay until emptied manually.'
+                          : `Files older than ${trashRetentionDays} days are purged automatically in the background.`)}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="pd-caption text-[var(--pd-ink-2)]">Auto-purge</span>
+                    <Segmented
+                      size="sm"
+                      aria-label="Trash auto-purge retention"
+                      value={String(
+                        [7, 14, 30, 0].includes(trashRetentionDays) ? trashRetentionDays : 14,
+                      )}
+                      onChange={(val) => {
+                        const next = Number.parseInt(val, 10);
+                        setTrashRetentionDays(next);
+                        patchMut.mutate({ trash_retention_days: next, _section: 'library' });
+                      }}
+                      options={[
+                        { value: '7', label: '7 days' },
+                        { value: '14', label: '14 days' },
+                        { value: '30', label: '30 days' },
+                        { value: '0', label: 'Never' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {(trashStats?.legacy_file_count ?? 0) > 0 && (
+                  <div
+                    style={{
+                      borderRadius: 'var(--r-sm)',
+                      backgroundColor: 'var(--pd-surface-3)',
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    data-testid="settings-legacy-trash-banner"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <Icon
+                        name="folder_delete"
+                        size={18}
+                        style={{ color: 'var(--pd-warn)' }}
+                        className="mt-0.5 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="pd-body-sm pd-tabular font-medium text-[var(--pd-ink-1)]">
+                          Legacy Music/.trash detected ({trashStats!.legacy_file_count.toLocaleString()}{' '}
+                          {trashStats!.legacy_file_count === 1 ? 'file' : 'files'} ·{' '}
+                          {formatMediaCacheBytes(trashStats!.legacy_total_bytes)})
+                        </p>
+                        <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
+                          Older .trash files left inside your Music folder can be scanned as duplicate tracks by players like Noctis.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon="cleaning_services"
+                      loading={emptyTrashMut.isPending && emptyTrashConfirm === 'legacy'}
+                      onClick={() => setEmptyTrashConfirm('legacy')}
+                    >
+                      Clean Legacy Music/.trash
+                    </Button>
+                  </div>
+                )}
               </Card>
 
               <AdvancedAccordion
@@ -3147,6 +3286,28 @@ export function SettingsModal({
         description="This clears any cooldown or failure history recorded for this Soulseek peer."
         confirmLabel="Reset Peer"
         loading={unblockPeerMut.isPending}
+      />
+
+      <ConfirmModal
+        open={emptyTrashConfirm !== null}
+        onClose={() => setEmptyTrashConfirm(null)}
+        onConfirm={() => {
+          const includeLegacy = emptyTrashConfirm === 'legacy';
+          emptyTrashMut.mutate(includeLegacy);
+        }}
+        title={
+          emptyTrashConfirm === 'legacy'
+            ? 'Empty Trash and clean legacy Music/.trash?'
+            : 'Empty Crate Trash?'
+        }
+        description={
+          emptyTrashConfirm === 'legacy'
+            ? 'This permanently removes files in Crate Trash and the legacy .trash folder inside your Music directory. Active tracks and lyrics in your library are never touched.'
+            : 'This permanently removes files inside Crate Trash and clears matching undo entries. Active tracks and lyrics in your library are never touched.'
+        }
+        confirmLabel={emptyTrashConfirm === 'legacy' ? 'Clean Legacy & Empty' : 'Empty Trash'}
+        danger
+        loading={emptyTrashMut.isPending}
       />
     </div>
   );

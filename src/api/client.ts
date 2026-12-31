@@ -22,6 +22,8 @@ import type {
   CatalogOverrideResponse,
   CatalogSearchResponse,
   ClearMediaCacheResult,
+  EmptyTrashResponse,
+  TrashStatsResponse,
   DeleteCatalogOverrideResponse,
   DiagnosticReportResponse,
   DownloadJob,
@@ -802,6 +804,12 @@ export const api = {
   cleanupStaging: () =>
     apiFetch<{ removed_files: number; freed_bytes: number }>('/api/v1/system/cleanup-staging', {
       method: 'POST',
+    }),
+  getTrashStats: () => apiFetch<TrashStatsResponse>('/api/v1/system/trash-stats'),
+  emptyTrash: (includeLegacy = false) =>
+    apiFetch<EmptyTrashResponse>('/api/v1/system/empty-trash', {
+      method: 'POST',
+      body: JSON.stringify({ include_legacy: includeLegacy }),
     }),
   resolveLiveMedia: (params: {
     kind: 'album' | 'artist';

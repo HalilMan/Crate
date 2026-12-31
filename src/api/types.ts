@@ -686,6 +686,24 @@ export interface AppSettings {
   live_media_local_enabled: boolean;
   live_media_apple_enabled: boolean;
   live_media_ytdlp_enabled: boolean;
+  trash_retention_days?: number;
+}
+
+export interface TrashStatsResponse {
+  file_count: number;
+  total_bytes: number;
+  legacy_file_count: number;
+  legacy_total_bytes: number;
+  retention_days: number;
+}
+
+export interface EmptyTrashResponse {
+  ok: boolean;
+  removed_files: number;
+  freed_bytes: number;
+  legacy_removed_files: number;
+  legacy_freed_bytes: number;
+  cleared_undo_rows: number;
 }
 
 export type LiveMediaKind = 'video' | 'gif';

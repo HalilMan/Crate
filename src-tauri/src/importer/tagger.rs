@@ -1,20 +1,23 @@
-use crate::config::{trash_dir, AppConfig};
-use crate::db::Database;
+use crate::config::{crate_trash_dir, AppConfig};
+use crate::db::{Database, DownloadJob};
 use crate::forensics::ForensicsReport;
-use crate::library::sanitizer::{resolve_existing_artist_dir, sanitize_windows_component};
+use crate::library::sanitizer::{
+    canonical_folder_key, resolve_existing_album_dir, resolve_existing_artist_dir,
+    sanitize_windows_component,
+};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagExt};
 use rusqlite::params;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const MAX_COVER_BYTES: usize = 10 * 1024 * 1024; // 10 MiB hard streaming cap
 const COVER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -192,50 +195,60 @@ pub fn move_file_atomic(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Safely move a library file into `<library_root>/.trash/` with canonicalized
-/// library-root containment verification, collision-free naming, and verified
-/// copy-sync-rename-delete fallback.
-pub fn move_file_to_trash(src: &Path, library_root: &Path) -> Result<PathBuf> {
+/// Safely move a library file into `target_trash_dir` (outside the Music library)
+/// with canonicalized library-root containment verification, collision-free naming,
+/// and verified copy-sync-rename-delete fallback.
+pub fn move_file_to_trash_in(
+    src: &Path,
+    library_root: &Path,
+    target_trash_dir: &Path,
+) -> Result<PathBuf> {
     let canon_root = std::fs::canonicalize(library_root)
         .with_context(|| format!("canonicalize library root {:?}", library_root))?;
     let canon_src = std::fs::canonicalize(src)
         .with_context(|| format!("canonicalize source file {:?}", src))?;
     if !canon_src.starts_with(&canon_root) {
         anyhow::bail!(
-            "Refusing to move file outside library root to .trash: {:?}",
+            "Refusing to move file outside library root to trash: {:?}",
             src
         );
     }
     if !canon_src.is_file() {
-        anyhow::bail!("Refusing to move non-file path to .trash: {:?}", src);
+        anyhow::bail!("Refusing to move non-file path to trash: {:?}", src);
     }
 
-    let tdir = trash_dir(&canon_root);
-    std::fs::create_dir_all(&tdir).context("create .trash directory")?;
+    std::fs::create_dir_all(target_trash_dir).context("create trash directory")?;
     let fname = canon_src
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "trashed.bin".to_string());
     let uniq = uuid::Uuid::new_v4().to_string();
     let short_id = &uniq[..8];
-    let trash_dest = tdir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
+    let trash_dest = target_trash_dir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
 
-    move_file_atomic(&canon_src, &trash_dest).context("move file to .trash")?;
+    move_file_atomic(&canon_src, &trash_dest).context("move file to trash")?;
     Ok(trash_dest)
 }
 
+/// Safely move a library file into Crate's AppData trash directory (`app_data_dir/trash`),
+/// keeping the Music library clean and invisible to external players like Noctis.
+pub fn move_file_to_trash(src: &Path, library_root: &Path) -> Result<PathBuf> {
+    let tdir = crate_trash_dir();
+    move_file_to_trash_in(src, library_root, &tdir)
+}
+
 /// Safely moves a rejected candidate file (from staging, `.incoming`, or the library root)
-/// into `<library_root>/.trash/` without permanently unlinking it, verifying canonical
+/// into `target_trash_dir` without permanently unlinking it, verifying canonical
 /// containment inside at least one caller-supplied `allowed_roots` directory.
-pub fn move_staging_file_to_trash(
+pub fn move_staging_file_to_trash_in(
     src: &Path,
     allowed_roots: &[&Path],
-    library_root: &Path,
+    target_trash_dir: &Path,
 ) -> Result<PathBuf> {
     let canon_src = std::fs::canonicalize(src)
         .with_context(|| format!("canonicalize candidate file {:?}", src))?;
     if !canon_src.is_file() {
-        anyhow::bail!("Refusing to move non-file path to .trash: {:?}", src);
+        anyhow::bail!("Refusing to move non-file path to trash: {:?}", src);
     }
     let contained = allowed_roots.iter().any(|root| {
         std::fs::canonicalize(root)
@@ -244,26 +257,166 @@ pub fn move_staging_file_to_trash(
     });
     if !contained {
         anyhow::bail!(
-            "Refusing to move file outside allowed staging/library roots to .trash: {:?}",
+            "Refusing to move file outside allowed staging/library roots to trash: {:?}",
             src
         );
     }
-    std::fs::create_dir_all(library_root)
-        .with_context(|| format!("ensure library root {:?}", library_root))?;
-    let canon_lib = std::fs::canonicalize(library_root)
-        .with_context(|| format!("canonicalize library root {:?}", library_root))?;
-    let tdir = trash_dir(&canon_lib);
-    std::fs::create_dir_all(&tdir).context("create .trash directory")?;
+    std::fs::create_dir_all(target_trash_dir).context("create trash directory")?;
     let fname = canon_src
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "rejected.bin".to_string());
     let uniq = uuid::Uuid::new_v4().to_string();
     let short_id = &uniq[..8];
-    let trash_dest = tdir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
+    let trash_dest = target_trash_dir.join(format!("{}_{}_{}", Utc::now().timestamp(), short_id, fname));
 
-    move_file_atomic(&canon_src, &trash_dest).context("move rejected candidate to .trash")?;
+    move_file_atomic(&canon_src, &trash_dest).context("move rejected candidate to trash")?;
     Ok(trash_dest)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrashDirStats {
+    pub file_count: usize,
+    pub total_bytes: u64,
+}
+
+/// Counts files and total byte size inside a trash directory without following symlinks.
+pub fn compute_trash_dir_stats(dir: &Path) -> TrashDirStats {
+    if !dir.is_dir() {
+        return TrashDirStats::default();
+    }
+    let mut stats = TrashDirStats::default();
+    for entry in walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        if entry.file_type().is_file() {
+            stats.file_count += 1;
+            stats.total_bytes = stats
+                .total_bytes
+                .saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    stats
+}
+
+fn remove_empty_subdirs(root: &Path, canon_root: &Path) {
+    let mut dirs: Vec<PathBuf> = walkdir::WalkDir::new(root)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_dir())
+        .map(|e| e.into_path())
+        .collect();
+    // Deepest subdirectories first so nested empty trees collapse cleanly
+    dirs.sort_by(|a, b| b.components().count().cmp(&a.components().count()));
+    for d in dirs {
+        if let Ok(cd) = std::fs::canonicalize(&d) {
+            if cd.starts_with(canon_root) && cd != *canon_root {
+                let _ = std::fs::remove_dir(&cd);
+            }
+        }
+    }
+}
+
+/// Prunes files older than `retention_days` (when `> 0`) from `trash_root` and removes
+/// empty subdirectories. Never touches files outside `trash_root` and never deletes `trash_root`.
+pub fn purge_expired_trash_files(trash_root: &Path, retention_days: u32) -> (usize, u64) {
+    if retention_days == 0 || !trash_root.is_dir() {
+        return (0, 0);
+    }
+    let Ok(canon_root) = std::fs::canonicalize(trash_root) else {
+        return (0, 0);
+    };
+    let max_age = Duration::from_secs(u64::from(retention_days).saturating_mul(86_400));
+    let Some(cutoff) = SystemTime::now().checked_sub(max_age) else {
+        return (0, 0);
+    };
+
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+
+    for entry in walkdir::WalkDir::new(&canon_root)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let file_time = meta.modified().or_else(|_| meta.created());
+        let Ok(ts) = file_time else {
+            continue;
+        };
+        if ts >= cutoff {
+            continue;
+        }
+        let Ok(canon_file) = std::fs::canonicalize(entry.path()) else {
+            continue;
+        };
+        if !canon_file.starts_with(&canon_root) || !canon_file.is_file() {
+            continue;
+        }
+        let sz = meta.len();
+        if std::fs::remove_file(&canon_file).is_ok() {
+            removed_files += 1;
+            freed_bytes = freed_bytes.saturating_add(sz);
+        }
+    }
+
+    remove_empty_subdirs(&canon_root, &canon_root);
+    (removed_files, freed_bytes)
+}
+
+/// Safely empties all files inside `trash_root` after verifying canonical containment.
+/// When `remove_root_if_empty` is true (used for legacy `<library>/.trash`), removes the
+/// empty directory itself so external players never see a stale `.trash` folder.
+pub fn empty_trash_directory(
+    trash_root: &Path,
+    remove_root_if_empty: bool,
+) -> Result<(usize, u64)> {
+    if !trash_root.is_dir() {
+        return Ok((0, 0));
+    }
+    let canon_root = std::fs::canonicalize(trash_root)
+        .with_context(|| format!("canonicalize trash root {:?}", trash_root))?;
+
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+
+    for entry in walkdir::WalkDir::new(&canon_root)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(canon_file) = std::fs::canonicalize(entry.path()) else {
+            continue;
+        };
+        if !canon_file.starts_with(&canon_root) || !canon_file.is_file() {
+            continue;
+        }
+        let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(&canon_file).is_ok() {
+            removed_files += 1;
+            freed_bytes = freed_bytes.saturating_add(sz);
+        }
+    }
+
+    remove_empty_subdirs(&canon_root, &canon_root);
+    if remove_root_if_empty {
+        let _ = std::fs::remove_dir(&canon_root);
+    }
+    Ok((removed_files, freed_bytes))
 }
 
 pub fn render_filename_stem(
@@ -329,20 +482,477 @@ fn unique_dest_path(dest_dir: &Path, file_stem: &str, ext: &str) -> PathBuf {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CatalogAlbumImportHints {
+    pub album_artist: Option<String>,
+    pub track_total: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub release_year: Option<u32>,
+}
+
+/// Looks up canonical album artist, track/disc totals, and release year from
+/// `catalog_cache` and `local_albums` so imported tracks inherit complete album metadata.
+pub async fn resolve_catalog_album_import_hints(
+    db: &Database,
+    job: &DownloadJob,
+) -> CatalogAlbumImportHints {
+    let cat_album_id = job.catalog_album_id.clone();
+    let replace_id = job.replace_local_track_id;
+    let target_album = job.target_album.clone();
+    let primary_artist = extract_primary_album_artist(&job.target_artist);
+
+    db.run_read(move |conn| {
+        let mut hints = CatalogAlbumImportHints::default();
+
+        if let Some(ref cid) = cat_album_id {
+            let trimmed = cid.trim();
+            if !trimmed.is_empty() {
+                let pattern = format!("album:%:{}", trimmed);
+                let payload_opt: Option<String> = conn
+                    .query_row(
+                        "SELECT payload_json FROM catalog_cache
+                         WHERE cache_key = ?1 OR cache_key LIKE ?2
+                         ORDER BY expires_at DESC
+                         LIMIT 1",
+                        params![trimmed, pattern],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(payload) = payload_opt {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&payload) {
+                        if let Some(art) = val
+                            .get("artist_name")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            hints.album_artist = Some(art.to_string());
+                        }
+                        if let Some(tracks) = val.get("tracks").and_then(|v| v.as_array()) {
+                            let max_track = tracks
+                                .iter()
+                                .filter_map(|t| t.get("track_number").and_then(|n| n.as_u64()))
+                                .max()
+                                .unwrap_or(0) as u32;
+                            let count = tracks.len() as u32;
+                            let total = count.max(max_track);
+                            if total > 0 {
+                                hints.track_total = Some(total);
+                            }
+                            let max_disc = tracks
+                                .iter()
+                                .filter_map(|t| t.get("disc_number").and_then(|n| n.as_u64()))
+                                .max()
+                                .unwrap_or(0) as u32;
+                            if max_disc > 0 {
+                                hints.disc_total = Some(max_disc);
+                            }
+                        }
+                        if let Some(rd) = val
+                            .get("release_date")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                        {
+                            if rd.len() >= 4 {
+                                if let Ok(yr) = rd[..4].parse::<u32>() {
+                                    if (1000..=9999).contains(&yr) {
+                                        hints.release_year = Some(yr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(tid) = replace_id {
+            if let Ok((aa, exp, yr)) = conn.query_row(
+                "SELECT COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name),
+                        al.expected_tracks, al.release_year
+                 FROM local_tracks t
+                 JOIN local_albums al ON al.id = t.album_id
+                 JOIN local_artists ar ON ar.id = al.artist_id
+                 WHERE t.id = ?1",
+                params![tid],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            ) {
+                if hints.album_artist.is_none() && !aa.trim().is_empty() {
+                    hints.album_artist = Some(aa);
+                }
+                if hints.track_total.is_none() {
+                    hints.track_total = exp.and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+                }
+                if hints.release_year.is_none() {
+                    hints.release_year = yr
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|y| (1000..=9999).contains(y));
+                }
+            }
+        }
+
+        if (hints.album_artist.is_none() || hints.release_year.is_none() || hints.track_total.is_none())
+            && !target_album.trim().is_empty()
+        {
+            let target_alb_key = canonical_folder_key(&target_album);
+            let target_art_key = canonical_folder_key(&primary_artist);
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT al.title,
+                        COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name),
+                        al.expected_tracks,
+                        al.release_year
+                 FROM local_albums al
+                 JOIN local_artists ar ON ar.id = al.artist_id",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                }) {
+                    for (alb_title, alb_artist, exp, yr) in rows.flatten() {
+                        if canonical_folder_key(&alb_title) == target_alb_key
+                            && canonical_folder_key(&alb_artist) == target_art_key
+                        {
+                            if hints.album_artist.is_none() && !alb_artist.trim().is_empty() {
+                                hints.album_artist = Some(alb_artist);
+                            }
+                            if hints.track_total.is_none() {
+                                hints.track_total =
+                                    exp.and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+                            }
+                            if hints.release_year.is_none() {
+                                hints.release_year = yr
+                                    .and_then(|n| u32::try_from(n).ok())
+                                    .filter(|y| (1000..=9999).contains(y));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(hints)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Extracts the canonical primary album artist from a track credit string
+/// (e.g. `"PinkPantheress & Ice Spice"` -> `"PinkPantheress"`), while preserving
+/// real multi-part artist names such as `"Tyler, The Creator"` or `"Simon & Garfunkel"`.
+pub fn extract_primary_album_artist(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let (primary, _) = crate::server::routes::stats::extract_collaborators(trimmed, "");
+    let candidate = if primary.trim().is_empty() {
+        trimmed.to_string()
+    } else {
+        primary
+    };
+    // Also split comma-separated featured artist lists ("Artist A, Artist B") when not a
+    // protected name or ", The ..." moniker.
+    let lower = candidate.to_ascii_lowercase();
+    if candidate.contains(", ") && !lower.contains(", the ") {
+        if let Some((head, _)) = candidate.split_once(", ") {
+            let head_t = head.trim();
+            if !head_t.is_empty() {
+                return head_t.to_string();
+            }
+        }
+    }
+    candidate
+}
+
+/// Returns true when a Soulseek comment/promo tag value contains spammy URLs or ripper tags.
+pub fn is_spammy_soulseek_comment(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("ripped by")
+        || lower.contains("downloaded from")
+        || lower.contains("soulseek")
+        || lower.contains("slsk")
+}
+
+fn strip_spammy_tags(tag: &mut Tag) {
+    let mut clean_comments: Vec<String> = Vec::new();
+    let mut had_spam_comment = false;
+    for val in tag.get_strings(&ItemKey::Comment) {
+        if is_spammy_soulseek_comment(val) {
+            had_spam_comment = true;
+        } else if !val.trim().is_empty() {
+            clean_comments.push(val.to_string());
+        }
+    }
+    if had_spam_comment {
+        tag.remove_key(&ItemKey::Comment);
+        for c in clean_comments {
+            tag.insert_text(ItemKey::Comment, c);
+        }
+    }
+
+    let mut keys_to_remove: Vec<ItemKey> = Vec::new();
+    for item in tag.items() {
+        let key = item.key();
+        let is_promo_candidate = matches!(
+            key,
+            ItemKey::Description | ItemKey::EncoderSettings | ItemKey::Unknown(_)
+        );
+        if !is_promo_candidate {
+            continue;
+        }
+        if let ItemValue::Text(txt) | ItemValue::Locator(txt) = item.value() {
+            if is_spammy_soulseek_comment(txt) {
+                keys_to_remove.push(key.clone());
+            }
+        }
+    }
+    for key in keys_to_remove {
+        tag.remove_key(&key);
+    }
+}
+
+fn read_sibling_album_tags(album_dir: &Path) -> (Option<String>, Option<String>) {
+    let Ok(entries) = std::fs::read_dir(album_dir) else {
+        return (None, None);
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|ext| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "flac" | "mp3" | "m4a" | "wav" | "aiff" | "aif" | "ogg" | "opus" | "wv"
+                        )
+                    })
+                    .unwrap_or(false)
+        })
+        .collect();
+    paths.sort();
+
+    for path in paths.into_iter().take(5) {
+        let Ok(probe) = Probe::open(&path) else {
+            continue;
+        };
+        let Ok(tagged) = probe.read() else {
+            continue;
+        };
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            let alb = tag
+                .album()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let aa = tag
+                .get_string(&ItemKey::AlbumArtist)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if alb.is_some() || aa.is_some() {
+                return (alb, aa);
+            }
+        }
+    }
+    (None, None)
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedImportTarget {
+    artist_dir_name: String,
+    album_dir_name: String,
+    album_artist_tag: String,
+    album_tag: String,
+    track_artist_tag: String,
+}
+
+async fn resolve_import_target_identity(
+    lib_root: &Path,
+    db: &Database,
+    meta: &ImportMetadata,
+) -> ResolvedImportTarget {
+    let track_artist_tag = meta.artist.trim().to_string();
+    let explicit_album_artist = meta
+        .album_artist
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let derived_primary = explicit_album_artist
+        .clone()
+        .unwrap_or_else(|| extract_primary_album_artist(&track_artist_tag));
+    let canonical_seed = if derived_primary.is_empty() {
+        track_artist_tag.clone()
+    } else {
+        derived_primary
+    };
+
+    // Check SQLite local_albums for an existing sibling album under this artist
+    let db_sibling: Option<(String, String, Option<String>)> = {
+        let target_alb_key = canonical_folder_key(&meta.album);
+        let target_art_key = canonical_folder_key(&canonical_seed);
+        let lib_root_s = lib_root.to_path_buf();
+        db.run_read(move |conn| {
+            if target_alb_key.is_empty() {
+                return Ok(None);
+            }
+            let mut stmt = conn.prepare(
+                "SELECT al.folder_path, al.title,
+                        COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name)
+                 FROM local_albums al
+                 JOIN local_artists ar ON ar.id = al.artist_id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for (folder_path, title, alb_artist) in rows.flatten() {
+                if canonical_folder_key(&title) == target_alb_key
+                    && (target_art_key.is_empty()
+                        || canonical_folder_key(&alb_artist) == target_art_key)
+                {
+                    let fp = PathBuf::from(&folder_path);
+                    let under_lib = fp.starts_with(&lib_root_s);
+                    let folder_name = fp
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .filter(|s| !s.is_empty());
+                    if under_lib && fp.is_dir() {
+                        return Ok(Some((
+                            title,
+                            alb_artist,
+                            folder_name,
+                        )));
+                    }
+                    return Ok(Some((title, alb_artist, None)));
+                }
+            }
+            Ok(None)
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+
+    let lib_root_c = lib_root.to_path_buf();
+    let album_raw = meta.album.trim().to_string();
+    let canonical_seed_bg = canonical_seed.clone();
+    tokio::task::spawn_blocking(move || {
+        let preferred_album_artist = explicit_album_artist
+            .or_else(|| db_sibling.as_ref().map(|(_, aa, _)| aa.clone()))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| canonical_seed_bg.clone());
+
+        let artist_dir_name = resolve_existing_artist_dir(&lib_root_c, &preferred_album_artist);
+        let artist_dir_path = lib_root_c.join(&artist_dir_name);
+
+        let disk_sibling_album_dir = resolve_existing_album_dir(&artist_dir_path, &album_raw)
+            .or_else(|| {
+                db_sibling
+                    .as_ref()
+                    .and_then(|(_, _, folder)| folder.clone())
+                    .filter(|f| artist_dir_path.join(f).is_dir())
+            });
+
+        if let Some(existing_album_dir) = disk_sibling_album_dir {
+            let sibling_dir_path = artist_dir_path.join(&existing_album_dir);
+            let (sibling_album_tag, sibling_aa_tag) = read_sibling_album_tags(&sibling_dir_path);
+
+            let album_key = canonical_folder_key(&album_raw);
+            let locked_album_tag = sibling_album_tag
+                .filter(|t| canonical_folder_key(t) == album_key)
+                .or_else(|| db_sibling.as_ref().map(|(t, _, _)| t.clone()))
+                .unwrap_or_else(|| existing_album_dir.clone());
+
+            let aa_key = canonical_folder_key(&preferred_album_artist);
+            let locked_aa_tag = sibling_aa_tag
+                .filter(|aa| canonical_folder_key(aa) == aa_key)
+                .or_else(|| {
+                    db_sibling
+                        .as_ref()
+                        .map(|(_, aa, _)| aa.clone())
+                        .filter(|aa| canonical_folder_key(aa) == aa_key)
+                })
+                .unwrap_or_else(|| {
+                    if artist_dir_name.eq_ignore_ascii_case(&preferred_album_artist) {
+                        artist_dir_name.clone()
+                    } else {
+                        preferred_album_artist.clone()
+                    }
+                });
+
+            ResolvedImportTarget {
+                artist_dir_name,
+                album_dir_name: existing_album_dir,
+                album_artist_tag: locked_aa_tag,
+                album_tag: locked_album_tag,
+                track_artist_tag,
+            }
+        } else {
+            let album_dir_name = sanitize_windows_component(&album_raw);
+            let locked_aa_tag = if artist_dir_name.eq_ignore_ascii_case(&preferred_album_artist) {
+                artist_dir_name.clone()
+            } else {
+                preferred_album_artist
+            };
+            let locked_album_tag = db_sibling
+                .as_ref()
+                .map(|(t, _, _)| t.clone())
+                .unwrap_or(album_raw);
+            ResolvedImportTarget {
+                artist_dir_name,
+                album_dir_name,
+                album_artist_tag: locked_aa_tag,
+                album_tag: locked_album_tag,
+                track_artist_tag,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| ResolvedImportTarget {
+        artist_dir_name: sanitize_windows_component(&canonical_seed),
+        album_dir_name: sanitize_windows_component(&meta.album),
+        album_artist_tag: canonical_seed,
+        album_tag: meta.album.trim().to_string(),
+        track_artist_tag: meta.artist.trim().to_string(),
+    })
+}
+
 pub struct ImportMetadata {
     pub artist: String,
+    pub album_artist: Option<String>,
     pub album: String,
     pub title: String,
     pub track_number: Option<u32>,
+    pub track_total: Option<u32>,
     pub disc_number: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub release_year: Option<u32>,
     pub isrc: Option<String>,
     pub cover_url: Option<String>,
     pub replace_local_track_id: Option<i64>,
 }
 
-/// Tags a verified audio file inside `.incoming`, embeds cover art if provided,
-/// moves any replaced file safely into `.trash`, and atomically moves the new file
-/// into `C:\Users\roblo\Music\<Artist>\<Album>\<NN> - <Track>.<ext>`.
+/// Tags a verified audio file inside staging, embeds cover art if provided,
+/// moves any replaced file safely into Crate's AppData trash, and atomically moves
+/// the new file into `<library_root>\<Artist>\<Album>\<NN> - <Track>.<ext>`.
 /// NEVER touches `.lrc` / `.elrc` files (managed by Noctis).
 pub async fn tag_and_import_file(
     cfg: &AppConfig,
@@ -350,6 +960,18 @@ pub async fn tag_and_import_file(
     staging_file: &Path,
     meta: ImportMetadata,
     report: &ForensicsReport,
+) -> Result<PathBuf> {
+    let tdir = crate_trash_dir();
+    tag_and_import_file_with_trash_dir(cfg, db, staging_file, meta, report, &tdir).await
+}
+
+pub async fn tag_and_import_file_with_trash_dir(
+    cfg: &AppConfig,
+    db: &Database,
+    staging_file: &Path,
+    meta: ImportMetadata,
+    report: &ForensicsReport,
+    target_trash_dir: &Path,
 ) -> Result<PathBuf> {
     let cover_data = if let Some(url) = meta.cover_url.as_deref() {
         if !url.trim().is_empty() {
@@ -374,32 +996,71 @@ pub async fn tag_and_import_file(
         .unwrap_or("flac")
         .to_ascii_lowercase();
 
-    // 1. Write tags & cover art IN STAGING before atomic move so Noctis never sees half-tagged files
+    // 0. Lock canonical ALBUMARTIST, sibling album folder, and tag casing BEFORE writing tags
+    let resolved = resolve_import_target_identity(&lib_root, db, &meta).await;
+
+    // 1. Sanitize Soulseek tags & write canonical metadata + cover art IN STAGING
     let staging_clone = staging_file.to_path_buf();
-    let artist_c = meta.artist.clone();
-    let album_c = meta.album.clone();
-    let title_c = meta.title.clone();
+    let track_artist_c = resolved.track_artist_tag.clone();
+    let album_artist_c = resolved.album_artist_tag.clone();
+    let album_c = resolved.album_tag.clone();
+    let title_c = meta.title.trim().to_string();
     let track_no = meta.track_number;
+    let track_total = meta.track_total;
     let disc_no = meta.disc_number;
+    let disc_total = meta.disc_total;
+    let release_year = meta.release_year;
     let isrc_c = meta.isrc.clone();
     let tier = report.recommended_quality_tier().to_string();
 
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut tagged = Probe::open(&staging_clone)?.read()?;
+        let existing_tag_types: Vec<_> = tagged.tags().iter().map(|t| t.tag_type()).collect();
+        for tt in existing_tag_types {
+            if let Some(extra_tag) = tagged.tag_mut(tt) {
+                strip_spammy_tags(extra_tag);
+            }
+        }
         let tag_type = tagged.primary_tag_type();
         if tagged.primary_tag().is_none() {
             tagged.insert_tag(Tag::new(tag_type));
         }
         if let Some(tag) = tagged.primary_tag_mut() {
+            strip_spammy_tags(tag);
             tag.set_title(title_c);
-            tag.set_artist(artist_c.clone());
-            tag.insert_text(ItemKey::AlbumArtist, artist_c);
+            tag.set_artist(track_artist_c);
+            tag.insert_text(ItemKey::AlbumArtist, album_artist_c);
             tag.set_album(album_c);
-            if let Some(tn) = track_no {
+
+            if let Some(tn) = track_no
+                .filter(|&n| n > 0)
+                .or_else(|| tag.track().filter(|&n| n > 0))
+            {
                 tag.set_track(tn);
             }
-            if let Some(dn) = disc_no {
+            if let Some(tt) = track_total
+                .filter(|&n| n > 0)
+                .or_else(|| tag.track_total().filter(|&n| n > 0))
+            {
+                tag.set_track_total(tt);
+            }
+            if let Some(dn) = disc_no
+                .filter(|&n| n > 0)
+                .or_else(|| tag.disk().filter(|&n| n > 0))
+            {
                 tag.set_disk(dn);
+            }
+            if let Some(dt) = disc_total
+                .filter(|&n| n > 0)
+                .or_else(|| tag.disk_total().filter(|&n| n > 0))
+            {
+                tag.set_disk_total(dt);
+            }
+            if let Some(yr) = release_year
+                .filter(|y| (1000..=9999).contains(y))
+                .or_else(|| tag.year().filter(|y| (1000..=9999).contains(y)))
+            {
+                tag.set_year(yr);
             }
             if let Some(code) = isrc_c {
                 tag.insert_text(ItemKey::Isrc, code);
@@ -417,6 +1078,20 @@ pub async fn tag_and_import_file(
                     bytes,
                 );
                 tag.push_picture(pic);
+            } else {
+                // Keep single-CoverFront protection intact even when retaining embedded art
+                let front_pics: Vec<Picture> = tag
+                    .pictures()
+                    .iter()
+                    .filter(|p| p.pic_type() == PictureType::CoverFront)
+                    .cloned()
+                    .collect();
+                if front_pics.len() > 1 {
+                    tag.remove_picture_type(PictureType::CoverFront);
+                    if let Some(first) = front_pics.into_iter().next() {
+                        tag.push_picture(first);
+                    }
+                }
             }
             tag.save_to_path(&staging_clone, WriteOptions::default())?;
         }
@@ -424,12 +1099,14 @@ pub async fn tag_and_import_file(
     })
     .await??;
 
-    // 2. Build clean Noctis-compatible path and atomically move from .incoming -> Library FIRST
+    // 2. Build clean Noctis-compatible path anchored on canonical ALBUMARTIST + locked sibling album folder
     let _suppress = crate::library::watcher::begin_library_op_suppression();
     let lib_root_move = lib_root.clone();
     let staging_move = staging_file.to_path_buf();
-    let artist_move = meta.artist.clone();
-    let album_move = meta.album.clone();
+    let artist_dir_move = resolved.artist_dir_name.clone();
+    let album_dir_move = resolved.album_dir_name.clone();
+    let artist_stem_move = resolved.album_artist_tag.clone();
+    let album_stem_move = resolved.album_tag.clone();
     let title_move = meta.title.clone();
     let tpl_move = cfg.filename_template.clone();
     let tn_move = meta.track_number;
@@ -437,18 +1114,16 @@ pub async fn tag_and_import_file(
     let ext_move = ext.clone();
 
     let dest_file = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-        let artist_dir_name = resolve_existing_artist_dir(&lib_root_move, &artist_move);
-        let album_dir_name = sanitize_windows_component(&album_move);
         let file_stem = render_filename_stem(
             &tpl_move,
-            &artist_move,
-            &album_move,
+            &artist_stem_move,
+            &album_stem_move,
             &title_move,
             tn_move,
             dn_move,
         );
 
-        let dest_dir = lib_root_move.join(artist_dir_name).join(album_dir_name);
+        let dest_dir = lib_root_move.join(artist_dir_move).join(album_dir_move);
         std::fs::create_dir_all(&dest_dir).context("create destination album directory")?;
         let dest_file = unique_dest_path(&dest_dir, &file_stem, &ext_move);
         move_file_atomic(&staging_move, &dest_file).context("move staging file to library")?;
@@ -457,7 +1132,7 @@ pub async fn tag_and_import_file(
     .await
     .context("library import move task panicked")??;
 
-    // 3. Only after the new file is safely placed, move any replaced old file to .trash
+    // 3. Only after the new file is safely placed, move any replaced old file to Crate Trash
     //    (keeping any .lrc/.elrc sidecars untouched!).
     if let Some(old_id) = meta.replace_local_track_id {
         let old_path_opt: Option<String> = db
@@ -475,9 +1150,12 @@ pub async fn tag_and_import_file(
             let old_path = PathBuf::from(&old_path_str);
             if old_path.exists() && old_path != dest_file {
                 let lib_root_trash = lib_root.clone();
-                tokio::task::spawn_blocking(move || move_file_to_trash(&old_path, &lib_root_trash))
-                    .await
-                    .context("trash move task panicked")??;
+                let tdir_owned = target_trash_dir.to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    move_file_to_trash_in(&old_path, &lib_root_trash, &tdir_owned)
+                })
+                .await
+                .context("trash move task panicked")??;
             }
         }
     }
@@ -490,13 +1168,52 @@ mod tests {
     use super::*;
     use crate::forensics::{ForensicsReport, VerdictKind};
 
+    fn write_minimal_wav(path: &Path) {
+        use std::io::Write;
+        let mut f = std::fs::File::create(path).unwrap();
+        f.write_all(b"RIFF").unwrap();
+        f.write_all(&44u32.to_le_bytes()).unwrap();
+        f.write_all(b"WAVEfmt ").unwrap();
+        f.write_all(&16u32.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap();
+        f.write_all(&44100u32.to_le_bytes()).unwrap();
+        f.write_all(&88200u32.to_le_bytes()).unwrap();
+        f.write_all(&2u16.to_le_bytes()).unwrap();
+        f.write_all(&16u16.to_le_bytes()).unwrap();
+        f.write_all(b"data").unwrap();
+        f.write_all(&8u32.to_le_bytes()).unwrap();
+        f.write_all(&[0u8; 8]).unwrap();
+    }
+
+    fn mk_pass_wav_report() -> ForensicsReport {
+        ForensicsReport {
+            verdict: VerdictKind::Pass,
+            reason: None,
+            codec: "wav".to_string(),
+            bit_depth: Some(16),
+            sample_rate: Some(44100),
+            md5_valid: None,
+            zero_padded_ratio: None,
+            detected_cutoff_hz: None,
+            cliff_drop_db: None,
+            upper_floor_db: None,
+            spectrum_bins_db: vec![],
+            max_freq_hz: 22050.0,
+            ..Default::default()
+        }
+    }
+
     #[tokio::test]
     async fn atomic_importer_preserves_lrc_and_trashes_replaced_file() {
-        let root = std::env::temp_dir().join(format!("mm_import_{}", uuid::Uuid::new_v4()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
         let artist_dir = root.join("Kendrick Lamar").join("GNX");
-        let incoming = root.join(".incoming");
         std::fs::create_dir_all(&artist_dir).unwrap();
-        std::fs::create_dir_all(&incoming).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
 
         // Existing MP3 + Noctis .lrc sidecar
         let old_mp3 = artist_dir.join("01 - wacced out murals.mp3");
@@ -532,60 +1249,33 @@ mod tests {
             .await
             .unwrap();
 
-        // Create a minimal valid WAV file in .incoming
-        let staging_wav = incoming.join("temp_dl.wav");
-        {
-            use std::io::Write;
-            let mut f = std::fs::File::create(&staging_wav).unwrap();
-            f.write_all(b"RIFF").unwrap();
-            f.write_all(&44u32.to_le_bytes()).unwrap();
-            f.write_all(b"WAVEfmt ").unwrap();
-            f.write_all(&16u32.to_le_bytes()).unwrap();
-            f.write_all(&1u16.to_le_bytes()).unwrap();
-            f.write_all(&1u16.to_le_bytes()).unwrap();
-            f.write_all(&44100u32.to_le_bytes()).unwrap();
-            f.write_all(&88200u32.to_le_bytes()).unwrap();
-            f.write_all(&2u16.to_le_bytes()).unwrap();
-            f.write_all(&16u16.to_le_bytes()).unwrap();
-            f.write_all(b"data").unwrap();
-            f.write_all(&8u32.to_le_bytes()).unwrap();
-            f.write_all(&[0u8; 8]).unwrap();
-        }
+        let staging_wav = staging.join("temp_dl.wav");
+        write_minimal_wav(&staging_wav);
 
         let mut cfg = AppConfig::default();
         cfg.library_path = root.to_string_lossy().to_string();
+        let report = mk_pass_wav_report();
 
-        let report = ForensicsReport {
-            verdict: VerdictKind::Pass,
-            reason: None,
-            codec: "wav".to_string(),
-            bit_depth: Some(16),
-            sample_rate: Some(44100),
-            md5_valid: None,
-            zero_padded_ratio: None,
-            detected_cutoff_hz: None,
-            cliff_drop_db: None,
-            upper_floor_db: None,
-            spectrum_bins_db: vec![],
-            max_freq_hz: 22050.0,
-            ..Default::default()
-        };
-
-        let dest = tag_and_import_file(
+        let dest = tag_and_import_file_with_trash_dir(
             &cfg,
             &db,
             &staging_wav,
             ImportMetadata {
                 artist: "kendrick lamar".to_string(),
+                album_artist: Some("Kendrick Lamar".to_string()),
                 album: "GNX".to_string(),
                 title: "wacced out murals".to_string(),
                 track_number: Some(1),
+                track_total: Some(12),
                 disc_number: Some(1),
+                disc_total: Some(1),
+                release_year: Some(2024),
                 isrc: None,
                 cover_url: None,
                 replace_local_track_id: Some(old_id),
             },
             &report,
+            &trash,
         )
         .await
         .unwrap();
@@ -594,11 +1284,238 @@ mod tests {
         assert!(!old_mp3.exists());
         assert!(lrc_sidecar.exists(), "Noctis .lrc must stay untouched!");
         assert!(
-            std::fs::read_dir(root.join(".trash")).unwrap().count() == 1,
-            "Replaced file must move to .trash"
+            !root.join(".trash").exists(),
+            "Music library must never accumulate a .trash folder"
+        );
+        assert_eq!(
+            std::fs::read_dir(&trash).unwrap().count(),
+            1,
+            "Replaced file must move to AppData trash"
+        );
+    }
+
+    #[tokio::test]
+    async fn featured_track_anchors_on_canonical_album_artist_and_sanitizes_soulseek_tags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        let existing_album_dir = root.join("PinkPantheress").join("Heaven knows");
+        std::fs::create_dir_all(&existing_album_dir).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let staging_wav = staging.join("boys_a_liar_pt2.wav");
+        write_minimal_wav(&staging_wav);
+
+        // Seed spammy Soulseek comment + duplicate CoverFront pictures in staging file
+        {
+            let mut tagged = Probe::open(&staging_wav).unwrap().read().unwrap();
+            let tt = tagged.primary_tag_type();
+            if tagged.primary_tag().is_none() {
+                tagged.insert_tag(Tag::new(tt));
+            }
+            let tag = tagged.primary_tag_mut().unwrap();
+            tag.insert_text(
+                ItemKey::Comment,
+                "Downloaded from Soulseek https://slsknet.org ripped by user123".to_string(),
+            );
+            tag.insert_text(
+                ItemKey::Unknown("PROMO_TAG".to_string()),
+                "ripped by slsk uploader".to_string(),
+            );
+            tag.save_to_path(&staging_wav, WriteOptions::default())
+                .unwrap();
+        }
+
+        let db = Database::open_in_memory().unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.library_path = root.to_string_lossy().to_string();
+        let report = mk_pass_wav_report();
+
+        // Import featured track WITHOUT explicit album_artist to prove fallback also anchors cleanly
+        let dest = tag_and_import_file_with_trash_dir(
+            &cfg,
+            &db,
+            &staging_wav,
+            ImportMetadata {
+                artist: "PinkPantheress & Ice Spice".to_string(),
+                album_artist: None,
+                album: "Heaven knows".to_string(),
+                title: "Boy's a liar, Pt. 2".to_string(),
+                track_number: Some(13),
+                track_total: Some(13),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                release_year: Some(2023),
+                isrc: None,
+                cover_url: None,
+                replace_local_track_id: None,
+            },
+            &report,
+            &trash,
+        )
+        .await
+        .unwrap();
+
+        assert!(dest.exists());
+        assert_eq!(
+            dest.parent().unwrap(),
+            existing_album_dir,
+            "Featured track must land inside canonical PinkPantheress\\Heaven knows\\"
+        );
+        assert!(
+            !root.join("PinkPantheress & Ice Spice").exists(),
+            "Must never spawn a separate Artist & Feature folder"
         );
 
-        let _ = std::fs::remove_dir_all(&root);
+        let tagged = Probe::open(&dest).unwrap().read().unwrap();
+        let tag = tagged.primary_tag().unwrap();
+        assert_eq!(
+            tag.get_string(&ItemKey::AlbumArtist),
+            Some("PinkPantheress")
+        );
+        assert_eq!(tag.artist().as_deref(), Some("PinkPantheress & Ice Spice"));
+        assert_eq!(tag.album().as_deref(), Some("Heaven knows"));
+        assert_eq!(tag.track(), Some(13));
+        assert_eq!(tag.track_total(), Some(13));
+        assert_eq!(tag.disk(), Some(1));
+        assert_eq!(tag.disk_total(), Some(1));
+        assert_eq!(tag.year(), Some(2023));
+        assert!(
+            tag.get_strings(&ItemKey::Comment).next().is_none(),
+            "Spammy Soulseek COMMENT tag must be stripped"
+        );
+        assert!(
+            tag.get_string(&ItemKey::Unknown("PROMO_TAG".to_string())).is_none(),
+            "Spammy Soulseek promo tag must be stripped"
+        );
+    }
+
+    #[tokio::test]
+    async fn sibling_album_casing_lock_matches_existing_folder_and_tags_character_for_character() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        let existing_album_dir = root.join("PinkPantheress").join("Heaven knows");
+        std::fs::create_dir_all(&existing_album_dir).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        // Create an existing sibling track with exact lowercase 'Heaven knows' tags
+        let sibling_wav = existing_album_dir.join("01 - Another life.wav");
+        write_minimal_wav(&sibling_wav);
+        {
+            let mut tagged = Probe::open(&sibling_wav).unwrap().read().unwrap();
+            let tt = tagged.primary_tag_type();
+            if tagged.primary_tag().is_none() {
+                tagged.insert_tag(Tag::new(tt));
+            }
+            let tag = tagged.primary_tag_mut().unwrap();
+            tag.set_title("Another life".to_string());
+            tag.set_artist("PinkPantheress".to_string());
+            tag.insert_text(ItemKey::AlbumArtist, "PinkPantheress".to_string());
+            tag.set_album("Heaven knows".to_string());
+            tag.save_to_path(&sibling_wav, WriteOptions::default())
+                .unwrap();
+        }
+
+        let staging_wav = staging.join("track_13.wav");
+        write_minimal_wav(&staging_wav);
+
+        let db = Database::open_in_memory().unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.library_path = root.to_string_lossy().to_string();
+        let report = mk_pass_wav_report();
+
+        // Incoming metadata uses capital K ("Heaven Knows") and mixed case artist
+        let dest = tag_and_import_file_with_trash_dir(
+            &cfg,
+            &db,
+            &staging_wav,
+            ImportMetadata {
+                artist: "PinkPantheress & Ice Spice".to_string(),
+                album_artist: Some("pinkpantheress".to_string()),
+                album: "Heaven Knows".to_string(),
+                title: "Boy's a liar, Pt. 2".to_string(),
+                track_number: Some(13),
+                track_total: Some(13),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                release_year: Some(2023),
+                isrc: None,
+                cover_url: None,
+                replace_local_track_id: None,
+            },
+            &report,
+            &trash,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            dest.parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
+            Some("Heaven knows"),
+            "Destination folder name must lock onto existing 'Heaven knows' casing"
+        );
+        let tagged = Probe::open(&dest).unwrap().read().unwrap();
+        let tag = tagged.primary_tag().unwrap();
+        assert_eq!(
+            tag.album().as_deref(),
+            Some("Heaven knows"),
+            "ALBUM tag must lock character-for-character to sibling 'Heaven knows'"
+        );
+        assert_eq!(
+            tag.get_string(&ItemKey::AlbumArtist),
+            Some("PinkPantheress"),
+            "ALBUMARTIST tag must lock character-for-character to sibling 'PinkPantheress'"
+        );
+    }
+
+    #[test]
+    fn app_data_staging_and_trash_stay_outside_library_and_retention_prunes_old_files_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib_root = tmp.path().join("Music");
+        let app_data = tmp.path().join("AppData").join("music-manager");
+        std::fs::create_dir_all(&lib_root).unwrap();
+
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        assert!(staging.starts_with(&app_data) && !staging.starts_with(&lib_root));
+        assert!(trash.starts_with(&app_data) && !trash.starts_with(&lib_root));
+
+        let nested_old_dir = trash.join("nested_old");
+        std::fs::create_dir_all(&nested_old_dir).unwrap();
+        let old_file = nested_old_dir.join("expired.flac");
+        let fresh_file = trash.join("recent.flac");
+        std::fs::write(&old_file, b"old-expired-bytes").unwrap();
+        std::fs::write(&fresh_file, b"fresh-bytes").unwrap();
+
+        // Backdate old_file to 20 days ago
+        let twenty_days_ago = SystemTime::now() - Duration::from_secs(20 * 86_400);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old_file)
+            .unwrap()
+            .set_modified(twenty_days_ago)
+            .unwrap();
+
+        // retention_days = 0 ("Never auto-delete") must prune nothing
+        assert_eq!(purge_expired_trash_files(&trash, 0), (0, 0));
+        assert!(old_file.exists());
+        assert!(fresh_file.exists());
+
+        // retention_days = 14 must delete old_file & empty nested_old_dir while keeping fresh_file
+        let (removed, freed) = purge_expired_trash_files(&trash, 14);
+        assert_eq!(removed, 1);
+        assert_eq!(freed, b"old-expired-bytes".len() as u64);
+        assert!(!old_file.exists(), "20-day-old file must be pruned at 14d retention");
+        assert!(!nested_old_dir.exists(), "empty trash subdirectory must be removed");
+        assert!(fresh_file.exists(), "fresh file must be preserved");
+        assert!(trash.exists(), "trash root directory itself must remain");
     }
 
     #[test]

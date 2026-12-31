@@ -2,7 +2,9 @@ use crate::config::slskd_bin_path;
 use crate::db::DownloadJob;
 use crate::forensics::ForensicsReport;
 use crate::importer::lyrics::fetch_and_save_lyrics_if_missing;
-use crate::importer::tagger::{move_file_to_trash, tag_and_import_file, ImportMetadata};
+use crate::importer::tagger::{
+    move_file_to_trash, resolve_catalog_album_import_hints, tag_and_import_file, ImportMetadata,
+};
 use crate::library::scanner::{scan_library, upsert_single_local_file};
 use crate::missing::diff::remove_imported_track_from_missing_cache;
 use crate::server::state::{ApiError, AppState};
@@ -618,16 +620,21 @@ async fn import_single_suspect_job(
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Forensics report missing"))?,
     )?;
+    let album_hints = resolve_catalog_album_import_hints(&st.db, job).await;
     let imported_dest = tag_and_import_file(
         cfg,
         &st.db,
         &staging,
         ImportMetadata {
             artist: job.target_artist.clone(),
+            album_artist: album_hints.album_artist,
             album: job.target_album.clone(),
             title: job.target_track.clone(),
             track_number: job.target_track_number.map(|n| n as u32),
+            track_total: album_hints.track_total,
             disc_number: job.target_disc_number.map(|n| n as u32),
+            disc_total: album_hints.disc_total,
+            release_year: album_hints.release_year,
             isrc: job.target_isrc.clone(),
             cover_url: job.cover_url.clone(),
             replace_local_track_id: job.replace_local_track_id,
@@ -1449,14 +1456,16 @@ mod tests {
 
     #[test]
     fn move_file_to_trash_rejects_outside_root_and_moves_safely() {
-        let root = std::env::temp_dir().join(format!("mm_trash_root_{}", uuid::Uuid::new_v4()));
-        let outside = std::env::temp_dir().join(format!("mm_trash_out_{}", uuid::Uuid::new_v4()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let outside = tmp.path().join("outside");
+        let trash = tmp.path().join("appdata").join("trash");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
 
         let outside_file = outside.join("secret.flac");
         std::fs::write(&outside_file, b"keep-me").unwrap();
-        assert!(move_file_to_trash(&outside_file, &root).is_err());
+        assert!(crate::importer::tagger::move_file_to_trash_in(&outside_file, &root, &trash).is_err());
         assert!(
             outside_file.exists(),
             "file outside library root must never be moved or deleted"
@@ -1468,16 +1477,14 @@ mod tests {
         std::fs::write(&inside_a, b"track-a").unwrap();
         std::fs::write(&inside_b, b"track-b").unwrap();
 
-        let trashed_a = move_file_to_trash(&inside_a, &root).unwrap();
-        let trashed_b = move_file_to_trash(&inside_b, &root).unwrap();
+        let trashed_a = crate::importer::tagger::move_file_to_trash_in(&inside_a, &root, &trash).unwrap();
+        let trashed_b = crate::importer::tagger::move_file_to_trash_in(&inside_b, &root, &trash).unwrap();
         assert!(!inside_a.exists());
         assert!(!inside_b.exists());
         assert!(trashed_a.exists());
         assert!(trashed_b.exists());
         assert_ne!(trashed_a, trashed_b, "trash names must be collision-free");
-
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&outside);
+        assert!(!root.join(".trash").exists(), "library root must stay free of .trash");
     }
 
     #[test]

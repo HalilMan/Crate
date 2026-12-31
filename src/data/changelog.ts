@@ -21,6 +21,77 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.5.1',
+    date: 'December 2026',
+    headline: 'Pre-Import Metadata Hygiene, Isolated AppData Trash & Live Polish',
+    summary:
+      'Fixes album-splitting featured track imports, moves Crate staging and Trash out of your Music folder with configurable auto-purge, fixes Windows Reveal in Explorer for paths with spaces and Unicode, and polishes Desktop and Mobile UI geometry, contrast, and stability.',
+    highlights: [
+      {
+        icon: 'library_music',
+        tone: 'ok',
+        title: 'Zero Album Splits on Featured Tracks',
+        description:
+          'Canonical ALBUMARTIST anchoring, sibling album folder and tag casing lock, and Soulseek promo comment stripping keep albums unified in Crate and Noctis.',
+      },
+      {
+        icon: 'delete_sweep',
+        tone: 'accent',
+        title: 'AppData Trash Isolation & Auto-Purge',
+        description:
+          'Staging and soft-deleted files now live inside Crate app data instead of Music/.trash, with 7/14/30-day or Never retention and 1-click legacy cleanup in Settings.',
+      },
+      {
+        icon: 'folder_open',
+        tone: 'hires',
+        title: 'Reliable Windows Reveal in Explorer',
+        description:
+          'Uses native raw Explorer arguments so files with spaces, brackets, and Unicode characters highlight cleanly instead of opening Documents.',
+      },
+      {
+        icon: 'auto_awesome',
+        tone: 'warn',
+        title: 'Desktop & Mobile UI Audit Polish',
+        description:
+          'Concentric p-2 list surfaces with hover-hiding hairlines, top-aligned Search Songs with hover-only Pause overlays, cleaner Album Detail hero, Paper contrast, and 44px mobile touch floor.',
+      },
+    ],
+    sections: [
+      {
+        category: 'New',
+        items: [
+          'AppData staging and Trash isolation (outside your Music folder so Noctis, Jellyfin, and Plex never scan trashed duplicates or rollbacks)',
+          'Configurable Trash auto-purge retention (7 days, 14 days, 30 days, or Never) with idle background pruning and backwards-compatible Undo for legacy Music/.trash',
+          'Trash & Cleanup card in Settings -> Library & Folders with live size/count, 1-click Empty Trash, and legacy Music/.trash cleanup when detected',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Pre-import canonical ALBUMARTIST and folder-root anchoring so featured tracks (e.g. Artist & Feature) stay inside the primary artist album folder while keeping featured credits in track ARTIST',
+          'Sibling album folder and tag casing lock against disk and SQLite local_albums so casing differences never split an album into two entries',
+          'Soulseek tag sanitization stripping spammy promo comments/URLs and writing clean TRACKNUMBER, TRACKTOTAL, DISCNUMBER, DISCTOTAL, release year, and single CoverFront art',
+        ],
+      },
+      {
+        category: 'Design',
+        items: [
+          'Concentric p-2 surfaces and standalone hover-hiding hairline separators in Library Songs, Albums List, and Artists List views',
+          'Top-aligned Search Songs rows for 1-to-3 result queries and hover-only Pause icon overlays on active song thumbnails',
+          'Removed the redundant paired-edition link pill from the Album Detail hero and moved it discreetly to the Editions bar (or inline eyebrow)',
+          'Paper Light contrast tuning, telemetry gates, mobile P1A 44px touch floor, and 320px narrow-screen polish',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Fixed Windows Reveal in Explorer failing on paths with spaces, brackets, or Unicode characters by formatting raw /select,"<path>" arguments and stripping \\\\?\\ prefixes',
+          'Fixed frontend crash guards, re-render storms, and dead settings controls discovered during the v2.5.1 audit',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.5.0',
     date: 'December 2026',
     headline: 'Editorial Home Hero, Noctis Affinity Search, Soulseek Swap Matrix & Collector\'s Stats',

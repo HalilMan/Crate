@@ -105,6 +105,7 @@ pub struct AppConfig {
     pub live_media_ytdlp_enabled: bool,
     pub upload_slots: usize,
     pub upload_speed_limit_kib: u32,
+    pub trash_retention_days: u32,
     pub byok: ByokProvidersConfig,
 }
 
@@ -160,6 +161,7 @@ impl Default for AppConfig {
             live_media_ytdlp_enabled: false,
             upload_slots: 3,
             upload_speed_limit_kib: 50,
+            trash_retention_days: 14,
             byok: ByokProvidersConfig::default(),
         }
     }
@@ -197,6 +199,7 @@ pub struct PublicSettings {
     pub live_media_ytdlp_enabled: bool,
     pub upload_slots: usize,
     pub upload_speed_limit_kib: u32,
+    pub trash_retention_days: u32,
 }
 
 impl From<&AppConfig> for PublicSettings {
@@ -232,6 +235,7 @@ impl From<&AppConfig> for PublicSettings {
             live_media_ytdlp_enabled: c.live_media_ytdlp_enabled,
             upload_slots: c.upload_slots.clamp(1, 20),
             upload_speed_limit_kib: c.upload_speed_limit_kib,
+            trash_retention_days: c.trash_retention_days,
         }
     }
 }
@@ -358,10 +362,26 @@ pub fn save_config_to_path(cfg: &AppConfig, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn incoming_dir(library_path: &Path) -> PathBuf {
+pub fn staging_dir_in(data_dir: &Path) -> PathBuf {
+    data_dir.join("staging")
+}
+
+pub fn trash_dir_in(data_dir: &Path) -> PathBuf {
+    data_dir.join("trash")
+}
+
+pub fn crate_staging_dir() -> PathBuf {
+    staging_dir_in(&app_data_dir())
+}
+
+pub fn crate_trash_dir() -> PathBuf {
+    trash_dir_in(&app_data_dir())
+}
+
+pub fn legacy_incoming_dir(library_path: &Path) -> PathBuf {
     library_path.join(".incoming")
 }
 
-pub fn trash_dir(library_path: &Path) -> PathBuf {
+pub fn legacy_trash_dir(library_path: &Path) -> PathBuf {
     library_path.join(".trash")
 }

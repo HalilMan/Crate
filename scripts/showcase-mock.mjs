@@ -19,7 +19,7 @@ import { URL } from 'node:url';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 48120);
 const LIBRARY_ROOT = '/Users/alex/Music';
-const SHOWCASE_VERSION = '2.5.0';
+const SHOWCASE_VERSION = '2.5.1';
 
 const DATA = {
   "artists": {
@@ -3974,6 +3974,14 @@ let settings = {
   live_media_local_enabled: true,
   live_media_apple_enabled: false,
   live_media_ytdlp_enabled: false,
+  trash_retention_days: 14,
+};
+
+let trashMockState = {
+  file_count: 4,
+  total_bytes: 148200000,
+  legacy_file_count: 2,
+  legacy_total_bytes: 64500000,
 };
 
 // Rich grouped Downloads state (active FLAC transfer + verifying + completed groups for ambient cover strips)
@@ -6037,6 +6045,39 @@ const server = http.createServer(async (req, res) => {
 
   if (path === '/api/v1/system/cleanup-staging' && req.method === 'POST') {
     return sendJson(req, res, 200, { removed_files: 0, freed_bytes: 0 });
+  }
+
+  if (path === '/api/v1/system/trash-stats' && req.method === 'GET') {
+    return sendJson(req, res, 200, {
+      file_count: trashMockState.file_count,
+      total_bytes: trashMockState.total_bytes,
+      legacy_file_count: trashMockState.legacy_file_count,
+      legacy_total_bytes: trashMockState.legacy_total_bytes,
+      retention_days: settings.trash_retention_days ?? 14,
+    });
+  }
+
+  if (path === '/api/v1/system/empty-trash' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const includeLegacy = Boolean(body?.include_legacy);
+    const removedFiles = trashMockState.file_count;
+    const freedBytes = trashMockState.total_bytes;
+    const legacyRemovedFiles = includeLegacy ? trashMockState.legacy_file_count : 0;
+    const legacyFreedBytes = includeLegacy ? trashMockState.legacy_total_bytes : 0;
+    trashMockState.file_count = 0;
+    trashMockState.total_bytes = 0;
+    if (includeLegacy) {
+      trashMockState.legacy_file_count = 0;
+      trashMockState.legacy_total_bytes = 0;
+    }
+    return sendJson(req, res, 200, {
+      ok: true,
+      removed_files: removedFiles,
+      freed_bytes: freedBytes,
+      legacy_removed_files: legacyRemovedFiles,
+      legacy_freed_bytes: legacyFreedBytes,
+      cleared_undo_rows: removedFiles > 0 || legacyRemovedFiles > 0 ? 1 : 0,
+    });
   }
 
   // Fallback for minor UI helper endpoints
