@@ -1,8 +1,40 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { create } from 'zustand';
+import { invalidateArtworkColorForAlbum } from '../lib/artworkColor';
 
 const STORAGE_KEY = 'crate.remote.connection.v1';
+
+interface CoverVersionState {
+  versions: Record<number, number>;
+  bump: (albumId: number) => void;
+}
+
+export const useCoverVersionStore = create<CoverVersionState>((set) => ({
+  versions: {},
+  bump: (albumId) =>
+    set((s) => ({
+      versions: { ...s.versions, [albumId]: (s.versions[albumId] ?? 0) + 1 },
+    })),
+}));
+
+export function bumpAlbumCoverVersion(albumId: number): void {
+  invalidateArtworkColorForAlbum(albumId);
+  useCoverVersionStore.getState().bump(albumId);
+}
+
+export function useCoverVersion(albumId: number | null | undefined): number {
+  return useCoverVersionStore((s) => (albumId != null ? (s.versions[albumId] ?? 0) : 0));
+}
+
+export function albumArtworkUrl(albumId: number, size?: number): string {
+  const ver = useCoverVersionStore.getState().versions[albumId] ?? 0;
+  const params = new URLSearchParams();
+  if (size) params.set('size', String(size));
+  if (ver > 0) params.set('v', String(ver));
+  const qs = params.toString();
+  return mediaUrl(`/api/v1/artwork/album/${albumId}${qs ? `?${qs}` : ''}`) ?? '';
+}
 
 export type PcStatus = 'unknown' | 'online' | 'offline';
 
@@ -219,7 +251,16 @@ export function mediaUrl(path: string | null | undefined): string | null {
     return path;
   }
   const { serverBaseUrl, authToken } = useConnectionStore.getState();
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  let normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const albumMatch = normalizedPath.match(/^\/api\/v1\/artwork\/album\/(\d+)(?:[?#]|$)/);
+  if (albumMatch && !/[?&]v=/.test(normalizedPath)) {
+    const albumId = Number.parseInt(albumMatch[1], 10);
+    const ver = useCoverVersionStore.getState().versions[albumId] ?? 0;
+    if (ver > 0) {
+      const vSep = normalizedPath.includes('?') ? '&' : '?';
+      normalizedPath = `${normalizedPath}${vSep}v=${ver}`;
+    }
+  }
   const full = serverBaseUrl ? `${serverBaseUrl}${normalizedPath}` : normalizedPath;
   if (!authToken) return full;
   const sep = full.includes('?') ? '&' : '?';

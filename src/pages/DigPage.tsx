@@ -277,7 +277,6 @@ export function DigPage({
   const setCatalogSection = useDesktopSearchStore((s) => s.setCatalogSection);
   const catalogSort = useDesktopSearchStore((s) => s.catalogSort);
   const setCatalogSort = useDesktopSearchStore((s) => s.setCatalogSort);
-  const savedScrollTop = useDesktopSearchStore((s) => s.scrollTop);
   const setSavedScrollTop = useDesktopSearchStore((s) => s.setScrollTop);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
@@ -317,20 +316,32 @@ export function DigPage({
   useEffect(() => {
     const mainEl = rootRef.current?.closest('main') ?? null;
     if (!mainEl) return;
-    if (!restoredScrollRef.current && savedScrollTop > 0) {
+    if (!restoredScrollRef.current) {
       restoredScrollRef.current = true;
-      requestAnimationFrame(() => {
-        mainEl.scrollTop = savedScrollTop;
-      });
+      const initialScrollTop = useDesktopSearchStore.getState().scrollTop;
+      if (initialScrollTop > 0) {
+        requestAnimationFrame(() => {
+          mainEl.scrollTop = initialScrollTop;
+        });
+      }
     }
+    let latestScrollTop = mainEl.scrollTop;
+    let rafId: number | null = null;
     const onScroll = () => {
-      setSavedScrollTop(mainEl.scrollTop);
+      latestScrollTop = mainEl.scrollTop;
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setSavedScrollTop(latestScrollTop);
+      });
     };
     mainEl.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       mainEl.removeEventListener('scroll', onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      setSavedScrollTop(latestScrollTop);
     };
-  }, [savedScrollTop, setSavedScrollTop]);
+  }, [setSavedScrollTop]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -452,9 +463,15 @@ export function DigPage({
         catalogData.url_intent),
   );
 
+  const peerSeqRef = useRef(0);
   const peerSearchMut = useMutation({
-    mutationFn: (q: string) => api.searchSoulseekDirect(q),
-    onSuccess: (res) => {
+    mutationFn: async (q: string) => {
+      const seq = ++peerSeqRef.current;
+      const res = await api.searchSoulseekDirect(q);
+      return { seq, res };
+    },
+    onSuccess: ({ seq, res }) => {
+      if (seq !== peerSeqRef.current) return;
       setPeerVisibleCount(80);
       setPeerResult(res);
     },
@@ -499,32 +516,48 @@ export function DigPage({
     });
   };
 
+  const grabbingAlbumIdRef = useRef<string | null>(null);
   const grabAlbumMissing = async (alb: CatalogAlbumResult) => {
-    const albKey = albumOptimisticKey({
-      catalogAlbumId: alb.id,
-      artist: alb.artist_name,
-      album: alb.title,
-    });
-    const detail = await api.getCatalogAlbum(alb.provider, alb.id, alb.local_album_id);
-    const missing = detail.tracks.filter((t) => !t.local_track_id);
-    if (missing.length === 0) return;
-    enqueueMut.mutate({
-      items: missing.map((t) => ({
-        target_artist: t.artist_name,
-        target_album: detail.album.title,
-        target_track: t.title,
-        target_track_number: t.track_number,
-        target_disc_number: t.disc_number,
-        target_duration_ms: t.duration_ms,
-        target_isrc: t.isrc,
-        catalog_album_id: detail.album.id,
-        catalog_track_id: t.id,
-        cover_url: detail.album.cover_url,
-      })),
-      albumKey: albKey,
-      toastTitle: `Hunting ${missing.length}-track pack`,
-      toastSubtitle: `${detail.album.artist_name} · ${detail.album.title}`,
-    });
+    const lockKey = `${alb.provider}:${alb.id}`;
+    if (grabbingAlbumIdRef.current === lockKey) return;
+    grabbingAlbumIdRef.current = lockKey;
+    try {
+      const albKey = albumOptimisticKey({
+        catalogAlbumId: alb.id,
+        artist: alb.artist_name,
+        album: alb.title,
+      });
+      const detail = await api.getCatalogAlbum(alb.provider, alb.id, alb.local_album_id);
+      const missing = detail.tracks.filter((t) => !t.local_track_id);
+      if (missing.length === 0) return;
+      enqueueMut.mutate({
+        items: missing.map((t) => ({
+          target_artist: t.artist_name,
+          target_album: detail.album.title,
+          target_track: t.title,
+          target_track_number: t.track_number,
+          target_disc_number: t.disc_number,
+          target_duration_ms: t.duration_ms,
+          target_isrc: t.isrc,
+          catalog_album_id: detail.album.id,
+          catalog_track_id: t.id,
+          cover_url: detail.album.cover_url,
+        })),
+        albumKey: albKey,
+        toastTitle: `Hunting ${missing.length}-track pack`,
+        toastSubtitle: `${detail.album.artist_name} · ${detail.album.title}`,
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Could not load album tracks',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    } finally {
+      if (grabbingAlbumIdRef.current === lockKey) {
+        grabbingAlbumIdRef.current = null;
+      }
+    }
   };
 
   const grabDirectCandidate = (c: SoulseekCandidate) => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { api } from '../api/client';
+import { useRealtimeStore } from '../api/ws';
 import { CHANGELOG_RELEASES } from '../data/changelog';
 import { openExternalUrl } from '../lib/externalUrl';
 import { formatMediaCacheBytes, useEffectiveReduceMotion } from '../lib/liveMedia';
@@ -453,6 +454,21 @@ export function SettingsModal({
     };
   }, [isOpen]);
 
+  const wsConnected = useRealtimeStore((s) => s.connected);
+  const savedNoticeTimerRef = useRef<number | null>(null);
+  const stagingNoticeTimerRef = useRef<number | null>(null);
+  const mediaCacheNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedNoticeTimerRef.current !== null) window.clearTimeout(savedNoticeTimerRef.current);
+      if (stagingNoticeTimerRef.current !== null) window.clearTimeout(stagingNoticeTimerRef.current);
+      if (mediaCacheNoticeTimerRef.current !== null) {
+        window.clearTimeout(mediaCacheNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
   const { data: settings } = useQuery({
     queryKey: ['settings'],
     queryFn: api.getSettings,
@@ -461,7 +477,7 @@ export function SettingsModal({
   const { data: slskd } = useQuery({
     queryKey: ['slskd'],
     queryFn: api.getSlskdStatus,
-    refetchInterval: isOpen ? 4000 : false,
+    refetchInterval: isOpen ? (wsConnected ? 30_000 : 4000) : false,
   });
   const { data: pairing } = useQuery({
     queryKey: ['remote-pairing'],
@@ -469,7 +485,7 @@ export function SettingsModal({
     enabled: isOpen && activeSection === 'remote',
   });
   const { data: peers = [], refetch: refetchPeers } = useQuery({
-    queryKey: ['peer-reputations'],
+    queryKey: ['peers'],
     queryFn: api.getPeerReputations,
     enabled: isOpen && activeSection === 'downloads',
   });
@@ -635,7 +651,13 @@ export function SettingsModal({
 
   const flashSaved = (key: string) => {
     setSavedNotice(key);
-    window.setTimeout(() => setSavedNotice(null), 2000);
+    if (savedNoticeTimerRef.current !== null) {
+      window.clearTimeout(savedNoticeTimerRef.current);
+    }
+    savedNoticeTimerRef.current = window.setTimeout(() => {
+      savedNoticeTimerRef.current = null;
+      setSavedNotice(null);
+    }, 2000);
   };
 
   const patchMut = useMutation({
@@ -647,7 +669,6 @@ export function SettingsModal({
       setPassword('');
       flashSaved(vars._section ?? 'general');
       qc.setQueryData(['settings'], data);
-      qc.invalidateQueries({ queryKey: ['settings'] });
       qc.invalidateQueries({ queryKey: ['slskd'] });
       qc.invalidateQueries({ queryKey: ['remote-pairing'] });
       qc.invalidateQueries({ queryKey: ['library'] });
@@ -680,7 +701,13 @@ export function SettingsModal({
     onSuccess: (res) => {
       const mb = (res.freed_bytes / (1024 * 1024)).toFixed(1);
       setStagingNotice(`Removed ${res.removed_files} file(s), freed ${mb} MB`);
-      window.setTimeout(() => setStagingNotice(null), 4000);
+      if (stagingNoticeTimerRef.current !== null) {
+        window.clearTimeout(stagingNoticeTimerRef.current);
+      }
+      stagingNoticeTimerRef.current = window.setTimeout(() => {
+        stagingNoticeTimerRef.current = null;
+        setStagingNotice(null);
+      }, 4000);
     },
   });
 
@@ -693,7 +720,13 @@ export function SettingsModal({
       setMediaCacheNotice(
         `Cleared ${res.removed_files} cached item(s), freed ${formatMediaCacheBytes(res.freed_bytes)}`,
       );
-      window.setTimeout(() => setMediaCacheNotice(null), 4000);
+      if (mediaCacheNoticeTimerRef.current !== null) {
+        window.clearTimeout(mediaCacheNoticeTimerRef.current);
+      }
+      mediaCacheNoticeTimerRef.current = window.setTimeout(() => {
+        mediaCacheNoticeTimerRef.current = null;
+        setMediaCacheNotice(null);
+      }, 4000);
     },
   });
 

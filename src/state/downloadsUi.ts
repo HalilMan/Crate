@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type EnqueueTrackInput } from '../api/client';
+import { useRealtimeStore } from '../api/ws';
 import type { DownloadJob } from '../api/types';
-import { useCandidatePickerStore } from '../components/CandidatePickerModal';
+import { useCandidatePickerStore } from './candidatePicker';
 import { isLocalDesktopHost, useConnectionStore } from '../state/connection';
 
 export interface ToastItem {
@@ -84,13 +85,14 @@ export const useDownloadsUiStore = create<DownloadsUiState>((set) => ({
 export function useLiveDownloadJobs() {
   const serverBaseUrl = useConnectionStore((s) => s.serverBaseUrl);
   const pcStatus = useConnectionStore((s) => s.pcStatus);
+  const wsConnected = useRealtimeStore((s) => s.connected);
   const enabled = isLocalDesktopHost() || (Boolean(serverBaseUrl) && pcStatus === 'online');
 
   return useQuery({
     queryKey: ['downloads'],
     queryFn: api.getJobs,
     enabled,
-    refetchInterval: enabled ? 2500 : false,
+    refetchInterval: enabled ? (wsConnected ? 30_000 : 2500) : false,
   });
 }
 
@@ -206,8 +208,6 @@ export interface EnqueueRequest {
 
 export function useEnqueueDownloads() {
   const qc = useQueryClient();
-  const openPicker = useCandidatePickerStore((s) => s.openPicker);
-  const { markOptimistic, clearOptimistic, pushToast, setDrawerOpen } = useDownloadsUiStore();
 
   return useMutation({
     mutationFn: (req: EnqueueRequest) => api.enqueueDownloads(req.items),
@@ -221,11 +221,12 @@ export function useEnqueueDownloads() {
         }),
       );
       if (req.albumKey) keys.push(req.albumKey);
-      markOptimistic(keys);
+      useDownloadsUiStore.getState().markOptimistic(keys);
       return { keys };
     },
     onSuccess: (res, req, ctx) => {
-      if (ctx?.keys) clearOptimistic(ctx.keys);
+      const uiStore = useDownloadsUiStore.getState();
+      if (ctx?.keys) uiStore.clearOptimistic(ctx.keys);
       if (res.jobs?.length) {
         qc.setQueryData<DownloadJob[]>(['downloads'], (prev = []) => {
           const seen = new Set(res.jobs.map((j) => j.id));
@@ -241,7 +242,7 @@ export function useEnqueueDownloads() {
         first;
 
       if (wantsPicker && first) {
-        openPicker(first);
+        useCandidatePickerStore.getState().openPicker(first);
         return;
       }
 
@@ -253,18 +254,19 @@ export function useEnqueueDownloads() {
         const defaultSub =
           req.toastSubtitle ??
           (res.queued === 1 ? req.items[0]?.target_artist : req.items[0]?.target_album);
-        pushToast({
+        uiStore.pushToast({
           title: req.toastTitle ?? defaultTitle,
           subtitle: defaultSub,
           tone: 'default',
           actionLabel: 'Transfers',
-          onAction: () => setDrawerOpen(true),
+          onAction: () => useDownloadsUiStore.getState().setDrawerOpen(true),
         });
       }
     },
     onError: (err, _req, ctx) => {
-      if (ctx?.keys) clearOptimistic(ctx.keys);
-      pushToast({
+      const uiStore = useDownloadsUiStore.getState();
+      if (ctx?.keys) uiStore.clearOptimistic(ctx.keys);
+      uiStore.pushToast({
         title: 'Queue failed',
         subtitle: (err as Error).message,
         tone: 'error',

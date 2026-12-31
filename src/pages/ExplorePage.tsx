@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -85,17 +85,16 @@ export function ExplorePage({
       const prev = lastShownAlbumKeysRef.current;
       const fresh = raw.filter((item) => !prev.has(`${item.provider}:${item.id}`));
       const earlier = raw.filter((item) => prev.has(`${item.provider}:${item.id}`));
-      const ordered = [...fresh, ...earlier];
-      lastShownAlbumKeysRef.current = new Set(
-        ordered.slice(0, 5).map((item) => `${item.provider}:${item.id}`),
-      );
-      return ordered;
+      return [...fresh, ...earlier];
     }
-    lastShownAlbumKeysRef.current = new Set(
-      raw.slice(0, 5).map((item) => `${item.provider}:${item.id}`),
-    );
     return raw;
   }, [explore?.albums_for_you, refreshEpoch]);
+
+  useEffect(() => {
+    lastShownAlbumKeysRef.current = new Set(
+      albumsForYou.slice(0, 5).map((item) => `${item.provider}:${item.id}`),
+    );
+  }, [albumsForYou]);
 
   const grabRelease = async (item: HomeRecommendationItem) => {
     if (grabbingId === item.id) return;

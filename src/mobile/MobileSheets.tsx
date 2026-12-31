@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport, SoulseekCandidate } from '../api/types';
@@ -52,7 +52,10 @@ import {
   type MobileAppIconId,
 } from './mobileNative';
 import { MobileSheet } from './MobileSheet';
-import { PairingScreen } from './PairingScreen';
+
+const PairingScreen = lazy(() =>
+  import('./PairingScreen').then((m) => ({ default: m.PairingScreen })),
+);
 
 export interface MobileCertPayload {
   localTrackId?: number | null;
@@ -813,7 +816,9 @@ export function MobileSettingsPage({
             Cancel
           </Button>
         </div>
-        <PairingScreen isModal onCancel={() => setRepairing(false)} />
+        <Suspense fallback={null}>
+          <PairingScreen isModal onCancel={() => setRepairing(false)} />
+        </Suspense>
       </div>
     );
   }

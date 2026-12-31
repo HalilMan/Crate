@@ -126,23 +126,25 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
     if (cur.length === 0 || get().syncing) {
       return { synced: 0, remaining: cur.length };
     }
+    const flushedIds = new Set(cur.map((i) => i.id));
     set({ syncing: true, lastSyncResult: null });
     try {
       const res = await api.enqueueDownloads(cur.map((i) => i.input));
       const count = res.queued || cur.length;
+      const remainingItems = get().items.filter((i) => !flushedIds.has(i.id));
       set({
-        items: [],
+        items: remainingItems,
         syncing: false,
         lastSyncResult: `Synced ${count} queued track${count === 1 ? '' : 's'} to PC`,
       });
-      await persistOfflineQueue([]);
-      return { synced: count, remaining: 0 };
+      await persistOfflineQueue(remainingItems);
+      return { synced: count, remaining: remainingItems.length };
     } catch (err) {
       set({
         syncing: false,
         lastSyncResult: (err as Error).message,
       });
-      return { synced: 0, remaining: cur.length };
+      return { synced: 0, remaining: get().items.length };
     }
   },
 }));

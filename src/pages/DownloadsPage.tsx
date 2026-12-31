@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
 import { humanizeJobError } from '../lib/jobError';
-import { useCandidatePickerStore } from '../components/CandidatePickerModal';
+import { useCandidatePickerStore } from '../state/candidatePicker';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import { ShareHealthBar } from '../components/ShareHealthBar';
 import {
@@ -120,7 +120,9 @@ export function DownloadsPage() {
   const qc = useQueryClient();
   const openPicker = useCandidatePickerStore((s) => s.openPicker);
   const openFromReport = useCertificateModalStore((s) => s.openFromReport);
-  const { pinnedJobIds, togglePinJob, pushToast } = useDownloadsUiStore();
+  const pinnedJobIds = useDownloadsUiStore((s) => s.pinnedJobIds);
+  const togglePinJob = useDownloadsUiStore((s) => s.togglePinJob);
+  const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
   const groupByAlbum = useUiPrefsStore((s) => s.tapeDeckGroupByAlbum);
   const setGroupByAlbum = useUiPrefsStore((s) => s.setTapeDeckGroupByAlbum);
@@ -145,11 +147,15 @@ export function DownloadsPage() {
   const cancelMut = useMutation({
     mutationFn: api.cancelJob,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Cancel failed', subtitle: err.message, tone: 'error' }),
   });
 
   const retryMut = useMutation({
     mutationFn: api.retryJob,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Retry failed', subtitle: err.message, tone: 'error' }),
   });
 
   const retryFailedMut = useMutation({
@@ -161,6 +167,8 @@ export function DownloadsPage() {
         subtitle: 'Queued with progressive search and peer failover',
       });
     },
+    onError: (err: Error) =>
+      pushToast({ title: 'Retry failed', subtitle: err.message, tone: 'error' }),
   });
 
   const nextPeerMut = useMutation({
@@ -178,7 +186,11 @@ export function DownloadsPage() {
       qc.invalidateQueries({ queryKey: ['downloads'] });
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
     },
+    onError: (err: Error) =>
+      pushToast({ title: 'Approve failed', subtitle: err.message, tone: 'error' }),
   });
 
   const approveAllSuspectMut = useMutation({
@@ -207,6 +219,7 @@ export function DownloadsPage() {
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
       qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['audit'] });
       pushToast({
         title: 'Moved bad import to .trash',
         subtitle: 'Pick a replacement Soulseek source below',
@@ -219,11 +232,15 @@ export function DownloadsPage() {
   const clearDoneMut = useMutation({
     mutationFn: api.clearCompletedJobs,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Clear completed failed', subtitle: err.message, tone: 'error' }),
   });
 
   const clearFailedMut = useMutation({
     mutationFn: api.clearFailedJobs,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['downloads'] }),
+    onError: (err: Error) =>
+      pushToast({ title: 'Clear failed jobs error', subtitle: err.message, tone: 'error' }),
   });
 
   const counts = useMemo(() => {
@@ -306,7 +323,17 @@ export function DownloadsPage() {
       if (ra !== rb) return rb - ra;
       return (b.updated_at ?? b.created_at) - (a.updated_at ?? a.created_at);
     });
-  }, [jobs, filter, search, pinnedJobIds]);
+  }, [jobs, filter, search, pinnedJobIds, studioTelemetry]);
+
+  const parsedReportsByJobId = useMemo(() => {
+    const map = new Map<string, ForensicsReport | null>();
+    for (const j of jobs) {
+      if (j.forensics_json) {
+        map.set(j.id, parseReport(j));
+      }
+    }
+    return map;
+  }, [jobs]);
 
   const groupedJobs = useMemo(() => {
     if (!groupByAlbum) return null;
@@ -497,7 +524,7 @@ export function DownloadsPage() {
   };
 
   const renderJobRow = (job: DownloadJob) => {
-    const report = parseReport(job);
+    const report = parsedReportsByJobId.get(job.id) ?? null;
     const meta = statusMeta(job.status);
     const isPinned = !!pinnedJobIds[job.id];
     const showProgress =

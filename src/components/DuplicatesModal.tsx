@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DuplicateGroup, DuplicateTrackItem } from '../api/types';
@@ -36,6 +36,7 @@ export function DuplicatesModal({
   const qc = useQueryClient();
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const [keeperOverrides, setKeeperOverrides] = useState<Record<string, number>>({});
+  const autoStartedRef = useRef(false);
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['library', 'duplicates'],
@@ -63,6 +64,9 @@ export function DuplicatesModal({
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
       pushToast({
         title: `Restored ${res.restored_count} ${res.restored_count === 1 ? 'file' : 'files'}`,
         subtitle: 'Moved back from .trash and re-indexed cleanly',
@@ -84,6 +88,9 @@ export function DuplicatesModal({
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
       void refetch();
       if (res.moved_count > 0) {
         const undoId = res.undo_id;
@@ -107,12 +114,18 @@ export function DuplicatesModal({
 
   // Auto-start scan the first time user opens Find Duplicates if never scanned yet
   useEffect(() => {
-    if (!open || !data) return;
+    if (!open) {
+      autoStartedRef.current = false;
+      return;
+    }
+    if (!data || autoStartedRef.current) return;
     const s = data.status;
-    if (!s.running && s.finished_at == null && data.groups.length === 0 && !scanMut.isPending) {
+    if (!s.running && s.finished_at == null && data.groups.length === 0) {
+      autoStartedRef.current = true;
       scanMut.mutate();
     }
-  }, [open, data, scanMut]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, data]);
 
   const groups = data?.groups ?? [];
   const status = data?.status;

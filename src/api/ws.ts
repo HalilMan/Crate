@@ -2,9 +2,11 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { clearStreamSearchCache } from '../lib/useStreamingCatalogSearch';
 import { isNativeMobile, useConnectionStore, wsUrl } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useRemotePlayerStore } from '../state/remotePlayer';
+import { useUiPrefsStore } from '../state/uiPrefs';
 import { useUpdaterStore, type UpdaterProgressEvent } from '../state/updater';
 import type {
   AppSettings,
@@ -56,44 +58,57 @@ export const useRealtimeStore = create<RealtimeState>((set) => ({
 export function useBackendWebSocket(opts?: { enabled?: boolean }) {
   const enabled = opts?.enabled ?? true;
   const queryClient = useQueryClient();
-  const { setConnected, setScanning, setLastEvent } = useRealtimeStore();
   const serverBaseUrl = useConnectionStore((s) => s.serverBaseUrl);
   const authToken = useConnectionStore((s) => s.authToken);
+  const authError = useConnectionStore((s) => s.authError);
 
   useEffect(() => {
+    const { setConnected, setScanning, setLastEvent } = useRealtimeStore.getState();
     const isDesignSystemRoute =
       typeof window !== 'undefined' && window.location.hash.startsWith('#design-system');
     const url = wsUrl();
-    if (!enabled || isDesignSystemRoute || !url) {
+    if (!enabled || isDesignSystemRoute || !url || authError) {
       setConnected(false);
       return;
     }
 
-    let ws: WebSocket | null = null;
+    let currentWs: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let attempt = 0;
     let alive = true;
 
     const connect = () => {
-      if (!alive) return;
-      ws = new WebSocket(url);
+      if (!alive || useConnectionStore.getState().authError) return;
+      const ws = new WebSocket(url);
+      currentWs = ws;
 
       ws.onopen = () => {
+        if (!alive || currentWs !== ws) return;
+        attempt = 0;
         setConnected(true);
         void api
           .getRemotePlayer()
-          .then((st) => useRemotePlayerStore.getState().setRemoteState(st))
+          .then((st) => {
+            if (!alive || currentWs !== ws) return;
+            useRemotePlayerStore.getState().setRemoteState(st);
+          })
           .catch(() => {});
       };
       ws.onclose = () => {
+        if (!alive || currentWs !== ws) return;
         setConnected(false);
-        if (alive) {
-          reconnectTimer = window.setTimeout(connect, 2500);
-        }
+        if (useConnectionStore.getState().authError) return;
+        const delayMs = Math.min(30_000, 1500 * 2 ** attempt);
+        attempt += 1;
+        reconnectTimer = window.setTimeout(connect, delayMs);
       };
       ws.onerror = () => {
-        ws?.close();
+        if (currentWs === ws) {
+          ws.close();
+        }
       };
       ws.onmessage = (ev) => {
+        if (!alive || currentWs !== ws) return;
         try {
           const msg = JSON.parse(ev.data) as WsEventPayload;
           setLastEvent(msg);
@@ -103,17 +118,21 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             setScanning(true, msg.data as WsScanProgress);
           } else if (msg.type === 'scan_complete') {
             setScanning(false, null);
+            clearStreamSearchCache();
             queryClient.invalidateQueries({ queryKey: ['library'] });
             queryClient.invalidateQueries({ queryKey: ['audit'] });
             queryClient.invalidateQueries({ queryKey: ['catalog'] });
             queryClient.invalidateQueries({ queryKey: ['missing'] });
             queryClient.invalidateQueries({ queryKey: ['radar'] });
+            queryClient.invalidateQueries({ queryKey: ['stats'] });
           } else if (msg.type === 'library_updated') {
+            clearStreamSearchCache();
             queryClient.invalidateQueries({ queryKey: ['library'] });
             queryClient.invalidateQueries({ queryKey: ['catalog'] });
             queryClient.invalidateQueries({ queryKey: ['missing'] });
             queryClient.invalidateQueries({ queryKey: ['radar'] });
             queryClient.invalidateQueries({ queryKey: ['audit'] });
+            queryClient.invalidateQueries({ queryKey: ['stats'] });
           } else if (msg.type === 'transfer_update') {
             const d = msg.data as {
               id?: string;
@@ -153,14 +172,18 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
               queryClient.invalidateQueries({ queryKey: ['catalog'] });
               queryClient.invalidateQueries({ queryKey: ['missing'] });
               queryClient.invalidateQueries({ queryKey: ['audit'] });
+              queryClient.invalidateQueries({ queryKey: ['stats'] });
             }
           } else if (msg.type === 'job_updated') {
             queryClient.invalidateQueries({ queryKey: ['downloads'] });
           } else if (msg.type === 'import_complete') {
+            clearStreamSearchCache();
             const jobId = (msg.data as { id?: string } | undefined)?.id;
             const settings = queryClient.getQueryData<AppSettings>(['settings']);
+            const notifLevel = useUiPrefsStore.getState().notificationLevel;
             if (
               !isNativeMobile() &&
+              notifLevel === 'all' &&
               settings?.desktop_notifications_on_import &&
               typeof Notification !== 'undefined' &&
               Notification.permission === 'granted'
@@ -182,6 +205,7 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
             queryClient.invalidateQueries({ queryKey: ['catalog'] });
             queryClient.invalidateQueries({ queryKey: ['missing'] });
             queryClient.invalidateQueries({ queryKey: ['audit'] });
+            queryClient.invalidateQueries({ queryKey: ['stats'] });
           } else if (msg.type === 'slskd_status') {
             queryClient.invalidateQueries({ queryKey: ['slskd'] });
             queryClient.invalidateQueries({ queryKey: ['soulseek-health'] });
@@ -287,7 +311,9 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
     return () => {
       alive = false;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      ws?.close();
+      const closing = currentWs;
+      currentWs = null;
+      closing?.close();
     };
-  }, [enabled, serverBaseUrl, authToken, queryClient, setConnected, setLastEvent, setScanning]);
+  }, [enabled, serverBaseUrl, authToken, authError, queryClient]);
 }

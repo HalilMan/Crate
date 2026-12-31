@@ -78,7 +78,7 @@ export interface PlayerTrack {
 }
 
 let activeAudioSeekHandler: ((seconds: number) => void) | null = null;
-let pendingHandoffSeekSec: number | null = null;
+let pendingHandoffSeek: { srcUrl: string; sec: number } | null = null;
 let suppressNextStopReport = false;
 let suppressNextTelemetryFlush = false;
 let lastLocalTakeoverAt = 0;
@@ -179,7 +179,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   loadTrackAtPosition: (track, queue, queueIndex, startSec, autoPlay) => {
     lastLocalTakeoverAt = Date.now();
     const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
-    pendingHandoffSeekSec = safeStart > 0.2 ? safeStart : null;
+    pendingHandoffSeek = safeStart > 0.2 ? { srcUrl: track.srcUrl, sec: safeStart } : null;
     const normalizedQueue = queue.length > 0 ? queue : [track];
     const resolvedIdx =
       queueIndex >= 0 && queueIndex < normalizedQueue.length
@@ -402,13 +402,18 @@ export function useHasActivePlayer(): boolean {
 
 export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
   const tickProgress = opts?.tickProgress ?? true;
-  const local = usePlayerStore();
+  const localCurrent = usePlayerStore((s) => s.current);
+  const localQueue = usePlayerStore((s) => s.queue);
+  const localQueueIndex = usePlayerStore((s) => s.queueIndex);
+  const localPlaying = usePlayerStore((s) => s.playing);
+  const localProgress = usePlayerStore((s) => (tickProgress ? s.progress : 0));
+  const localDuration = usePlayerStore((s) => (tickProgress ? s.duration : 0));
   const remoteState = useRemotePlayerStore((s) => s.remoteState);
   const remoteReceivedAt = useRemotePlayerStore((s) => s.receivedAt);
   const remoteServerElapsed = useRemotePlayerStore((s) => s.serverElapsedAtReceipt);
   const localDevice = getLocalConnectDevice();
   const isRemoteControl = Boolean(
-    !local.current &&
+    !localCurrent &&
       remoteState?.track &&
       remoteState.active_device &&
       remoteState.active_device !== localDevice,
@@ -426,20 +431,26 @@ export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
 
   const current: PlayerTrack | null = isRemoteControl
     ? (remoteState?.track ?? null)
-    : local.current;
-  const queue: PlayerTrack[] = isRemoteControl ? (remoteState?.queue ?? []) : local.queue;
-  const queueIndex = isRemoteControl ? (remoteState?.queue_index ?? -1) : local.queueIndex;
-  const playing = isRemoteControl ? Boolean(remoteState?.playing) : local.playing;
-  const duration = isRemoteControl ? (remoteState?.duration_ms ?? 0) / 1000 : local.duration;
+    : localCurrent;
+  const queue: PlayerTrack[] = isRemoteControl ? (remoteState?.queue ?? []) : localQueue;
+  const queueIndex = isRemoteControl ? (remoteState?.queue_index ?? -1) : localQueueIndex;
+  const playing = isRemoteControl ? Boolean(remoteState?.playing) : localPlaying;
+  const duration = isRemoteControl
+    ? tickProgress
+      ? (remoteState?.duration_ms ?? 0) / 1000
+      : 0
+    : localDuration;
   const progress = isRemoteControl
-    ? computeInterpolatedRemoteSec(
-        remoteState?.position_ms ?? 0,
-        remoteState?.duration_ms ?? 0,
-        Boolean(remoteState?.playing),
-        remoteReceivedAt,
-        remoteServerElapsed,
-      )
-    : local.progress;
+    ? tickProgress
+      ? computeInterpolatedRemoteSec(
+          remoteState?.position_ms ?? 0,
+          remoteState?.duration_ms ?? 0,
+          Boolean(remoteState?.playing),
+          remoteReceivedAt,
+          remoteServerElapsed,
+        )
+      : 0
+    : localProgress;
   const activeDevice: ConnectDevice = isRemoteControl
     ? (remoteState?.active_device ?? localDevice)
     : localDevice;
@@ -462,16 +473,25 @@ export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
   const togglePlay = () => {
     if (isRemoteControl && remoteState) {
       const nextPlaying = !remoteState.playing;
+      const curPosSec = tickProgress
+        ? progress
+        : computeInterpolatedRemoteSec(
+            remoteState.position_ms ?? 0,
+            remoteState.duration_ms ?? 0,
+            Boolean(remoteState.playing),
+            remoteReceivedAt,
+            remoteServerElapsed,
+          );
       useRemotePlayerStore.getState().setRemoteState({
         ...remoteState,
-        position_ms: Math.round(progress * 1000),
+        position_ms: Math.round(curPosSec * 1000),
         playing: nextPlaying,
         updated_at: Date.now(),
       });
       sendRemote(nextPlaying ? 'play' : 'pause');
       return;
     }
-    local.togglePlay();
+    usePlayerStore.getState().togglePlay();
   };
 
   const nextTrack = () => {
@@ -479,24 +499,34 @@ export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
       sendRemote('next');
       return;
     }
-    local.nextTrack();
+    usePlayerStore.getState().nextTrack();
   };
 
   const prevTrack = () => {
     if (isRemoteControl) {
-      if (progress > 3) {
+      const curPosSec = tickProgress
+        ? progress
+        : computeInterpolatedRemoteSec(
+            remoteState?.position_ms ?? 0,
+            remoteState?.duration_ms ?? 0,
+            Boolean(remoteState?.playing),
+            remoteReceivedAt,
+            remoteServerElapsed,
+          );
+      if (curPosSec > 3) {
         seek(0);
       } else {
         sendRemote('prev');
       }
       return;
     }
-    if (progress > 3) {
+    const localState = usePlayerStore.getState();
+    if (localState.progress > 3) {
       seekPlayer(0);
       return;
     }
-    if (local.queue.length > 1 && local.queueIndex > 0) {
-      local.prevTrack();
+    if (localState.queue.length > 1 && localState.queueIndex > 0) {
+      localState.prevTrack();
     } else {
       seekPlayer(0);
     }
@@ -523,7 +553,7 @@ export function useEffectivePlayback(opts?: { tickProgress?: boolean }) {
       sendRemote('stop');
       return;
     }
-    local.stop();
+    usePlayerStore.getState().stop();
   };
 
   return {
@@ -779,18 +809,16 @@ export function MiniPlayerBar({
   const previewResolveSeqRef = useRef(0);
   const previewRetriedSrcRef = useRef<string | null>(null);
 
-  const {
-    current: localCurrent,
-    queue: localQueue,
-    queueIndex: localQueueIndex,
-    playing: localPlaying,
-    volume,
-    muted,
-    setPlaying,
-    setProgress,
-    setVolume,
-    toggleMute,
-  } = usePlayerStore();
+  const localCurrent = usePlayerStore((s) => s.current);
+  const localQueue = usePlayerStore((s) => s.queue);
+  const localQueueIndex = usePlayerStore((s) => s.queueIndex);
+  const localPlaying = usePlayerStore((s) => s.playing);
+  const volume = usePlayerStore((s) => s.volume);
+  const muted = usePlayerStore((s) => s.muted);
+  const setPlaying = usePlayerStore((s) => s.setPlaying);
+  const setProgress = usePlayerStore((s) => s.setProgress);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+  const toggleMute = usePlayerStore((s) => s.toggleMute);
 
   const {
     current,
@@ -1124,8 +1152,8 @@ export function MiniPlayerBar({
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    previewResolveSeqRef.current += 1;
     if (!localCurrent) {
-      previewResolveSeqRef.current += 1;
       previewRetriedSrcRef.current = null;
       switchingSrcRef.current = true;
       audio.pause();
@@ -1152,9 +1180,14 @@ export function MiniPlayerBar({
           audio
             .play()
             .then(() => {
-              switchingSrcRef.current = false;
+              if (audio.src === targetHref) {
+                switchingSrcRef.current = false;
+              }
             })
-            .catch(() => {
+            .catch((err: unknown) => {
+              if ((err as DOMException)?.name === 'AbortError' || audio.src !== targetHref) {
+                return;
+              }
               switchingSrcRef.current = false;
               setPlaying(false);
             });
@@ -1318,13 +1351,16 @@ export function MiniPlayerBar({
       }}
       onLoadedMetadata={(e) => {
         const dur = e.currentTarget.duration || 0;
-        if (pendingHandoffSeekSec !== null) {
-          const target =
-            Number.isFinite(dur) && dur > 0
-              ? Math.min(Math.max(0, pendingHandoffSeekSec), Math.max(0, dur - 0.25))
-              : Math.max(0, pendingHandoffSeekSec);
-          pendingHandoffSeekSec = null;
-          e.currentTarget.currentTime = target;
+        const curSrcUrl = usePlayerStore.getState().current?.srcUrl;
+        if (pendingHandoffSeek !== null) {
+          if (curSrcUrl && pendingHandoffSeek.srcUrl === curSrcUrl) {
+            const target =
+              Number.isFinite(dur) && dur > 0
+                ? Math.min(Math.max(0, pendingHandoffSeek.sec), Math.max(0, dur - 0.25))
+                : Math.max(0, pendingHandoffSeek.sec);
+            e.currentTarget.currentTime = target;
+          }
+          pendingHandoffSeek = null;
         }
         if (playSessionRef.current && Number.isFinite(dur) && dur > 0) {
           playSessionRef.current.durationMs = Math.round(dur * 1000);
@@ -1373,7 +1409,17 @@ export function MiniPlayerBar({
         const st = usePlayerStore.getState();
         const cur = st.current;
         const audio = audioRef.current;
-        if (!cur || !cur.isPreview || !audio) return;
+        if (!cur || !audio) return;
+        if (!cur.isPreview) {
+          switchingSrcRef.current = false;
+          st.setPlaying(false);
+          useDownloadsUiStore.getState().pushToast({
+            title: 'Could not stream track',
+            subtitle: `${cur.artist} · ${cur.title}`,
+            tone: 'error',
+          });
+          return;
+        }
         if (previewRetriedSrcRef.current === cur.srcUrl) {
           switchingSrcRef.current = false;
           st.setPlaying(false);
@@ -1406,17 +1452,27 @@ export function MiniPlayerBar({
             const latest = usePlayerStore.getState();
             if (!latest.current || latest.current.srcUrl !== cur.srcUrl) return;
             if (res.available && res.preview_url) {
+              if (resolvedPreviewCacheRef.current.size >= 100) {
+                const oldestKey = resolvedPreviewCacheRef.current.keys().next().value;
+                if (oldestKey) resolvedPreviewCacheRef.current.delete(oldestKey);
+              }
               resolvedPreviewCacheRef.current.set(cur.srcUrl, {
                 url: res.preview_url,
                 expiresAt: res.expires_at,
               });
+              const targetHref = new URL(res.preview_url, window.location.origin).href;
               audio.src = res.preview_url;
               audio
                 .play()
                 .then(() => {
-                  switchingSrcRef.current = false;
+                  if (audio.src === targetHref) {
+                    switchingSrcRef.current = false;
+                  }
                 })
-                .catch(() => {
+                .catch((err: unknown) => {
+                  if ((err as DOMException)?.name === 'AbortError' || audio.src !== targetHref) {
+                    return;
+                  }
                   switchingSrcRef.current = false;
                   latest.setPlaying(false);
                 });

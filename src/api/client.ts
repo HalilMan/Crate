@@ -274,11 +274,6 @@ export const api = {
     }),
   getAlbumDetail: (id: number) =>
     apiFetch<{ album: LocalAlbum; tracks: LocalTrack[] }>(`/api/v1/library/albums/${id}`),
-  patchAlbum: (id: number, body: { auto_fill?: boolean }) =>
-    apiFetch<LocalAlbum>(`/api/v1/library/albums/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    }),
   getAlbumPairs: (id: number) =>
     apiFetch<AlbumPairsResponse>(`/api/v1/library/albums/${id}/pairs`),
   addAlbumPair: (id: number, pairedAlbumId: number) =>
@@ -783,8 +778,6 @@ export const api = {
     ),
 
   // Settings, Remote Pairing & UI
-  getHealth: () =>
-    apiFetch<{ ok: boolean; app: string; version: string }>('/api/v1/health'),
   getRemotePairing: () => apiFetch<RemotePairingInfo>('/api/v1/remote/pairing'),
   regenerateRemoteToken: () =>
     apiFetch<RemotePairingInfo>('/api/v1/remote/regenerate-token', { method: 'POST' }),

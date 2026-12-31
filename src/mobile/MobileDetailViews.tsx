@@ -24,7 +24,13 @@ import {
   stripEditionBaseTitle,
 } from '../lib/releaseNormalize';
 import { useArtistPrefetch, useCachedLocalArtistData } from '../lib/useArtistPrefetch';
-import { mediaUrl, useConnectionStore } from '../state/connection';
+import {
+  albumArtworkUrl,
+  bumpAlbumCoverVersion,
+  mediaUrl,
+  useConnectionStore,
+  useCoverVersion,
+} from '../state/connection';
 import {
   findJobForTrack,
   trackOptimisticKey,
@@ -237,7 +243,6 @@ export function MobileAlbumView({
   const { data: jobs = [] } = useLiveDownloadJobs();
 
   const [coverLightboxOpen, setCoverLightboxOpen] = useState(false);
-  const [coverBust, setCoverBust] = useState(0);
   const [mergeSheetOpen, setMergeSheetOpen] = useState(false);
   const [linkedSheetOpen, setLinkedSheetOpen] = useState(false);
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
@@ -353,7 +358,9 @@ export function MobileAlbumView({
   const fixCoverMut = useMutation({
     mutationFn: () => api.fixAlbumCover(effectiveLocalId!),
     onSuccess: () => {
-      setCoverBust((v) => v + 1);
+      if (effectiveLocalId != null) {
+        bumpAlbumCoverVersion(effectiveLocalId);
+      }
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
       pushToast({ title: 'Updated cover art', subtitle: title, tone: 'success' });
@@ -453,9 +460,9 @@ export function MobileAlbumView({
   const localArtistId = localQuery.data?.album.artist_id ?? null;
   const localFolderPath = localQuery.data?.album.folder_path ?? null;
 
-  const localArtUrl = effectiveLocalId
-    ? mediaUrl(`/api/v1/artwork/album/${effectiveLocalId}${coverBust ? `?v=${coverBust}` : ''}`)
-    : null;
+  const coverVersion = useCoverVersion(effectiveLocalId);
+  void coverVersion;
+  const localArtUrl = effectiveLocalId ? albumArtworkUrl(effectiveLocalId) : null;
   const catalogCoverUrl =
     catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? seed?.coverUrl ?? null;
   const coverPrimary = effectiveLocalId ? localArtUrl : catalogCoverUrl;
@@ -2248,9 +2255,9 @@ export function MobileArtistView({
             (matchedLocal?.release_year ? `${matchedLocal.release_year}-01-01` : null),
           coverPrimary: matchedLocal
             ? mediaUrl(`/api/v1/artwork/album/${matchedLocal.id}?size=320`)
-            : cat.cover_url,
+            : mediaUrl(cat.cover_url),
           coverFallback: matchedLocal
-            ? (cat.cover_url ?? matchedLocal.cover_url ?? null)
+            ? (mediaUrl(cat.cover_url) ?? mediaUrl(matchedLocal.cover_url) ?? null)
             : null,
           localAlbum: matchedLocal,
           catalogAlbum: cat,
@@ -2279,7 +2286,7 @@ export function MobileArtistView({
         year: loc.release_year ? String(loc.release_year) : null,
         releaseDate: loc.release_year ? `${loc.release_year}-01-01` : null,
         coverPrimary: mediaUrl(`/api/v1/artwork/album/${loc.id}?size=320`),
-        coverFallback: loc.cover_url ?? null,
+        coverFallback: mediaUrl(loc.cover_url),
         localAlbum: loc,
         catalogAlbum: null,
         inLibrary: true,

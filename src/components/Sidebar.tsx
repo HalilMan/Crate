@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { formatSpeed } from '../state/downloadsUi';
 import { useUiPrefsStore, type SidebarNavId } from '../state/uiPrefs';
 import { Icon, openCrateContextMenu } from '../ui';
@@ -99,7 +100,22 @@ export function Sidebar({
     toggleSidebarItemVisibility,
     resetSidebarCustomization,
     studioTelemetry,
-  } = useUiPrefsStore();
+  } = useUiPrefsStore(
+    useShallow((s) => ({
+      sidebarCollapsed: s.sidebarCollapsed,
+      setSidebarCollapsed: s.setSidebarCollapsed,
+      toggleSidebarCollapsed: s.toggleSidebarCollapsed,
+      sidebarWidth: s.sidebarWidth,
+      setSidebarWidth: s.setSidebarWidth,
+      sidebarExpandOnHover: s.sidebarExpandOnHover,
+      sidebarOrder: s.sidebarOrder,
+      sidebarHidden: s.sidebarHidden,
+      moveSidebarItem: s.moveSidebarItem,
+      toggleSidebarItemVisibility: s.toggleSidebarItemVisibility,
+      resetSidebarCustomization: s.resetSidebarCustomization,
+      studioTelemetry: s.studioTelemetry,
+    })),
+  );
 
   const [autoNarrow, setAutoNarrow] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 : false,

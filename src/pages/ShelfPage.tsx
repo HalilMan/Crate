@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { buildStackedAlbums, type StackedAlbumEntry } from '../lib/editionStacking';
@@ -8,8 +9,12 @@ import { useArtistPrefetch } from '../lib/useArtistPrefetch';
 import { isNativeMobile, mediaUrl } from '../state/connection';
 import type { LibraryTrackSort, LocalTrack, MissingTrackItem, SortDirection } from '../api/types';
 import { BatchLibraryBar } from '../components/BatchLibraryBar';
-import { BatchTagEditModal } from '../components/BatchTagEditModal';
-import { DuplicatesModal } from '../components/DuplicatesModal';
+const BatchTagEditModal = lazy(() =>
+  import('../components/BatchTagEditModal').then((m) => ({ default: m.BatchTagEditModal })),
+);
+const DuplicatesModal = lazy(() =>
+  import('../components/DuplicatesModal').then((m) => ({ default: m.DuplicatesModal })),
+);
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
 import { LiveCardCover } from '../components/LiveCardCover';
 import { VirtualizedLibrarySongs } from '../components/VirtualizedLibrarySongs';
@@ -159,7 +164,8 @@ export function ShelfPage({
     getHoverHandlers: getArtistHoverHandlers,
     getAlbumPrefetchHandlers,
   } = useArtistPrefetch();
-  const { scanning, scanProgress } = useRealtimeStore();
+  const scanning = useRealtimeStore((s) => s.scanning);
+  const scanProgress = useRealtimeStore((s) => s.scanProgress);
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const openForLocalTrack = useCertificateModalStore((s) => s.openForLocalTrack);
@@ -185,7 +191,31 @@ export function ShelfPage({
     wantedCollapsedGroups,
     toggleWantedGroupCollapsed,
     setWantedCollapsedGroups,
-  } = useUiPrefsStore();
+  } = useUiPrefsStore(
+    useShallow((s) => ({
+      defaultShelfView: s.defaultShelfView,
+      cardSize: s.cardSize,
+      studioTelemetry: s.studioTelemetry,
+      libraryLayout: s.libraryLayout,
+      setLibraryLayout: s.setLibraryLayout,
+      libraryAlbumSort: s.libraryAlbumSort,
+      setLibraryAlbumSort: s.setLibraryAlbumSort,
+      stackEditions: s.stackEditions,
+      setStackEditions: s.setStackEditions,
+      masteringCompactGrouped: s.masteringCompactGrouped,
+      setMasteringCompactGrouped: s.setMasteringCompactGrouped,
+      masteringFilter: s.masteringFilter,
+      setMasteringFilter: s.setMasteringFilter,
+      masteringExpandedGroups: s.masteringExpandedGroups,
+      toggleMasteringGroupExpanded: s.toggleMasteringGroupExpanded,
+      setMasteringExpandedGroups: s.setMasteringExpandedGroups,
+      wantedCompactGrouped: s.wantedCompactGrouped,
+      setWantedCompactGrouped: s.setWantedCompactGrouped,
+      wantedCollapsedGroups: s.wantedCollapsedGroups,
+      toggleWantedGroupCollapsed: s.toggleWantedGroupCollapsed,
+      setWantedCollapsedGroups: s.setWantedCollapsedGroups,
+    })),
+  );
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
 
@@ -262,6 +292,9 @@ export function ShelfPage({
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
       pushToast({
         title: `Restored ${res.restored_count} ${res.restored_count === 1 ? 'file' : 'files'}`,
         subtitle: 'Moved back from .trash and re-indexed cleanly',
@@ -285,6 +318,9 @@ export function ShelfPage({
       setSelectMode(false);
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
       if (res.moved_count > 0) {
         const undoId = res.undo_id;
         pushToast({
@@ -336,10 +372,12 @@ export function ShelfPage({
   const { data: albums = [], isLoading: albumsLoading } = useQuery({
     queryKey: ['library', 'albums', albumSort],
     queryFn: () => api.getAlbums({ sort: albumSort }),
+    enabled: subTab === 'collection',
   });
   const { data: artists = [], isLoading: artistsLoading } = useQuery({
     queryKey: ['library', 'artists', ''],
     queryFn: () => api.getArtists(),
+    enabled: subTab === 'collection',
   });
   const { data: libraryStats } = useQuery({
     queryKey: ['library', 'stats'],
@@ -359,10 +397,12 @@ export function ShelfPage({
   const { data: missingData, isLoading: missingLoading } = useQuery({
     queryKey: ['missing', 'summary'],
     queryFn: api.getMissingSummary,
+    enabled: subTab === 'wanted' || subTab === 'collection',
   });
   const { data: auditData, isLoading: auditLoading } = useQuery({
     queryKey: ['audit', 'summary'],
     queryFn: api.getAuditSummary,
+    enabled: subTab === 'lab',
   });
   const { data: settings } = useQuery({
     queryKey: ['settings'],
@@ -520,14 +560,16 @@ export function ShelfPage({
     });
   }, [albums, searchText, collectionScope, incompleteAlbumIds, missingCoverIdSet, decadeFilter]);
 
-  const stackedAlbums = useMemo(
-    () => buildStackedAlbums(filteredAlbums, stackEditions),
-    [filteredAlbums, stackEditions],
-  );
-  const stackedGroupCount = useMemo(
-    () => buildStackedAlbums(albums, true).filter((e) => e.editions.length > 1).length,
-    [albums],
-  );
+  const { stackedAlbums, stackedGroupCount } = useMemo(() => {
+    const stacked = buildStackedAlbums(filteredAlbums, stackEditions);
+    const isUnfiltered = filteredAlbums.length === albums.length;
+    const countSource = stackEditions && isUnfiltered ? stacked : buildStackedAlbums(albums, true);
+    let groupCount = 0;
+    for (const e of countSource) {
+      if (e.editions.length > 1) groupCount++;
+    }
+    return { stackedAlbums: stacked, stackedGroupCount: groupCount };
+  }, [filteredAlbums, albums, stackEditions]);
   const displayedSongBadge = songsTotalCount ?? libraryStats?.total_tracks;
 
   const filteredArtists = useMemo(() => {
@@ -2620,25 +2662,33 @@ export function ShelfPage({
               }
               onClear={clearSelection}
             />
-            <BatchTagEditModal
-              open={batchTagModalOpen}
-              onClose={() => setBatchTagModalOpen(false)}
-              trackIds={isSongs ? selTrackIds : []}
-              albumIds={isSongs ? [] : selAlbumIds}
-              selectionSummary={`${selectedCount} ${selectedCount === 1 ? itemLabel : `${itemLabel}s`} selected`}
-              onApplied={() => {
-                clearSelection();
-                setSelectMode(false);
-              }}
-            />
+            {batchTagModalOpen && (
+              <Suspense fallback={null}>
+                <BatchTagEditModal
+                  open={batchTagModalOpen}
+                  onClose={() => setBatchTagModalOpen(false)}
+                  trackIds={isSongs ? selTrackIds : []}
+                  albumIds={isSongs ? [] : selAlbumIds}
+                  selectionSummary={`${selectedCount} ${selectedCount === 1 ? itemLabel : `${itemLabel}s`} selected`}
+                  onApplied={() => {
+                    clearSelection();
+                    setSelectMode(false);
+                  }}
+                />
+              </Suspense>
+            )}
           </>
         );
       })()}
 
-      <DuplicatesModal
-        open={duplicatesModalOpen}
-        onClose={() => setDuplicatesModalOpen(false)}
-      />
+      {duplicatesModalOpen && (
+        <Suspense fallback={null}>
+          <DuplicatesModal
+            open={duplicatesModalOpen}
+            onClose={() => setDuplicatesModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmModal
         open={confirmApproveSuspectOpen}

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useRealtimeStore } from '../api/ws';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { Badge, Card, Icon } from '../ui';
 
@@ -54,11 +55,12 @@ export function ShareHealthBar({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const studioTelemetry = useUiPrefsStore((s) => s.studioTelemetry);
+  const wsConnected = useRealtimeStore((s) => s.connected);
 
   const { data: health } = useQuery({
     queryKey: ['soulseek-health'],
     queryFn: api.getSoulseekHealth,
-    refetchInterval: 15000,
+    refetchInterval: wsConnected ? 30_000 : 15_000,
     staleTime: 8000,
   });
 

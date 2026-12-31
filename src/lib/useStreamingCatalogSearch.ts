@@ -13,6 +13,10 @@ const STREAM_CACHE_TTL_MS = 5 * 60 * 1000;
 const STREAM_CACHE_MAX = 40;
 const streamSearchCache = new Map<string, CachedSearchEntry>();
 
+export function clearStreamSearchCache(): void {
+  streamSearchCache.clear();
+}
+
 function readCached(key: string): CatalogSearchResponse | null {
   const hit = streamSearchCache.get(key);
   if (!hit) return null;

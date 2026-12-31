@@ -496,6 +496,7 @@ function readStoredPrefs(): PersistedUiPrefs {
           : DEFAULT_PREFS.masteringCompactGrouped,
       masteringFilter:
         parsed.masteringFilter === 'suspect' ||
+        parsed.masteringFilter === 'corrupted' ||
         parsed.masteringFilter === 'lossy' ||
         parsed.masteringFilter === 'all'
           ? parsed.masteringFilter
@@ -785,7 +786,6 @@ interface UiPrefsStore extends PersistedUiPrefs {
 }
 
 const initial = readStoredPrefs();
-applyPrefsToRoot(initial);
 
 function persistUpdate(
   set: (partial: Partial<UiPrefsStore>) => void,

@@ -31,16 +31,44 @@ export function LiveMediaSurface({
   fallback,
   onFallback,
 }: LiveMediaSurfaceProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
+  const [inView, setInView] = useState(true);
+  const [docHidden, setDocHidden] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.hidden : false,
+  );
 
   useEffect(() => {
     setFailed(false);
     setReady(false);
   }, [url, mediaKind, active]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setInView(entry.isIntersecting);
+      },
+      { rootMargin: '120px' },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  const canPlayNow = Boolean(active && url && !failed && inView && !docHidden);
 
   const tryPlay = (el: HTMLVideoElement) => {
     el.defaultMuted = true;
@@ -62,17 +90,22 @@ export function LiveMediaSurface({
   };
 
   useEffect(() => {
-    if (!active || !url || mediaKind === 'gif' || failed) return;
+    if (mediaKind === 'gif') return;
     const el = videoRef.current;
     if (!el) return;
-    if (!el.paused) return;
-    tryPlay(el);
-  }, [active, url, mediaKind, failed]);
+    if (!canPlayNow) {
+      if (!el.paused) el.pause();
+      return;
+    }
+    if (el.paused) {
+      tryPlay(el);
+    }
+  }, [canPlayNow, mediaKind]);
 
   const showLive = Boolean(active && url && !failed);
 
   return (
-    <div className={`relative overflow-hidden ${className}`} style={style}>
+    <div ref={containerRef} className={`relative overflow-hidden ${className}`} style={style}>
       {fallback}
       {showLive &&
         (mediaKind === 'gif' ? (
@@ -95,10 +128,10 @@ export function LiveMediaSurface({
             loop
             muted
             playsInline
-            preload="auto"
+            preload="metadata"
             onCanPlay={() => {
               const el = videoRef.current;
-              if (el && el.paused) {
+              if (el && el.paused && canPlayNow) {
                 tryPlay(el);
               }
             }}

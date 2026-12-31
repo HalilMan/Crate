@@ -5,7 +5,7 @@ import { api } from '../api/client';
 import type { DownloadJob, ForensicsReport } from '../api/types';
 import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { useCandidatePickerStore } from './CandidatePickerModal';
+import { useCandidatePickerStore } from '../state/candidatePicker';
 import { useCertificateModalStore } from './MasteringCertificateModal';
 import { QualityBadge } from './QualityBadge';
 

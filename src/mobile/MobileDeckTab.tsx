@@ -403,7 +403,7 @@ export function MobileDeckTab({
         (studioTelemetry && (j.chosen_peer ?? '').toLowerCase().includes(q))
       );
     });
-  }, [jobs, filter, search]);
+  }, [jobs, filter, search, studioTelemetry]);
 
   const grouped = useMemo(() => {
     if (!groupByAlbum) return null;

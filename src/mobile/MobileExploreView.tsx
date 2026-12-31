@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import type { ExploreArtistItem, HomeRecommendationItem } from '../api/types';
 import { useOwnedAlbumMatcher } from '../lib/ownedAlbums';
+import { useConnectionStore } from '../state/connection';
 import {
   albumOptimisticKey,
   findJobsForAlbum,
@@ -38,12 +39,13 @@ export function MobileExploreView({
   onOpenDownloads?: () => void;
 }) {
   const qc = useQueryClient();
+  const isOnline = useConnectionStore((s) => s.pcStatus === 'online');
   const optimisticKeys = useDownloadsUiStore((s) => s.optimisticKeys);
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const { data: jobs = [] } = useLiveDownloadJobs();
   const enqueueMut = useEnqueueDownloads();
   const [grabbingId, setGrabbingId] = useState<string | null>(null);
-  const isAlbumOwned = useOwnedAlbumMatcher();
+  const isAlbumOwned = useOwnedAlbumMatcher(isOnline);
 
   const artistsRail = useElasticRail();
   const heavyRail = useElasticRail();
@@ -55,6 +57,7 @@ export function MobileExploreView({
   } = useQuery({
     queryKey: ['catalog', 'explore'],
     queryFn: () => api.getCatalogExplore(false),
+    enabled: isOnline,
     staleTime: 1000 * 60 * 15,
     retry: false,
   });

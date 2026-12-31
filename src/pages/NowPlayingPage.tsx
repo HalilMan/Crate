@@ -138,6 +138,16 @@ export function NowPlayingPage({
     return () => el.removeEventListener('wheel', onWheel);
   }, [isRemoteControl]);
 
+  const artistCredits = useMemo(
+    () =>
+      parseTrackArtistCredits({
+        artist: current?.artist,
+        title: current?.title,
+        artists: current?.artists,
+      }),
+    [current?.artist, current?.title, current?.artists],
+  );
+
   if (!current) {
     return (
       <div
@@ -162,15 +172,6 @@ export function NowPlayingPage({
   }
 
   const showLiveCover = Boolean(liveMedia.active && liveMedia.url && !liveMediaFailed);
-  const artistCredits = useMemo(
-    () =>
-      parseTrackArtistCredits({
-        artist: current?.artist,
-        title: current?.title,
-        artists: current?.artists,
-      }),
-    [current?.artist, current?.title, current?.artists],
-  );
   const hasNext = queue.length > 1 && queueIndex >= 0 && queueIndex < queue.length - 1;
   const canOpenAlbum = Boolean(
     onOpenAlbum && (current.localAlbumId || (current.catalogProvider && current.catalogId)),

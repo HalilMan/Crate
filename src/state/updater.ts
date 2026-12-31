@@ -6,6 +6,7 @@ import type { UpdaterCheckResponse } from '../api/types';
 
 export const APP_VERSION = pkg.version;
 export const GITHUB_REPO = 'HalilMan/crate';
+export const LAST_SEEN_VERSION_KEY = 'crate.last_seen_version';
 
 export async function getAppVersion(): Promise<string> {
   try {

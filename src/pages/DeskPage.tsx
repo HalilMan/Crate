@@ -131,11 +131,6 @@ export function DeskPage({
     });
   }, []);
 
-  const { isLoading: statsLoading } = useQuery({
-    queryKey: ['library', 'stats'],
-    queryFn: api.getLibraryStats,
-    staleTime: 1000 * 60 * 2,
-  });
   const { data: recentAlbums = [], isLoading: albumsLoading } = useQuery({
     queryKey: ['library', 'albums', 'recent', 24],
     queryFn: () => api.getAlbums({ sort: 'recent', limit: 24 }),
@@ -265,18 +260,16 @@ export function DeskPage({
       const prev = lastShownRecKeysRef.current;
       const fresh = pool.filter((item) => !prev.has(`${item.provider}:${item.id}`));
       const earlier = pool.filter((item) => prev.has(`${item.provider}:${item.id}`));
-      const ordered = [...fresh, ...earlier].slice(0, 16);
-      lastShownRecKeysRef.current = new Set(
-        ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
-      );
-      return ordered;
+      return [...fresh, ...earlier].slice(0, 16);
     }
-    const ordered = pool.slice(0, 16);
-    lastShownRecKeysRef.current = new Set(
-      ordered.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
-    );
-    return ordered;
+    return pool.slice(0, 16);
   }, [recommendedAlbums, discographyGaps, exploreBackfill, radarReleases, recRefreshEpoch]);
+
+  useEffect(() => {
+    lastShownRecKeysRef.current = new Set(
+      displayRecommended.slice(0, 6).map((item) => `${item.provider}:${item.id}`),
+    );
+  }, [displayRecommended]);
   const completedImports = useMemo(
     () => jobs.filter((j) => j.status === 'completed' && j.forensics_json).slice(0, 6),
     [jobs],
@@ -564,7 +557,7 @@ export function DeskPage({
     [homeSectionOrder, homeSectionHidden, adaptiveHomeOrder, currentHour],
   );
 
-  if (statsLoading && albumsLoading) {
+  if (albumsLoading) {
     return (
       <div className="space-y-8">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

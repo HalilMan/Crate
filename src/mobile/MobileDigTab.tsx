@@ -469,7 +469,6 @@ export function MobileDigTab({
   const setPeerSort = useMobileSearchStore((s) => s.setPeerSort);
   const peerResponse = useMobileSearchStore((s) => s.peerResponse);
   const setPeerResponse = useMobileSearchStore((s) => s.setPeerResponse);
-  const savedScrollTop = useMobileSearchStore((s) => s.scrollTop);
   const setSavedScrollTop = useMobileSearchStore((s) => s.setScrollTop);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
@@ -489,16 +488,32 @@ export function MobileDigTab({
   useEffect(() => {
     const mainEl = rootRef.current?.closest('main') ?? null;
     if (!mainEl) return;
-    if (!restoredScrollRef.current && savedScrollTop > 0) {
+    if (!restoredScrollRef.current) {
       restoredScrollRef.current = true;
-      requestAnimationFrame(() => {
-        mainEl.scrollTop = savedScrollTop;
-      });
+      const initialScrollTop = useMobileSearchStore.getState().scrollTop;
+      if (initialScrollTop > 0) {
+        requestAnimationFrame(() => {
+          mainEl.scrollTop = initialScrollTop;
+        });
+      }
     }
-    const onScroll = () => setSavedScrollTop(mainEl.scrollTop);
+    let latestScrollTop = mainEl.scrollTop;
+    let rafId: number | null = null;
+    const onScroll = () => {
+      latestScrollTop = mainEl.scrollTop;
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setSavedScrollTop(latestScrollTop);
+      });
+    };
     mainEl.addEventListener('scroll', onScroll, { passive: true });
-    return () => mainEl.removeEventListener('scroll', onScroll);
-  }, [savedScrollTop, setSavedScrollTop]);
+    return () => {
+      mainEl.removeEventListener('scroll', onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      setSavedScrollTop(latestScrollTop);
+    };
+  }, [setSavedScrollTop]);
 
   const effectiveMode = isOnline ? mode : 'catalog';
 
@@ -521,7 +536,7 @@ export function MobileDigTab({
   };
 
   const { data: localArtists = [] } = useQuery({
-    queryKey: ['library', 'artists', 'all'],
+    queryKey: ['library', 'artists', ''],
     queryFn: () => api.getArtists(),
     enabled: isOnline,
     staleTime: 1000 * 60 * 5,
@@ -601,7 +616,8 @@ export function MobileDigTab({
 
   const topActiveArtists = useMemo(
     () =>
-      [...localArtists]
+      localArtists
+        .filter((a) => !a.is_local_only && (a.track_count || 0) > 0)
         .sort((a, b) => (b.track_count || 0) - (a.track_count || 0))
         .slice(0, 6),
     [localArtists],
@@ -616,13 +632,19 @@ export function MobileDigTab({
     submitNonce,
   });
 
+  const peerSeqRef = useRef(0);
   const peerSearchMut = useMutation({
-    mutationFn: (q: string) => api.searchSoulseekDirect(q),
-    onSuccess: (res) => {
+    mutationFn: async (q: string) => {
+      const seq = ++peerSeqRef.current;
+      const res = await api.searchSoulseekDirect(q);
+      return { seq, res };
+    },
+    onSuccess: ({ seq, res }) => {
+      if (seq !== peerSeqRef.current) return;
       setPeerResponse(res);
     },
   });
-  const activePeerData = peerSearchMut.data ?? peerResponse;
+  const activePeerData = peerSearchMut.data?.res ?? peerResponse;
 
   const runSearchTerm = (term: string, targetMode: 'catalog' | 'peers' = effectiveMode) => {
     const trimmed = term.trim();
@@ -724,6 +746,7 @@ export function MobileDigTab({
   };
 
   const openUrlIntent = (intent: UrlIntentResolution) => {
+    recordRecentSearch(intent.title);
     if (intent.kind === 'artist') {
       onOpenCatalogArtist(intent.provider, intent.id, {
         name: intent.title,

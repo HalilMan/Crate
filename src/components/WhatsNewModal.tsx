@@ -4,11 +4,11 @@ import {
   type ChangelogHighlight,
   type ChangelogRelease,
 } from '../data/changelog';
-import { APP_VERSION } from '../state/updater';
+import { APP_VERSION, LAST_SEEN_VERSION_KEY } from '../state/updater';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { Badge, Button, Icon, IconButton, Modal, type BadgeTone } from '../ui';
 
-export const LAST_SEEN_VERSION_KEY = 'crate.last_seen_version';
+export { LAST_SEEN_VERSION_KEY };
 
 export function markChangelogSeen(version = APP_VERSION) {
   try {

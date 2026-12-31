@@ -160,7 +160,16 @@ async function ensureNotifyPermission(): Promise<boolean> {
   return false;
 }
 
-export async function notifyMobile(title: string, body: string): Promise<void> {
+import { useUiPrefsStore } from '../state/uiPrefs';
+
+export async function notifyMobile(
+  title: string,
+  body: string,
+  opts?: { isError?: boolean },
+): Promise<void> {
+  const level = useUiPrefsStore.getState().notificationLevel;
+  if (level === 'silent') return;
+  if (level === 'errors' && !opts?.isError) return;
   if (!(await ensureNotifyPermission())) return;
   try {
     notifSeq = (notifSeq + 1) % 900000;

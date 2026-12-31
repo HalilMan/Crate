@@ -83,7 +83,7 @@ export function PairingScreen({
   useEffect(() => {
     if (!liveScanOpen) return;
     let alive = true;
-    let rafId = 0;
+    let scanTimer: number | null = null;
     const canvas = document.createElement('canvas');
 
     const start = async () => {
@@ -115,8 +115,10 @@ export function PairingScreen({
             setCameraReady(true);
             const w = Math.min(720, v.videoWidth);
             const h = Math.round((v.videoHeight / v.videoWidth) * w);
-            canvas.width = w;
-            canvas.height = h;
+            if (canvas.width !== w || canvas.height !== h) {
+              canvas.width = w;
+              canvas.height = h;
+            }
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
               ctx.drawImage(v, 0, 0, w, h);
@@ -134,9 +136,9 @@ export function PairingScreen({
               }
             }
           }
-          rafId = window.requestAnimationFrame(tick);
+          scanTimer = window.setTimeout(tick, 200);
         };
-        rafId = window.requestAnimationFrame(tick);
+        scanTimer = window.setTimeout(tick, 200);
       } catch {
         setScanError('Camera permission denied or unavailable, use Photo Scan or paste below.');
       }
@@ -146,7 +148,10 @@ export function PairingScreen({
 
     return () => {
       alive = false;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (scanTimer !== null) window.clearTimeout(scanTimer);
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
       if (streamRef.current) {
         for (const t of streamRef.current.getTracks()) t.stop();
         streamRef.current = null;

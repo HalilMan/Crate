@@ -78,6 +78,9 @@ export function BatchTagEditModal({
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['audit'] });
+      qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['missing'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
       pushToast({
         title: `Updated tags on ${res.updated_count} ${res.updated_count === 1 ? 'track' : 'tracks'}`,
         subtitle:

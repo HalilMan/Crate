@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type {
@@ -361,32 +361,48 @@ export function ArtistDetailPage({
   const canFollow = Boolean(effectiveLocalId || catalogQuery.data?.artist);
   const followPending = patchLocalMut.isPending || followCatalogMut.isPending;
 
+  const grabbingAlbumIdRef = useRef<string | null>(null);
   const grabAlbumMissing = async (alb: CatalogAlbumResult) => {
-    const albKey = albumOptimisticKey({
-      catalogAlbumId: alb.id,
-      artist: alb.artist_name,
-      album: alb.title,
-    });
-    const detail = await api.getCatalogAlbum(alb.provider, alb.id, alb.local_album_id);
-    const missing = detail.tracks.filter((t) => !t.local_track_id);
-    if (missing.length === 0) return;
-    enqueueMut.mutate({
-      items: missing.map((t) => ({
-        target_artist: t.artist_name,
-        target_album: detail.album.title,
-        target_track: t.title,
-        target_track_number: t.track_number,
-        target_disc_number: t.disc_number,
-        target_duration_ms: t.duration_ms,
-        target_isrc: t.isrc,
-        catalog_album_id: detail.album.id,
-        catalog_track_id: t.id,
-        cover_url: detail.album.cover_url,
-      })),
-      albumKey: albKey,
-      toastTitle: `Hunting ${missing.length}-track pack`,
-      toastSubtitle: `${detail.album.artist_name} · ${detail.album.title}`,
-    });
+    const lockKey = `${alb.provider}:${alb.id}`;
+    if (grabbingAlbumIdRef.current === lockKey) return;
+    grabbingAlbumIdRef.current = lockKey;
+    try {
+      const albKey = albumOptimisticKey({
+        catalogAlbumId: alb.id,
+        artist: alb.artist_name,
+        album: alb.title,
+      });
+      const detail = await api.getCatalogAlbum(alb.provider, alb.id, alb.local_album_id);
+      const missing = detail.tracks.filter((t) => !t.local_track_id);
+      if (missing.length === 0) return;
+      enqueueMut.mutate({
+        items: missing.map((t) => ({
+          target_artist: t.artist_name,
+          target_album: detail.album.title,
+          target_track: t.title,
+          target_track_number: t.track_number,
+          target_disc_number: t.disc_number,
+          target_duration_ms: t.duration_ms,
+          target_isrc: t.isrc,
+          catalog_album_id: detail.album.id,
+          catalog_track_id: t.id,
+          cover_url: detail.album.cover_url,
+        })),
+        albumKey: albKey,
+        toastTitle: `Hunting ${missing.length}-track pack`,
+        toastSubtitle: `${detail.album.artist_name} · ${detail.album.title}`,
+      });
+    } catch (err) {
+      useDownloadsUiStore.getState().pushToast({
+        title: 'Could not load album tracks',
+        subtitle: (err as Error).message,
+        tone: 'error',
+      });
+    } finally {
+      if (grabbingAlbumIdRef.current === lockKey) {
+        grabbingAlbumIdRef.current = null;
+      }
+    }
   };
 
   // Merge local + catalog releases into ONE deduplicated list (zero duplicates!)
@@ -676,11 +692,12 @@ export function ArtistDetailPage({
     allowLocalFallback: true,
   });
   const ambientRgb = useAmbientArtworkColor(headerArtPrimary ?? headerArtFallback);
+  const artistDetailSettled = !localDirectQuery.isLoading && !catalogQuery.isLoading;
   const artistBanner = useLiveMedia({
     kind: 'artist',
     localArtistId: effectiveLocalId,
     artist: artistName,
-    enabled: Boolean(artistName && artistName !== 'Artist'),
+    enabled: artistDetailSettled && Boolean(artistName && artistName !== 'Artist'),
   });
   const [bannerFailed, setBannerFailed] = useState(false);
 

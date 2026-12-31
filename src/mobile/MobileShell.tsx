@@ -1,5 +1,7 @@
 import {
   Component,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,26 +13,25 @@ import {
   type ReactNode,
 } from 'react';
 import { App as CapApp } from '@capacitor/app';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { api } from '../api/client';
 import { useBackendWebSocket } from '../api/ws';
 import type { DownloadJob } from '../api/types';
-import { useCandidatePickerStore } from '../components/CandidatePickerModal';
+import { useCandidatePickerStore } from '../state/candidatePicker';
 import {
   MiniPlayerBar,
   useHasActivePlayer,
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
-import { QuickTourOverlay } from '../components/QuickTourOverlay';
 import { ToastHost } from '../components/ToastHost';
 import { UpdateToastBanner } from '../components/UpdateToastBanner';
-import { LAST_SEEN_VERSION_KEY, WhatsNewModal } from '../components/WhatsNewModal';
 import { isNativeMobile, useConnectionStore } from '../state/connection';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useDownloadsUiStore, useLiveDownloadJobs } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { APP_VERSION, useUpdaterStore } from '../state/updater';
+import { APP_VERSION, LAST_SEEN_VERSION_KEY, useUpdaterStore } from '../state/updater';
 import { Button, EmptyState, Icon, IconButton } from '../ui';
 import {
   MobileAlbumView,
@@ -53,8 +54,19 @@ import {
 import { MobileShelfTab, type MobileShelfSub } from './MobileShelfTab';
 import { MobileStudioTab, type MobileStudioSub } from './MobileStudioTab';
 import { MobileNewDropsSheet } from './MobileNewDropsSheet';
-import { StatsPage } from '../pages/StatsPage';
-import { PairingScreen } from './PairingScreen';
+
+const StatsPage = lazy(() =>
+  import('../pages/StatsPage').then((m) => ({ default: m.StatsPage })),
+);
+const PairingScreen = lazy(() =>
+  import('./PairingScreen').then((m) => ({ default: m.PairingScreen })),
+);
+const WhatsNewModal = lazy(() =>
+  import('../components/WhatsNewModal').then((m) => ({ default: m.WhatsNewModal })),
+);
+const QuickTourOverlay = lazy(() =>
+  import('../components/QuickTourOverlay').then((m) => ({ default: m.QuickTourOverlay })),
+);
 
 const RADAR_INBOX_SEEN_KEY = 'crate.radar.inbox.seen.v1';
 
@@ -192,6 +204,7 @@ function viewHeaderTitle(view: MobileView): string {
 }
 
 export function MobileShell() {
+  const qc = useQueryClient();
   const {
     hydrated,
     serverBaseUrl,
@@ -200,8 +213,24 @@ export function MobileShell() {
     authError,
     hydrate: hydrateConn,
     checkHealth,
-  } = useConnectionStore();
-  const { hydrate: hydrateOffline, items: offlineItems, flushToPc } = useOfflineQueueStore();
+  } = useConnectionStore(
+    useShallow((s) => ({
+      hydrated: s.hydrated,
+      serverBaseUrl: s.serverBaseUrl,
+      authToken: s.authToken,
+      pcStatus: s.pcStatus,
+      authError: s.authError,
+      hydrate: s.hydrate,
+      checkHealth: s.checkHealth,
+    })),
+  );
+  const { hydrate: hydrateOffline, items: offlineItems, flushToPc } = useOfflineQueueStore(
+    useShallow((s) => ({
+      hydrate: s.hydrate,
+      items: s.items,
+      flushToPc: s.flushToPc,
+    })),
+  );
   const pushToast = useDownloadsUiStore((s) => s.pushToast);
   const hasMiniPlayer = useHasActivePlayer();
 
@@ -236,6 +265,8 @@ export function MobileShell() {
   const [headerAction, setHeaderAction] = useState<MobileHeaderActionConfig | null>(null);
   const autoCheckUpdates = useUiPrefsStore((s) => s.autoCheckUpdates);
   const openWhatsNew = useUiPrefsStore((s) => s.openWhatsNew);
+  const whatsNewOpen = useUiPrefsStore((s) => s.whatsNewOpen);
+  const tourOpen = useUiPrefsStore((s) => s.tourOpen);
   const settingsOpen = useUiPrefsStore((s) => s.settingsOpen);
   const closeSettings = useUiPrefsStore((s) => s.closeSettings);
   const checkAndroid = useUpdaterStore((s) => s.checkAndroid);
@@ -298,6 +329,7 @@ export function MobileShell() {
       if (ok && useOfflineQueueStore.getState().items.length > 0) {
         const res = await flushToPc();
         if (res.synced > 0) {
+          void qc.invalidateQueries({ queryKey: ['downloads'] });
           pushToast({
             title: `Synced ${res.synced} queued track${res.synced === 1 ? '' : 's'}`,
             subtitle: 'Sent to PC Soulseek queue',
@@ -317,20 +349,26 @@ export function MobileShell() {
       void runCheck();
     }, 12000);
 
+    let cancelled = false;
     let listenerHandle: { remove: () => Promise<void> } | null = null;
     if (isNativeMobile()) {
       void CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) void runCheck();
       }).then((h) => {
-        listenerHandle = h;
+        if (cancelled) {
+          void h.remove();
+        } else {
+          listenerHandle = h;
+        }
       });
     }
 
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       void listenerHandle?.remove();
     };
-  }, [hydrated, serverBaseUrl, checkHealth, flushToPc, pushToast]);
+  }, [hydrated, serverBaseUrl, checkHealth, flushToPc, pushToast, qc]);
 
   useBackendWebSocket({ enabled: hydrated && isPaired && isOnline });
 
@@ -612,20 +650,50 @@ export function MobileShell() {
     [pushView, isOnline],
   );
 
+  const backModalStateRef = useRef({
+    dropsSheetOpen,
+    activePickerJob,
+    closeAnyPicker,
+    certTarget,
+    playerSheetOpen,
+  });
+  backModalStateRef.current = {
+    dropsSheetOpen,
+    activePickerJob,
+    closeAnyPicker,
+    certTarget,
+    playerSheetOpen,
+  };
+
   // Android Hardware Back Gesture
   useEffect(() => {
     if (!isNativeMobile()) return;
+    let cancelled = false;
     let handle: { remove: () => Promise<void> } | null = null;
     void CapApp.addListener('backButton', () => {
-      if (activePickerJob) {
-        closeAnyPicker();
+      const ui = useUiPrefsStore.getState();
+      if (ui.whatsNewOpen) {
+        ui.closeWhatsNew();
         return;
       }
-      if (certTarget) {
+      if (ui.tourOpen) {
+        ui.closeTour();
+        return;
+      }
+      const modals = backModalStateRef.current;
+      if (modals.dropsSheetOpen) {
+        setDropsSheetOpen(false);
+        return;
+      }
+      if (modals.activePickerJob) {
+        modals.closeAnyPicker();
+        return;
+      }
+      if (modals.certTarget) {
         setCertTarget(null);
         return;
       }
-      if (playerSheetOpen) {
+      if (modals.playerSheetOpen) {
         setPlayerSheetOpen(false);
         return;
       }
@@ -640,26 +708,39 @@ export function MobileShell() {
       }
       void CapApp.exitApp();
     }).then((h) => {
-      handle = h;
+      if (cancelled) {
+        void h.remove();
+      } else {
+        handle = h;
+      }
     });
     return () => {
+      cancelled = true;
       void handle?.remove();
     };
-  }, [activePickerJob, closeAnyPicker, certTarget, playerSheetOpen, goBack, switchRootTab]);
+  }, [goBack, switchRootTab]);
 
   if (!hydrated) {
     return <div className="h-[100dvh] w-full bg-[var(--pd-surface-0)]" />;
   }
 
   if (isNativeMobile() && (!serverBaseUrl || !authToken)) {
-    return <PairingScreen />;
+    return (
+      <Suspense fallback={<div className="h-[100dvh] w-full bg-[var(--pd-surface-0)]" />}>
+        <PairingScreen />
+      </Suspense>
+    );
   }
 
   if (!isNativeMobile() && (!serverBaseUrl || authError) && authToken === null) {
     const host = window.location.hostname.toLowerCase();
     const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '';
     if (!isLocal) {
-      return <PairingScreen />;
+      return (
+        <Suspense fallback={<div className="h-[100dvh] w-full bg-[var(--pd-surface-0)]" />}>
+          <PairingScreen />
+        </Suspense>
+      );
     }
   }
 
@@ -850,10 +931,6 @@ export function MobileShell() {
       {/* Locked Single Scroll Container with Dynamic Mini Player Clearance */}
       <main
         ref={mainScrollRef}
-        onScroll={(e) => {
-          const next = e.currentTarget.scrollTop > 12;
-          setScrolled((prev) => (prev === next ? prev : next));
-        }}
         style={{
           paddingLeft: 'var(--p1a-gutter)',
           paddingRight: 'var(--p1a-gutter)',
@@ -993,19 +1070,21 @@ export function MobileShell() {
               />
             )}
             {currentView.tab === 'stats' && (
-              <StatsPage
-                isMobile
-                onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
-                onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
-                onOpenLibraryDecade={(decade) => {
-                  saveCurrentScroll();
-                  const nextView: MobileView = { tab: 'shelf', sub: 'albums', decade };
-                  scheduleScrollRestore('shelf', nextView, 1, true);
-                  setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
-                  setActiveTab('shelf');
-                }}
-                onOpenMastering={() => switchRootTab('studio', 'lab')}
-              />
+              <Suspense fallback={null}>
+                <StatsPage
+                  isMobile
+                  onOpenLocalArtist={(id, seed) => pushView({ tab: 'artist_local', id, seed })}
+                  onOpenLocalAlbum={(id, seed) => pushView({ tab: 'album_local', id, seed })}
+                  onOpenLibraryDecade={(decade) => {
+                    saveCurrentScroll();
+                    const nextView: MobileView = { tab: 'shelf', sub: 'albums', decade };
+                    scheduleScrollRestore('shelf', nextView, 1, true);
+                    setTabStacks((prev) => ({ ...prev, shelf: [nextView] }));
+                    setActiveTab('shelf');
+                  }}
+                  onOpenMastering={() => switchRootTab('studio', 'lab')}
+                />
+              </Suspense>
             )}
             {currentView.tab === 'deck' && (
               <MobileDeckTab
@@ -1213,8 +1292,16 @@ export function MobileShell() {
       />
       <MobilePickSourceSheet job={activePickerJob} onClose={closeAnyPicker} />
       <MobileCertSheet cert={certTarget} onClose={() => setCertTarget(null)} />
-      <WhatsNewModal />
-      <QuickTourOverlay />
+      {whatsNewOpen && (
+        <Suspense fallback={null}>
+          <WhatsNewModal />
+        </Suspense>
+      )}
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <QuickTourOverlay />
+        </Suspense>
+      )}
       <UpdateToastBanner
         mobile
         onViewUpdate={() => {

@@ -15,7 +15,13 @@ import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { findEditionSiblings } from '../lib/editionStacking';
 import { useLiveMedia } from '../lib/liveMedia';
-import { isNativeMobile, mediaUrl } from '../state/connection';
+import {
+  albumArtworkUrl,
+  bumpAlbumCoverVersion,
+  isNativeMobile,
+  mediaUrl,
+  useCoverVersion,
+} from '../state/connection';
 import {
   albumOptimisticKey,
   findJobForTrack,
@@ -113,7 +119,6 @@ export function AlbumDetailPage({
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [fixMatchOpen, setFixMatchOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [coverBust, setCoverBust] = useState(0);
   const [fallbackCatalog, setFallbackCatalog] = useState<{ provider: string; id: string } | null>(null);
   useEffect(() => {
     setFallbackCatalog(null);
@@ -250,7 +255,9 @@ export function AlbumDetailPage({
   const fixCoverMut = useMutation({
     mutationFn: () => api.fixAlbumCover(effectiveLocalAlbumId!),
     onSuccess: () => {
-      setCoverBust((v) => v + 1);
+      if (effectiveLocalAlbumId != null) {
+        bumpAlbumCoverVersion(effectiveLocalAlbumId);
+      }
       qc.invalidateQueries({ queryKey: ['library'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
       pushToast({
@@ -279,23 +286,22 @@ export function AlbumDetailPage({
   );
   const localArtistId = localQuery.data?.album.artist_id ?? null;
   const localFolderPath = localQuery.data?.album.folder_path ?? null;
-  const localArtUrl = effectiveLocalAlbumId
-    ? mediaUrl(
-        `/api/v1/artwork/album/${effectiveLocalAlbumId}${coverBust ? `?v=${coverBust}` : ''}`,
-      )
-    : null;
+  const coverVersion = useCoverVersion(effectiveLocalAlbumId);
+  void coverVersion;
+  const localArtUrl = effectiveLocalAlbumId ? albumArtworkUrl(effectiveLocalAlbumId) : null;
   const catalogCoverUrl =
     catAlbum?.cover_url ?? localQuery.data?.album.cover_url ?? seed?.coverUrl ?? null;
   const coverPrimary = effectiveLocalAlbumId ? localArtUrl : catalogCoverUrl;
   const coverFallback = effectiveLocalAlbumId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
   const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const albumDetailSettled = !localQuery.isLoading && !catalogQuery.isLoading;
   const albumLiveCover = useLiveMedia({
     kind: 'album',
     localAlbumId: effectiveLocalAlbumId,
     artist: artistName || null,
     album: title && title !== 'Album' ? title : null,
-    enabled: Boolean(artistName && title && title !== 'Album'),
+    enabled: albumDetailSettled && Boolean(artistName && title && title !== 'Album'),
   });
   const [liveCoverFailed, setLiveCoverFailed] = useState(false);
   useEffect(() => {

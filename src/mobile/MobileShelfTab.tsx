@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
@@ -21,7 +21,9 @@ import {
   type OfflineShelfSnapshot,
 } from '../state/offlineShelfCache';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { DuplicatesModal } from '../components/DuplicatesModal';
+const DuplicatesModal = lazy(() =>
+  import('../components/DuplicatesModal').then((m) => ({ default: m.DuplicatesModal })),
+);
 import { EditionPickerOverlay } from '../components/EditionPickerOverlay';
 import { VirtualizedLibrarySongs } from '../components/VirtualizedLibrarySongs';
 import {
@@ -201,7 +203,7 @@ export function MobileShelfTab({
     isFetching: artistsFetching,
     refetch: refetchArtists,
   } = useQuery({
-    queryKey: ['library', 'artists', 'all'],
+    queryKey: ['library', 'artists', ''],
     queryFn: () => api.getArtists(),
     enabled: isOnline && (sub === 'artists' || sub === 'albums'),
   });
@@ -313,14 +315,17 @@ export function MobileShelfTab({
     decadeFilter,
   ]);
 
-  const stackedAlbums = useMemo(
-    () => buildStackedAlbums(filteredAlbums, stackEditions),
-    [filteredAlbums, stackEditions],
-  );
-  const stackedGroupCount = useMemo(
-    () => buildStackedAlbums(effectiveAlbums, true).filter((e) => e.editions.length > 1).length,
-    [effectiveAlbums],
-  );
+  const { stackedAlbums, stackedGroupCount } = useMemo(() => {
+    const stacked = buildStackedAlbums(filteredAlbums, stackEditions);
+    const isUnfiltered = filteredAlbums.length === effectiveAlbums.length;
+    const countSource =
+      stackEditions && isUnfiltered ? stacked : buildStackedAlbums(effectiveAlbums, true);
+    let groupCount = 0;
+    for (const e of countSource) {
+      if (e.editions.length > 1) groupCount++;
+    }
+    return { stackedAlbums: stacked, stackedGroupCount: groupCount };
+  }, [filteredAlbums, effectiveAlbums, stackEditions]);
 
   const filteredArtists = useMemo(() => {
     const base = effectiveArtists.filter((a) => {
@@ -1409,10 +1414,14 @@ export function MobileShelfTab({
           onSelectEdition={(alb, seed) => onOpenLocalAlbum(alb.id, seed)}
         />
 
-        <DuplicatesModal
-          open={duplicatesModalOpen}
-          onClose={() => setDuplicatesModalOpen(false)}
-        />
+        {duplicatesModalOpen && (
+          <Suspense fallback={null}>
+            <DuplicatesModal
+              open={duplicatesModalOpen}
+              onClose={() => setDuplicatesModalOpen(false)}
+            />
+          </Suspense>
+        )}
 
         {/* Hidden-at-rest right-edge touch scrubber (0px layout impact) */}
         <FastScrollRail

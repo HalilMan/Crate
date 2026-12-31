@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useRealtimeStore } from '../api/ws';
 import { HomeHeroCard } from '../components/HomeHeroCard';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import {
@@ -121,7 +122,6 @@ export function MobileDeskTab({
     try {
       const fresh = await api.getHomeRecommendations(true);
       qc.setQueryData(['catalog', 'recommendations'], fresh);
-      qc.invalidateQueries({ queryKey: ['catalog', 'recommendations'] });
       qc.invalidateQueries({ queryKey: ['catalog', 'explore'] });
     } catch {
       // ignore transient error
@@ -150,18 +150,13 @@ export function MobileDeskTab({
   });
 
   const enqueueMut = useEnqueueDownloads();
-
-  const { refetch: refetchStats } = useQuery({
-    queryKey: ['library', 'stats'],
-    queryFn: api.getLibraryStats,
-    enabled: isOnline,
-  });
+  const wsConnected = useRealtimeStore((s) => s.connected);
 
   const { data: slskd, refetch: refetchSlskd } = useQuery({
     queryKey: ['slskd'],
     queryFn: api.getSlskdStatus,
     enabled: isOnline,
-    refetchInterval: isOnline ? 8000 : false,
+    refetchInterval: isOnline ? (wsConnected ? 30_000 : 8000) : false,
   });
 
   const { data: recentAlbums = [], refetch: refetchRecent } = useQuery({
@@ -237,7 +232,6 @@ export function MobileDeskTab({
     const onlineNow = await checkHealth();
     if (onlineNow) {
       await Promise.allSettled([
-        refetchStats(),
         refetchSlskd(),
         refetchRecent(),
         refetchMissing(),

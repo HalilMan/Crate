@@ -1,6 +1,37 @@
 import { useEffect, useState } from 'react';
 
+const COLOR_CACHE_MAX = 200;
 const colorCache = new Map<string, string>();
+
+function cacheGetColor(key: string): string | undefined {
+  const hit = colorCache.get(key);
+  if (hit !== undefined) {
+    // Refresh recency for LRU eviction
+    colorCache.delete(key);
+    colorCache.set(key, hit);
+  }
+  return hit;
+}
+
+function cacheSetColor(key: string, value: string): void {
+  if (colorCache.has(key)) {
+    colorCache.delete(key);
+  } else if (colorCache.size >= COLOR_CACHE_MAX) {
+    const oldestKey = colorCache.keys().next().value;
+    if (oldestKey !== undefined) colorCache.delete(oldestKey);
+  }
+  colorCache.set(key, value);
+}
+
+/** Evict cached ambient colors for a given local album ID after cover replacement. */
+export function invalidateArtworkColorForAlbum(albumId: number): void {
+  const marker = `/artwork/album/${albumId}`;
+  for (const key of colorCache.keys()) {
+    if (key.includes(marker)) {
+      colorCache.delete(key);
+    }
+  }
+}
 
 /** Convert an `"r, g, b"` triplet from `useAmbientArtworkColor` to `#RRGGBB`. */
 export function rgbTripletToHex(rgb: string | null): string | null {
@@ -37,18 +68,19 @@ export function buildHighlightCardGradient(
  * Falls back safely to null when cross-origin or unsupported.
  */
 export function useAmbientArtworkColor(src?: string | null): string | null {
-  const [rgb, setRgb] = useState<string | null>(() => (src ? (colorCache.get(src) ?? null) : null));
+  const [rgb, setRgb] = useState<string | null>(() => (src ? (cacheGetColor(src) ?? null) : null));
 
   useEffect(() => {
     if (!src) {
       setRgb(null);
       return;
     }
-    const cached = colorCache.get(src);
+    const cached = cacheGetColor(src);
     if (cached) {
       setRgb(cached);
       return;
     }
+    setRgb(null);
 
     let cancelled = false;
     const img = new Image();
@@ -108,7 +140,7 @@ export function useAmbientArtworkColor(src?: string | null): string | null {
           Math.max(44, Math.min(212, avgG)),
         )}, ${Math.round(Math.max(40, Math.min(205, avgB)))}`;
 
-        colorCache.set(src, out);
+        cacheSetColor(src, out);
         if (!cancelled) setRgb(out);
       } catch {
         // Cross-origin image tainted canvas; silently keep fallback
@@ -122,6 +154,8 @@ export function useAmbientArtworkColor(src?: string | null): string | null {
     img.src = src;
     return () => {
       cancelled = true;
+      img.onload = null;
+      img.onerror = null;
     };
   }, [src]);
 

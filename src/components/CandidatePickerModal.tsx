@@ -1,21 +1,9 @@
 import { useMemo, useState } from 'react';
-import { create } from 'zustand';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { DownloadJob, SoulseekCandidate } from '../api/types';
+import { useCandidatePickerStore } from '../state/candidatePicker';
 import { Badge, Button, Card, EmptyState, Modal, SearchInput } from '../ui';
-
-interface PickerState {
-  job: DownloadJob | null;
-  openPicker: (job: DownloadJob) => void;
-  closePicker: () => void;
-}
-
-export const useCandidatePickerStore = create<PickerState>((set) => ({
-  job: null,
-  openPicker: (job) => set({ job }),
-  closePicker: () => set({ job: null }),
-}));
 
 function fmtBytes(n: number): string {
   if (!n || n <= 0) return '—';

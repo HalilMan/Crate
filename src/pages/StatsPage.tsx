@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Group } from '@visx/group';
 import { ParentSize } from '@visx/responsive';
@@ -13,7 +13,9 @@ import type {
   StatsExportFormat,
   StatsRange,
 } from '../api/types';
-import { CrateWrappedModal } from '../components/CrateWrappedModal';
+const CrateWrappedModal = lazy(() =>
+  import('../components/CrateWrappedModal').then((m) => ({ default: m.CrateWrappedModal })),
+);
 import { GenreAliasModal } from '../components/GenreAliasModal';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { resolveArtistPortrait } from '../lib/releaseNormalize';
@@ -1733,12 +1735,16 @@ export function StatsPage({
             </Card>
           </div>
 
-          <CrateWrappedModal
-            open={wrappedOpen}
-            onClose={() => setWrappedOpen(false)}
-            stats={stats}
-            range={range}
-          />
+          {wrappedOpen && (
+            <Suspense fallback={null}>
+              <CrateWrappedModal
+                open={wrappedOpen}
+                onClose={() => setWrappedOpen(false)}
+                stats={stats}
+                range={range}
+              />
+            </Suspense>
+          )}
         </>
       )}
 

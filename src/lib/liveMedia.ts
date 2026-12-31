@@ -2,8 +2,48 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { LiveMediaKind, LiveMediaSource } from '../api/types';
-import { mediaUrl, useConnectionStore } from '../state/connection';
+import { isNativeMobile, mediaUrl, useConnectionStore } from '../state/connection';
 import { useUiPrefsStore } from '../state/uiPrefs';
+
+interface NetworkInformationLike {
+  type?: string;
+  addEventListener?: (type: 'change', listener: () => void) => void;
+  removeEventListener?: (type: 'change', listener: () => void) => void;
+}
+
+function getNetworkConnection(): NetworkInformationLike | null {
+  if (typeof navigator === 'undefined') return null;
+  const nav = navigator as Navigator & {
+    connection?: NetworkInformationLike;
+    mozConnection?: NetworkInformationLike;
+    webkitConnection?: NetworkInformationLike;
+  };
+  return nav.connection ?? nav.mozConnection ?? nav.webkitConnection ?? null;
+}
+
+function isOnUnmeteredNetwork(): boolean {
+  const conn = getNetworkConnection();
+  const netType = conn?.type?.toLowerCase();
+  if (!netType || netType === 'unknown') return true;
+  return netType === 'wifi' || netType === 'ethernet';
+}
+
+function useIsUnmeteredNetwork(): boolean {
+  const [unmetered, setUnmetered] = useState<boolean>(() => isOnUnmeteredNetwork());
+
+  useEffect(() => {
+    const conn = getNetworkConnection();
+    if (!conn?.addEventListener) return;
+    const onChange = () => setUnmetered(isOnUnmeteredNetwork());
+    onChange();
+    conn.addEventListener('change', onChange);
+    return () => {
+      conn.removeEventListener?.('change', onChange);
+    };
+  }, []);
+
+  return unmetered;
+}
 
 export function useEffectiveReduceMotion(): boolean {
   const prefReduceMotion = useUiPrefsStore((s) => s.reduceMotion);
@@ -45,10 +85,18 @@ export function useLiveMedia(input: UseLiveMediaInput): LiveMediaResult {
   const reduceMotion = useEffectiveReduceMotion();
   const liveCoversInPlayer = useUiPrefsStore((s) => s.liveCoversInPlayer);
   const animatedArtistBanners = useUiPrefsStore((s) => s.animatedArtistBanners);
+  const mobileLiveCoversPolicy = useUiPrefsStore((s) => s.mobileLiveCoversPolicy);
   const pcOnline = useConnectionStore((s) => s.pcStatus === 'online');
+  const unmetered = useIsUnmeteredNetwork();
+
+  const nativeMobile = isNativeMobile();
+  const mobilePolicyAllows =
+    !nativeMobile ||
+    mobileLiveCoversPolicy === 'always' ||
+    (mobileLiveCoversPolicy === 'wifi' && unmetered);
 
   const masterEnabled =
-    input.kind === 'album' ? liveCoversInPlayer : animatedArtistBanners;
+    (input.kind === 'album' ? liveCoversInPlayer : animatedArtistBanners) && mobilePolicyAllows;
   const hasIdentity = Boolean(
     input.localAlbumId ||
       input.localArtistId ||

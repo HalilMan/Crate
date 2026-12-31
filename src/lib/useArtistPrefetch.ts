@@ -146,8 +146,10 @@ export function useArtistPrefetch() {
       }
 
       if (provider && catalogId) {
+        const normProvider = provider.toLowerCase();
+        const normId = catalogId.toLowerCase();
         void qc.prefetchQuery({
-          queryKey: ['catalog', 'album', provider, catalogId, localAlbumId],
+          queryKey: ['catalog', 'album', normProvider, normId, localAlbumId],
           queryFn: () => api.getCatalogAlbum(provider, catalogId, localAlbumId),
           staleTime: CATALOG_ALBUM_STALE_MS,
         });

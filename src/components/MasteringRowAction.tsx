@@ -4,7 +4,7 @@ import type { DownloadJob } from '../api/types';
 import { formatSpeed, useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { Badge, Icon, IconButton } from '../ui';
-import { useCandidatePickerStore } from './CandidatePickerModal';
+import { useCandidatePickerStore } from '../state/candidatePicker';
 
 const COMPACT_ROW_BTN_CLASS =
   'pd-press pd-btn-secondary inline-flex h-[28px] shrink-0 cursor-pointer items-center gap-1.5 px-2.5 text-[12px] font-medium text-[var(--pd-ink-1)] whitespace-nowrap transition-[background-color,filter,transform] disabled:cursor-not-allowed disabled:opacity-45';

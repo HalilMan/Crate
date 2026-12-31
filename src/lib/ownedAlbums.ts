@@ -27,8 +27,8 @@ export interface OwnedAlbumLookupItem {
  */
 export function useOwnedAlbumMatcher(enabled = true) {
   const { data: albums = [] } = useQuery({
-    queryKey: ['library', 'albums', 'owned-lookup'],
-    queryFn: () => api.getAlbums(),
+    queryKey: ['library', 'albums', 'recent'],
+    queryFn: () => api.getAlbums({ sort: 'recent' }),
     enabled,
     staleTime: 60 * 1000,
     gcTime: 10 * 60 * 1000,
