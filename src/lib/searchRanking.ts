@@ -309,6 +309,12 @@ function scoreTextMatch(
     return { tier: 5, score: 1.0 };
   }
 
+  // Guardrail: a shorter candidate that is merely a prefix of the query ("ye" for "yeat")
+  // is a reverse-prefix match and never qualifies as a lexical match.
+  if (targetNorm.length < queryNorm.length && queryNorm.startsWith(targetNorm)) {
+    return { tier: 0, score: 0 };
+  }
+
   if (targetNorm.startsWith(queryNorm)) {
     const nextChar = targetNorm.charAt(queryNorm.length);
     const wordBoundary = nextChar === ' ' || nextChar === '';
@@ -831,7 +837,17 @@ export function rankAllSearchResults(input: {
       return s;
     };
 
-    const sortedPool = [...pool].sort((a, b) => scoreCrossEntity(b) - scoreCrossEntity(a));
+    const isCleanExact = (c: TopResultCandidate): boolean =>
+      c.matchTier === 5 &&
+      !(c.kind !== 'artist' && (c.isDerivative || (c.kind === 'track' && c.isClone)));
+    // Strict lexical tier dominance: a clean exact full-string match always beats non-exact
+    // candidates regardless of ownership or listening affinity.
+    const sortedPool = [...pool].sort((a, b) => {
+      const ae = isCleanExact(a);
+      const be = isCleanExact(b);
+      if (ae !== be) return ae ? -1 : 1;
+      return scoreCrossEntity(b) - scoreCrossEntity(a);
+    });
     topResult = sortedPool[0] ?? null;
   }
 

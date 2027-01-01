@@ -124,15 +124,6 @@ export function HomeHeroCard({
     ? '1px solid rgba(20, 20, 22, 0.10)'
     : '1px solid rgba(255, 255, 255, 0.14)';
 
-  const vaultRimStyle =
-    card.template === 'vault_spotlight'
-      ? {
-          boxShadow: isLight
-            ? 'inset 0 0 0 1px rgba(20, 20, 22, 0.16), 0 10px 26px rgba(20, 20, 22, 0.08)'
-            : 'inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 12px 28px rgba(0, 0, 0, 0.36)',
-        }
-      : undefined;
-
   return (
     <div
       role="button"
@@ -149,10 +140,9 @@ export function HomeHeroCard({
       style={{
         borderRadius: 'var(--r-lg)',
         background: bgMesh,
-        ...vaultRimStyle,
       }}
       className={`pd-highlight-card pd-press group relative flex cursor-pointer flex-col overflow-hidden p-4 text-left transition-[transform,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] ${
-        isMobile ? '' : 'hover:-translate-y-0.5 hover:shadow-xl'
+        isMobile ? '' : 'hover:-translate-y-0.5'
       } ${sizeClasses} ${useLightInk ? 'text-[var(--pd-ink-1)]' : 'text-white'}`}
     >
       {/* Layer 1: Cover-extracted ambient background (blurred mesh OR full-bleed New Drop art) */}

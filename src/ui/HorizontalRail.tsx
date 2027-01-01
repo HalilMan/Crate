@@ -5,7 +5,7 @@ export interface HorizontalRailProps {
   children: ReactNode;
   itemCount: number;
   /**
-   * Adds invisible vertical + horizontal shadow-bleed breathing room (`py-4 -my-4 px-2 -mx-2`)
+   * Adds invisible vertical + horizontal shadow-bleed breathing room (`py-5 -my-5 px-4 -mx-4`)
    * so hovered cards with lift transforms and full box-shadows expand freely with zero clipping.
    */
   bleedShadow?: boolean;
@@ -109,7 +109,7 @@ export function HorizontalRail({
         data-fade-right={canScrollRight ? 'true' : 'false'}
         style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
         className={`pd-scrollbar-none flex overflow-x-auto ${gapClassName} ${
-          bleedShadow ? '-mx-2 -my-4 px-2 py-4' : 'pb-1'
+          bleedShadow ? '-mx-4 -my-5 px-4 py-5' : 'pb-1'
         } ${className}`}
       >
         {children}

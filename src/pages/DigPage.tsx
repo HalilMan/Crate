@@ -14,6 +14,7 @@ import {
 } from '../lib/releaseNormalize';
 import {
   rankAllSearchResults,
+  normalizeSearchText,
   shouldSwapTopResult,
   type TopResultCandidate,
 } from '../lib/searchRanking';
@@ -280,6 +281,7 @@ export function DigPage({
   const setSavedScrollTop = useDesktopSearchStore((s) => s.setScrollTop);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
+  const stableQueryKeyRef = useRef('');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef(false);
 
@@ -698,12 +700,15 @@ export function DigPage({
   // CLS / Top Result stabilization: keep current Top Result if user hovers/interacts or new chunk isn't strictly better
   useEffect(() => {
     const incoming = rankedCatalog?.topResult ?? null;
+    const queryKey = normalizeSearchText(input);
+    const queryChanged = stableQueryKeyRef.current !== queryKey;
+    stableQueryKeyRef.current = queryKey;
     if (!incoming || input.trim().length < 2) {
       setStableTopResult(null);
       return;
     }
     setStableTopResult((prev) => {
-      if (!prev) return incoming;
+      if (!prev || queryChanged) return incoming;
       if (shouldSwapTopResult(prev, incoming, topResultInteracting)) return incoming;
       return prev;
     });
@@ -766,7 +771,9 @@ export function DigPage({
     return null;
   }, [catalogData]);
 
-  const activeTopResult = urlIntentTopResult ?? stableTopResult ?? rankedCatalog?.topResult ?? null;
+  const sameQueryStable =
+    stableQueryKeyRef.current === normalizeSearchText(input) ? stableTopResult : null;
+  const activeTopResult = urlIntentTopResult ?? sameQueryStable ?? rankedCatalog?.topResult ?? null;
   const pastedLinkPlatform = useMemo(
     () => (sourceMode === 'catalog' ? detectSearchLinkPlatform(input) : null),
     [input, sourceMode],
@@ -1570,11 +1577,20 @@ export function DigPage({
                 const isAlbum = top.kind === 'album';
                 const isTrack = top.kind === 'track';
                 const title = isArtist ? top.item.name : top.item.title;
-                const subtitle = isArtist
+                const topScrimRgb = isLightTheme ? '244,242,237' : '12,12,16';
+                const topInLibrary = isArtist
+                  ? Boolean(top.item.in_library || top.item.local_artist_id)
+                  : isAlbum
+                    ? Boolean(top.item.local_album_id || top.item.owned_tracks > 0)
+                    : Boolean(top.item.local_track_id);
+                const topEyebrow = isArtist
                   ? 'Artist'
                   : isAlbum
-                    ? `Album · ${top.item.artist_name}`
-                    : `Song · ${top.item.artist_name}`;
+                    ? (() => {
+                        const rt = (top.item.release_type ?? 'album').toLowerCase();
+                        return rt === 'ep' ? 'EP' : rt === 'single' ? 'Single' : 'Album';
+                      })()
+                    : 'Song';
                 const isTrackPlaying =
                   isTrack &&
                   isPlayerPlaying &&
@@ -1646,35 +1662,128 @@ export function DigPage({
                           borderRadius: 'var(--r-lg)',
                           background: topGradient,
                         }}
-                        className="group/top relative flex h-full flex-1 cursor-pointer flex-row items-center gap-4 p-4 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] lg:flex-col lg:items-start lg:justify-between lg:p-5"
+                        data-top-variant={isArtist ? 'artist' : isAlbum ? 'album' : 'track'}
+                        className="group/top relative flex min-h-[176px] flex-1 basis-0 cursor-pointer flex-col justify-end gap-3 overflow-hidden p-5 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pd-accent)] lg:min-h-[200px]"
                       >
-                        <div className="flex min-w-0 flex-1 flex-row items-center gap-4 lg:w-full lg:flex-col lg:items-start">
-                          <div
-                            className={`relative h-16 w-16 shrink-0 overflow-hidden bg-[var(--pd-surface-3)] lg:h-24 lg:w-24 ${
-                              isArtist ? 'aspect-square rounded-full' : 'rounded-[8px]'
-                            }`}
-                          >
-                            <CoverImage
-                              src={topResultArtworkUrl}
-                              alt={title}
-                              radius={isArtist ? 'pill' : 'sm'}
-                              fallbackIconName={isArtist ? 'person' : isAlbum ? 'album' : 'music_note'}
-                              className="h-full w-full object-cover"
+                        {/* Variant 1: Artist editorial banner (full-bleed photo + directional scrim) */}
+                        {isArtist && (
+                          <>
+                            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
+                              <CoverImage
+                                src={topResultArtworkUrl}
+                                alt=""
+                                radius="none"
+                                ratio="none"
+                                fallbackIconName="person"
+                                className="h-full w-full object-cover object-[50%_22%] transition-transform duration-500 group-hover/top:scale-105"
+                              />
+                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[1]"
+                              style={{
+                                background: `linear-gradient(90deg, rgba(${topScrimRgb},0.96) 0%, rgba(${topScrimRgb},0.78) 40%, rgba(${topScrimRgb},0.14) 100%), linear-gradient(0deg, rgba(${topScrimRgb},0.86) 0%, rgba(${topScrimRgb},0) 58%)`,
+                              }}
                             />
-                          </div>
-                          <div className="min-w-0 flex-1 lg:w-full">
-                            <p className="pd-display-sm truncate text-[22px] font-bold leading-tight text-[var(--pd-ink-1)]">
-                              <SearchHighlightText text={title} query={input} />
+                          </>
+                        )}
+                        {/* Variant 2: Album / EP / Single (atmospheric cover wash + distinct sleeve) */}
+                        {isAlbum && (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-0 opacity-70"
+                            >
+                              <CoverImage
+                                src={topResultArtworkUrl}
+                                alt=""
+                                radius="none"
+                                ratio="none"
+                                fallbackIconName="album"
+                                className="h-full w-full scale-125 object-cover blur-[28px] saturate-150"
+                              />
+                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[1]"
+                              style={{
+                                background: `linear-gradient(90deg, rgba(${topScrimRgb},0.94) 0%, rgba(${topScrimRgb},0.7) 52%, rgba(${topScrimRgb},0.3) 100%)`,
+                              }}
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute right-5 top-1/2 z-[2] h-[120px] w-[120px] -translate-y-1/2 overflow-hidden rounded-[8px] ring-1 ring-black/10 transition-transform duration-300 group-hover/top:scale-[1.03]"
+                              style={{ boxShadow: 'var(--pd-shadow-lg)' }}
+                            >
+                              <CoverImage
+                                src={topResultArtworkUrl}
+                                alt=""
+                                radius="sm"
+                                fallbackIconName="album"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          </>
+                        )}
+                        {/* Variant 3: Song / pasted link (cover-extracted ambient gradient + compact art) */}
+                        {isTrack && (
+                          <>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -right-10 -top-12 z-0 h-56 w-56 rounded-full blur-[44px]"
+                              style={{
+                                background: topResultAmbientRgb
+                                  ? `rgba(${topResultAmbientRgb}, ${isLightTheme ? 0.42 : 0.6})`
+                                  : 'color-mix(in oklch, var(--pd-accent) 40%, transparent)',
+                              }}
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[1]"
+                              style={{
+                                background: `linear-gradient(180deg, rgba(${topScrimRgb},0) 0%, rgba(${topScrimRgb},0.55) 100%)`,
+                              }}
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute right-5 top-5 z-[2] h-[72px] w-[72px] overflow-hidden rounded-[8px]"
+                              style={{ boxShadow: 'var(--pd-shadow-md)' }}
+                            >
+                              <CoverImage
+                                src={topResultArtworkUrl}
+                                alt=""
+                                radius="sm"
+                                fallbackIconName="music_note"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          </>
+                        )}
+                        <div
+                          className={`relative z-10 min-w-0 ${isAlbum ? 'max-w-[calc(100%-136px)]' : isTrack ? 'max-w-[calc(100%-96px)]' : 'max-w-full'}`}
+                        >
+                          <p className="pd-caption flex items-center gap-1.5 font-semibold uppercase tracking-wide text-[var(--pd-ink-2)]">
+                            <span>{topEyebrow}</span>
+                            {topInLibrary && (
+                              <span className="inline-flex items-center gap-1 normal-case tracking-normal text-[var(--pd-hires)]">
+                                <Icon name="check_circle" size={14} />
+                                In Library
+                              </span>
+                            )}
+                          </p>
+                          <p className="pd-display-sm mt-1 truncate text-[26px] font-bold leading-tight text-[var(--pd-ink-1)]">
+                            <SearchHighlightText text={title} query={input} />
+                          </p>
+                          {!isArtist && (
+                            <p className="pd-body-sm mt-0.5 truncate text-[var(--pd-ink-2)]">
+                              {top.item.artist_name}
                             </p>
-                            <p className="pd-body-sm mt-1 truncate text-[var(--pd-ink-2)]">
-                              {subtitle}
-                            </p>
-                          </div>
+                          )}
                         </div>
 
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="flex shrink-0 flex-wrap items-center gap-2 lg:w-full lg:pt-2"
+                          className="relative z-10 flex shrink-0 flex-wrap items-center gap-2"
                         >
                           {isTrack && (
                             <Button

@@ -13,6 +13,7 @@ import {
 } from '../lib/releaseNormalize';
 import {
   rankAllSearchResults,
+  normalizeSearchText,
   shouldSwapTopResult,
   type TopResultCandidate,
 } from '../lib/searchRanking';
@@ -474,6 +475,7 @@ export function MobileDigTab({
   const setSavedScrollTop = useMobileSearchStore((s) => s.setScrollTop);
   const [topResultInteracting, setTopResultInteracting] = useState(false);
   const [stableTopResult, setStableTopResult] = useState<TopResultCandidate | null>(null);
+  const stableQueryKeyRef = useRef('');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef(false);
   const [menuTarget, setMenuTarget] = useState<{
@@ -852,18 +854,23 @@ export function MobileDigTab({
 
   useEffect(() => {
     const incoming = rankedCatalog?.topResult ?? null;
+    const queryKey = normalizeSearchText(activeQueryTrimmed);
+    const queryChanged = stableQueryKeyRef.current !== queryKey;
+    stableQueryKeyRef.current = queryKey;
     if (!incoming || activeQueryTrimmed.length < 2) {
       setStableTopResult(null);
       return;
     }
     setStableTopResult((prev) => {
-      if (!prev) return incoming;
+      if (!prev || queryChanged) return incoming;
       if (shouldSwapTopResult(prev, incoming, topResultInteracting)) return incoming;
       return prev;
     });
   }, [rankedCatalog?.topResult, topResultInteracting, activeQueryTrimmed]);
 
-  const activeTopResult = stableTopResult ?? rankedCatalog?.topResult ?? null;
+  const sameQueryStable =
+    stableQueryKeyRef.current === normalizeSearchText(activeQueryTrimmed) ? stableTopResult : null;
+  const activeTopResult = sameQueryStable ?? rankedCatalog?.topResult ?? null;
   const topResultArtworkUrl = useMemo(() => {
     if (!activeTopResult) return null;
     if (activeTopResult.kind === 'artist') {

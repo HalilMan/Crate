@@ -99,6 +99,7 @@ html[data-pd-theme="dark"],
   --pd-glass-hover: rgba(255, 255, 255, 0.08);
   --pd-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
   --pd-shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.26);
+  --pd-hero-hover-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.45);
   --pd-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
   --pd-shadow-lg: 0 22px 44px -6px rgba(0, 0, 0, 0.52);
   --pd-cover-shadow: 0 32px 76px rgba(0, 0, 0, 0.52);
@@ -207,6 +208,7 @@ html[data-theme="linen"],
   --pd-glass-hover: rgba(20, 20, 22, 0.06);
   --pd-glass-shadow: 0 12px 32px rgba(20, 20, 22, 0.14);
   --pd-shadow-sm: 0 4px 12px rgba(20, 20, 22, 0.1);
+  --pd-hero-hover-shadow: 0 12px 28px -10px rgba(20, 20, 22, 0.22);
   --pd-shadow-md: 0 10px 26px rgba(20, 20, 22, 0.14);
   --pd-shadow-lg: 0 20px 44px -6px rgba(20, 20, 22, 0.18);
   --pd-cover-shadow: 0 20px 48px rgba(20, 20, 22, 0.18);
@@ -712,6 +714,18 @@ body::-webkit-scrollbar,
   transition:
     transform var(--pd-dur-spring) var(--pd-ease-spring),
     box-shadow var(--pd-dur-decel) var(--pd-ease-decel);
+}
+
+/* Home Highlights hero cards: clean 1px rim at rest, zero outer shadow halo. */
+.pd-highlight-card[data-hero-template] {
+  border: 1px solid var(--pd-glass-border);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pd-highlight-card[data-hero-template]:hover {
+    box-shadow: var(--pd-hero-hover-shadow);
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {

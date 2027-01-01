@@ -213,4 +213,36 @@ const noctisAffinity: SearchAffinityInput = {
   );
 }
 
+// 4. "yeat" ALWAYS ranks Artist Yeat #1 over owned album "ye" (Kanye West, affinity 1.0)
+{
+  const res = rankAllSearchResults({
+    query: 'yeat',
+    artists: [
+      mkArtist('ar-kw', 'Kanye West', 12_000_000, { in_library: true, local_artist_id: 7 }),
+      mkArtist('ar-yeat', 'Yeat', 3_000_000),
+    ],
+    albums: [
+      mkAlbum('al-ye', 'ye', 'Kanye West', 2_000_000, { local_album_id: 3, owned_tracks: 7 }),
+      mkAlbum('al-2alive', '2 Alive', 'Yeat', 400_000),
+    ],
+    tracks: [
+      mkTrack('tr-ye', 'Yikes', 'Kanye West', 800_000, { local_track_id: 9, album_title: 'ye' }),
+    ],
+    affinity: {
+      artistScores: { 'kanye west': 1.0 },
+      albumScores: { 'kanye west::ye': 1.0 },
+    },
+  });
+  assert.equal(res.topResult?.kind, 'artist', 'Expected "yeat" Top Result to be an Artist');
+  assert.equal(
+    res.topResult?.kind === 'artist' ? res.topResult.item.name : null,
+    'Yeat',
+    'Expected Artist Yeat to be #1 Top Result, never Kanye West "ye"',
+  );
+  assert.equal(res.artists[0]?.item.name, 'Yeat');
+  const yeAlbum = res.albums.find((a) => a.item.title === 'ye');
+  assert.equal(yeAlbum?.matchTier, 0, 'Reverse-prefix "ye" must not qualify as a lexical match');
+  assert.equal(yeAlbum?.affinityBoost, 0, 'Reverse-prefix "ye" must receive 0 affinity boost');
+}
+
 console.log('test-search-affinity: all assertions passed');
