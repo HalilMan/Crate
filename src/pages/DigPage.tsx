@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import {
   buildHighlightCardGradient,
-  useAmbientArtworkColor,
+  useThemedAmbientArtworkColor,
 } from '../lib/artworkColor';
 import {
   classifyReleaseBucket,
@@ -789,7 +789,7 @@ export function DigPage({
     }
     return mediaUrl(activeTopResult.item.cover_url);
   }, [activeTopResult]);
-  const topResultAmbientRgb = useAmbientArtworkColor(topResultArtworkUrl);
+  const topResultAmbientRgb = useThemedAmbientArtworkColor(topResultArtworkUrl);
 
   const rankedArtists = useMemo(
     () => (rankedCatalog?.artists ?? []).map((r) => r.item),
@@ -1692,7 +1692,7 @@ export function DigPage({
                           <>
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 z-0 opacity-70"
+                              className={`pointer-events-none absolute inset-0 z-0 ${isLightTheme ? 'opacity-40' : 'opacity-70'}`}
                             >
                               <CoverImage
                                 src={topResultArtworkUrl}
@@ -1730,37 +1730,35 @@ export function DigPage({
                           <>
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none absolute -right-10 -top-12 z-0 h-56 w-56 rounded-full blur-[44px]"
+                              data-top-song-fade="true"
+                              className={`pointer-events-none absolute inset-y-0 right-0 z-0 w-[64%] ${isLightTheme ? 'opacity-90' : 'opacity-80'}`}
                               style={{
-                                background: topResultAmbientRgb
-                                  ? `rgba(${topResultAmbientRgb}, ${isLightTheme ? 0.42 : 0.6})`
-                                  : 'color-mix(in oklch, var(--pd-accent) 40%, transparent)',
+                                WebkitMaskImage:
+                                  'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.55) 38%, #000 100%)',
+                                maskImage:
+                                  'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.55) 38%, #000 100%)',
                               }}
-                            />
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 z-[1]"
-                              style={{
-                                background: `linear-gradient(180deg, rgba(${topScrimRgb},0) 0%, rgba(${topScrimRgb},0.55) 100%)`,
-                              }}
-                            />
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute right-5 top-5 z-[2] h-[72px] w-[72px] overflow-hidden rounded-[8px]"
-                              style={{ boxShadow: 'var(--pd-shadow-md)' }}
                             >
                               <CoverImage
                                 src={topResultArtworkUrl}
                                 alt=""
-                                radius="sm"
+                                radius="none"
+                                ratio="none"
                                 fallbackIconName="music_note"
-                                className="h-full w-full object-cover"
+                                className="h-full w-full object-cover saturate-110"
                               />
                             </div>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[1]"
+                              style={{
+                                background: `linear-gradient(90deg, rgba(${topScrimRgb},${isLightTheme ? 0.5 : 0.7}) 0%, rgba(${topScrimRgb},0) 62%)`,
+                              }}
+                            />
                           </>
                         )}
                         <div
-                          className={`relative z-10 min-w-0 ${isAlbum ? 'max-w-[calc(100%-136px)]' : isTrack ? 'max-w-[calc(100%-96px)]' : 'max-w-full'}`}
+                          className={`relative z-10 min-w-0 ${isAlbum ? 'max-w-[calc(100%-136px)]' : 'max-w-full'}`}
                         >
                           <p className="pd-caption flex items-center gap-1.5 font-semibold uppercase tracking-wide text-[var(--pd-ink-2)]">
                             <span>{topEyebrow}</span>
@@ -1944,7 +1942,7 @@ export function DigPage({
                                 {idx > 0 && (
                                   <div
                                     aria-hidden="true"
-                                    className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
+                                    className={`mx-2 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
                                       hideHeroSep ? 'opacity-0' : 'opacity-100'
                                     }`}
                                   />
@@ -1952,7 +1950,7 @@ export function DigPage({
                                 <TrackRow
                                   active={rowActive}
                                   playing={rowPlaying}
-                                  className="rounded-[8px] py-2"
+                                  className="rounded-[8px] !px-2 py-2"
                                   leading={
                                     <button
                                       type="button"

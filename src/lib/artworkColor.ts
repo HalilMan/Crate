@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useUiPrefsStore } from '../state/uiPrefs';
 
 const COLOR_CACHE_MAX = 200;
 const colorCache = new Map<string, string>();
@@ -160,4 +161,45 @@ export function useAmbientArtworkColor(src?: string | null): string | null {
   }, [src]);
 
   return rgb;
+}
+
+/**
+ * Lifts a dark/muted cover-extracted `"r, g, b"` triplet into a luminous pastel range
+ * (HSL lightness 0.62..0.78, gentle saturation boost for chromatic art) so Paper Light
+ * washes stay airy and vibrant instead of muddy grey-brown.
+ */
+export function liftArtworkRgbForLight(rgb: string | null): string | null {
+  if (!rgb) return null;
+  const parts = rgb.split(',').map((p) => Number.parseFloat(p.trim()));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [r, g, b] = parts.map((n) => Math.max(0, Math.min(255, n)) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d > 0) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+    if (h < 0) h += 1;
+  }
+  const outL = Math.max(0.62, Math.min(0.78, l < 0.62 ? 0.62 + l * 0.2 : l));
+  const outS = s > 0.08 ? Math.min(0.85, s * 1.25 + 0.1) : s;
+  const a = outS * Math.min(outL, 1 - outL);
+  const f = (n: number) => {
+    const k = (n + h * 12) % 12;
+    return outL - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return `${Math.round(f(0) * 255)}, ${Math.round(f(8) * 255)}, ${Math.round(f(4) * 255)}`;
+}
+
+/** Theme-aware ambient cover color: raw on Obsidian Dark, luminous lifted tint on Paper Light. */
+export function useThemedAmbientArtworkColor(src?: string | null): string | null {
+  const rgb = useAmbientArtworkColor(src);
+  const isLight = useUiPrefsStore((s) => s.theme === 'linen');
+  return isLight ? liftArtworkRgbForLight(rgb) : rgb;
 }

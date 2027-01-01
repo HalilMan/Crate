@@ -12,7 +12,7 @@ import type {
 } from '../api/types';
 import { useEffectivePlayback, usePlayerStore, type PlayerTrack } from '../components/MiniPlayerBar';
 import { formatAudioSpec } from '../components/QualityBadge';
-import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useThemedAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { findEditionSiblings } from '../lib/editionStacking';
 import { useLiveMedia } from '../lib/liveMedia';
@@ -468,7 +468,7 @@ export function MobileAlbumView({
   const coverPrimary = effectiveLocalId ? localArtUrl : catalogCoverUrl;
   const coverFallback = effectiveLocalId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
-  const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const ambientRgb = useThemedAmbientArtworkColor(coverSrc);
   const albumDetailSettled = !localQuery.isLoading && !catalogQuery.isLoading;
   const albumLiveCover = useLiveMedia({
     kind: 'album',
@@ -2133,7 +2133,7 @@ export function MobileArtistView({
     allowLocalFallback: true,
   });
   const headerArt = headerArtPrimary ?? headerArtFallback;
-  const ambientRgb = useAmbientArtworkColor(headerArt);
+  const ambientRgb = useThemedAmbientArtworkColor(headerArt);
   const artistDetailSettled =
     !localDirectQuery.isLoading && !catalogQuery.isLoading && !localFromCatalogQuery.isLoading;
   const artistBanner = useLiveMedia({

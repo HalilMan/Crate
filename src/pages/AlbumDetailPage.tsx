@@ -11,7 +11,7 @@ import {
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
 import { parseTrackArtistCredits } from '../lib/artistCredits';
-import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import { rgbTripletToHex, useThemedAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { findEditionSiblings } from '../lib/editionStacking';
 import { useLiveMedia } from '../lib/liveMedia';
@@ -294,7 +294,7 @@ export function AlbumDetailPage({
   const coverPrimary = effectiveLocalAlbumId ? localArtUrl : catalogCoverUrl;
   const coverFallback = effectiveLocalAlbumId ? catalogCoverUrl : null;
   const coverSrc = coverPrimary ?? coverFallback;
-  const ambientRgb = useAmbientArtworkColor(coverSrc);
+  const ambientRgb = useThemedAmbientArtworkColor(coverSrc);
   const albumDetailSettled = !localQuery.isLoading && !catalogQuery.isLoading;
   const albumLiveCover = useLiveMedia({
     kind: 'album',

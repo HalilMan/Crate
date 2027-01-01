@@ -206,13 +206,13 @@ html[data-theme="linen"],
   --pd-glass-bg-strong: color-mix(in srgb, var(--pd-surface-2) 94%, transparent);
   --pd-glass-border: rgba(20, 20, 22, 0.12);
   --pd-glass-hover: rgba(20, 20, 22, 0.06);
-  --pd-glass-shadow: 0 12px 32px rgba(20, 20, 22, 0.14);
-  --pd-shadow-sm: 0 4px 12px rgba(20, 20, 22, 0.1);
-  --pd-hero-hover-shadow: 0 12px 28px -10px rgba(20, 20, 22, 0.22);
-  --pd-shadow-md: 0 10px 26px rgba(20, 20, 22, 0.14);
-  --pd-shadow-lg: 0 20px 44px -6px rgba(20, 20, 22, 0.18);
-  --pd-cover-shadow: 0 20px 48px rgba(20, 20, 22, 0.18);
-  --pd-sheet-shadow: 0 -10px 32px rgba(20, 20, 22, 0.14);
+  --pd-glass-shadow: 0 10px 36px rgba(32, 26, 20, 0.08);
+  --pd-shadow-sm: 0 2px 12px rgba(32, 26, 20, 0.06), 0 0 0 1px rgba(32, 26, 20, 0.04);
+  --pd-hero-hover-shadow: 0 8px 20px -10px rgba(32, 26, 20, 0.12);
+  --pd-shadow-md: 0 8px 28px rgba(32, 26, 20, 0.08), 0 0 0 1px rgba(32, 26, 20, 0.04);
+  --pd-shadow-lg: 0 18px 48px -8px rgba(32, 26, 20, 0.11), 0 0 0 1px rgba(32, 26, 20, 0.05);
+  --pd-cover-shadow: 0 20px 56px -4px rgba(32, 26, 20, 0.13), 0 0 0 1px rgba(32, 26, 20, 0.05);
+  --pd-sheet-shadow: 0 -8px 36px rgba(32, 26, 20, 0.09);
   --pd-scrim: rgba(20, 20, 22, 0.42);
   --pd-scrim-blur: 4px;
 

@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { liftArtworkRgbForLight, useAmbientArtworkColor } from '../lib/artworkColor';
 import type { HeroCardData, HeroTemplateId } from '../lib/homeHero';
 import { CoverImage, Icon, openCrateContextMenu, type ContextMenuEntry } from '../ui';
 
@@ -93,7 +93,8 @@ export function HomeHeroCard({
   onGrabMissing,
   menuItems,
 }: HomeHeroCardProps) {
-  const artworkRgb = useAmbientArtworkColor(card.coverUrl ?? card.coverFallback);
+  const rawArtworkRgb = useAmbientArtworkColor(card.coverUrl ?? card.coverFallback);
+  const artworkRgb = isLight ? liftArtworkRgbForLight(rawArtworkRgb) : rawArtworkRgb;
   const bgMesh = buildOklchAmbientMesh(artworkRgb, isLight, card.template, card.toneVar);
   const isNewDrop = card.template === 'new_drop';
   // New Drop uses full-bleed edge-to-edge photography + obsidian bottom gradient fade,

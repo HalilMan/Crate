@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseTrackArtistCredits } from '../lib/artistCredits';
-import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useThemedAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl } from '../state/connection';
 import {
@@ -105,7 +105,7 @@ export function NowPlayingPage({
   }, []);
 
   const resolvedCover = mediaUrl(current?.coverUrl);
-  const ambientRgb = useAmbientArtworkColor(resolvedCover);
+  const ambientRgb = useThemedAmbientArtworkColor(resolvedCover);
   const liveMedia = useLiveMedia({
     kind: 'album',
     localAlbumId: current?.localAlbumId ?? null,

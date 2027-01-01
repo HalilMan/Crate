@@ -17,7 +17,7 @@ import {
   usePlayerStore,
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
-import { rgbTripletToHex, useAmbientArtworkColor } from '../lib/artworkColor';
+import { rgbTripletToHex, useThemedAmbientArtworkColor } from '../lib/artworkColor';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import { useLiveMedia } from '../lib/liveMedia';
 import {
@@ -691,7 +691,7 @@ export function ArtistDetailPage({
     remoteImageUrl: catalogQuery.data?.artist.image_url,
     allowLocalFallback: true,
   });
-  const ambientRgb = useAmbientArtworkColor(headerArtPrimary ?? headerArtFallback);
+  const ambientRgb = useThemedAmbientArtworkColor(headerArtPrimary ?? headerArtFallback);
   const artistDetailSettled = !localDirectQuery.isLoading && !catalogQuery.isLoading;
   const artistBanner = useLiveMedia({
     kind: 'artist',

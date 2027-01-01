@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { AlbumDetailSeed, ArtistDetailSeed } from '../lib/detailSeed';
 import {
   buildHighlightCardGradient,
-  useAmbientArtworkColor,
+  useThemedAmbientArtworkColor,
 } from '../lib/artworkColor';
 import {
   classifyReleaseBucket,
@@ -882,7 +882,7 @@ export function MobileDigTab({
     }
     return mediaUrl(activeTopResult.item.cover_url);
   }, [activeTopResult]);
-  const topResultAmbientRgb = useAmbientArtworkColor(topResultArtworkUrl);
+  const topResultAmbientRgb = useThemedAmbientArtworkColor(topResultArtworkUrl);
 
   const rankedArtists = useMemo(
     () => (rankedCatalog?.artists ?? []).map((r) => r.item),

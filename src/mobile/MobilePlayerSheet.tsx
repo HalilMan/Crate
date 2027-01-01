@@ -6,7 +6,7 @@ import {
   useEffectivePlayback,
   type PlayerTrack,
 } from '../components/MiniPlayerBar';
-import { useAmbientArtworkColor } from '../lib/artworkColor';
+import { useThemedAmbientArtworkColor } from '../lib/artworkColor';
 import { useLiveMedia } from '../lib/liveMedia';
 import { mediaUrl, useConnectionStore } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
@@ -100,7 +100,7 @@ export function MobilePlayerSheet({
   } | null>(null);
 
   const resolvedCover = mediaUrl(displayTrack?.coverUrl);
-  const ambientRgb = useAmbientArtworkColor(resolvedCover);
+  const ambientRgb = useThemedAmbientArtworkColor(resolvedCover);
   const liveMedia = useLiveMedia({
     kind: 'album',
     localAlbumId: displayTrack?.localAlbumId ?? null,
