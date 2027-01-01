@@ -112,7 +112,7 @@ export function UpdateToastBanner({
             <p className="pd-caption mt-0.5 text-[var(--pd-ink-2)]">
               {directMobileUrl
                 ? 'Tap to download the Android APK directly.'
-                : 'Install when ready — restarts cleanly without losing your queue.'}
+                : 'Install when ready; restarts cleanly without losing your queue.'}
             </p>
           </div>
         </div>

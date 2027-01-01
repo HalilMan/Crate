@@ -69,7 +69,7 @@ function formatVaultTelemetry(card: HeroCardData, studioTelemetry: boolean): str
     parts.push(`${vault.avgLufs.toFixed(1)} LUFS`);
   }
   if (parts.length > 0) return parts.join(' · ');
-  if (vault.qualitySummary && vault.qualitySummary !== '—') {
+  if (vault.qualitySummary && vault.qualitySummary !== '-' && vault.qualitySummary !== '\u2014') {
     return vault.qualitySummary;
   }
   return vault.isHiRes ? 'Hi-Res Verified' : 'Lossless Verified';

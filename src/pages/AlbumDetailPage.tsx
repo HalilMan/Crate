@@ -43,6 +43,7 @@ import {
   IconButton,
   LiveMediaSurface,
   Modal,
+  RowList,
   Skeleton,
   TrackRow,
   copyTextWithToast,
@@ -51,7 +52,7 @@ import {
 } from '../ui';
 
 function fmtMs(ms?: number | null): string {
-  if (!ms) return '—';
+  if (!ms) return '-';
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
@@ -484,7 +485,7 @@ export function AlbumDetailPage({
       icon: 'content_copy',
       onSelect: () =>
         void copyTextWithToast(
-          artistName ? `${artistName} — ${title}` : title,
+          artistName ? `${artistName} - ${title}` : title,
           'Copied album title',
         ),
     },
@@ -917,11 +918,10 @@ export function AlbumDetailPage({
           </Card>
         )}
 
-      {/* Unified Tracklist on shared PD1 TrackRow */}
+      {/* Unified Tracklist on shared PD1 RowList + TrackRow */}
       {!(isInitialLoading && hasSeedHero) && (
-      <Card padding="none" className="overflow-hidden">
-        {catTracks.length > 0 ? (
-          <div className="divide-y divide-[var(--pd-hairline)]">
+        catTracks.length > 0 ? (
+          <RowList>
             {catTracks.map((t) => {
               const matchedLocal = t.local_track_id ? localById.get(t.local_track_id) : undefined;
               const job = findJobForTrack(jobs, {
@@ -1020,6 +1020,7 @@ export function AlbumDetailPage({
                   playing={isRowPlaying}
                   muted={!t.local_track_id || job?.status === 'failed'}
                   onPlay={canPlay ? handlePlayThis : undefined}
+                  onClick={canPlay ? handlePlayThis : undefined}
                   playLabel={
                     isRowPlaying
                       ? `Pause ${t.title}`
@@ -1084,7 +1085,7 @@ export function AlbumDetailPage({
                           label: 'Copy Track Title',
                           icon: 'content_copy',
                           onSelect: () =>
-                            void copyTextWithToast(`${t.artist_name} — ${t.title}`, 'Copied track'),
+                            void copyTextWithToast(`${t.artist_name} - ${t.title}`, 'Copied track'),
                         },
                         ...(t.local_track_id && !isNativeMobile()
                           ? [
@@ -1221,9 +1222,9 @@ export function AlbumDetailPage({
                 />
               );
             })}
-          </div>
+          </RowList>
         ) : (
-          <div className="divide-y divide-[var(--pd-hairline)]">
+          <RowList>
             {localTracks.map((t) => {
               const isLossy =
                 t.quality_tier === 'lossy_upgradeable' || t.codec?.toLowerCase() === 'mp3';
@@ -1298,7 +1299,7 @@ export function AlbumDetailPage({
               return (
                 <TrackRow
                   key={t.id}
-                  trackNumber={t.track_number ?? '—'}
+                  trackNumber={t.track_number ?? '-'}
                   title={t.title}
                   subtitle={localSubtitle}
                   duration={fmtMs(t.duration_ms)}
@@ -1306,6 +1307,7 @@ export function AlbumDetailPage({
                   active={isLocalActive}
                   playing={isLocalPlaying}
                   onPlay={handlePlayLocal}
+                  onClick={handlePlayLocal}
                   playLabel={isLocalPlaying ? `Pause ${t.title}` : `Play ${t.title}`}
                   onContextMenu={(e) =>
                     openCrateContextMenu(
@@ -1333,7 +1335,7 @@ export function AlbumDetailPage({
                           label: 'Copy Track Title',
                           icon: 'content_copy',
                           onSelect: () =>
-                            void copyTextWithToast(`${t.artist_name} — ${t.title}`, 'Copied track'),
+                            void copyTextWithToast(`${t.artist_name} - ${t.title}`, 'Copied track'),
                         },
                         ...(t.file_path
                           ? [
@@ -1405,9 +1407,8 @@ export function AlbumDetailPage({
                 />
               );
             })}
-          </div>
-        )}
-      </Card>
+          </RowList>
+        )
       )}
 
       {/* Merge with another edition modal */}

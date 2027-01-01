@@ -50,6 +50,7 @@ import {
   IconButton,
   Input,
   OwnedCoverBadge,
+  RowList,
   SearchInput,
   Segmented,
   Skeleton,
@@ -366,7 +367,7 @@ function MobilePlaylistImportSheet({
               )}
             </Card>
 
-            <div className="divide-y divide-[var(--pd-hairline)]">
+            <RowList bare>
               {result.tracks.map((tr) => {
                 const isLossyOwned =
                   Boolean(tr.local_track_id) &&
@@ -401,7 +402,7 @@ function MobilePlaylistImportSheet({
                   </div>
                 );
               })}
-            </div>
+            </RowList>
           </div>
         )}
       </div>
@@ -1056,6 +1057,7 @@ export function MobileDigTab({
       <form onSubmit={handleSearch} className="space-y-2.5">
         <div className="flex w-full min-w-0 items-center gap-2">
           <SearchInput
+            mobile
             size="lg"
             value={input}
             onValueChange={(v) => {
@@ -1322,9 +1324,9 @@ export function MobileDigTab({
               <h3 className="pd-heading-sm text-[var(--pd-ink-1)]">
                 From Your Most Active Artists
               </h3>
-              <div className={digLayout === 'list' ? 'divide-y divide-[var(--pd-hairline)]' : 'grid grid-cols-2 gap-x-4 gap-y-5'}>
-                {topActiveArtists.map((ar) =>
-                  digLayout === 'list' ? (
+              {digLayout === 'list' ? (
+                <RowList bare>
+                  {topActiveArtists.map((ar) => (
                     <button
                       key={ar.id}
                       type="button"
@@ -1361,7 +1363,11 @@ export function MobileDigTab({
                         </p>
                       </div>
                     </button>
-                  ) : (
+                  ))}
+                </RowList>
+              ) : (
+                <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+                  {topActiveArtists.map((ar) => (
                     <button
                       key={ar.id}
                       type="button"
@@ -1396,9 +1402,9 @@ export function MobileDigTab({
                         {ar.album_count} {ar.album_count === 1 ? 'release' : 'releases'} · {ar.track_count} {ar.track_count === 1 ? 'track' : 'tracks'}
                       </p>
                     </button>
-                  ),
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
 

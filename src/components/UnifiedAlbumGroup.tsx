@@ -1,8 +1,15 @@
 import { Fragment, useState, type MouseEvent, type ReactNode } from 'react';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { CoverImage, Icon } from '../ui';
+import {
+  CoverImage,
+  Icon,
+  ROW_DENSITY_TOKENS,
+  RowDivider,
+  shouldHideRowDivider,
+  type RowDensity,
+} from '../ui';
 
-export type UnifiedGroupDensity = 'standard' | 'compact';
+export type UnifiedGroupDensity = RowDensity;
 
 export interface UnifiedAlbumGroupRowItem {
   id: string;
@@ -322,12 +329,14 @@ export function UnifiedAlbumGroup({
 
           <div
             data-album-group-rows="true"
-            className={mobile ? 'p-1.5' : 'p-2'}
+            className={mobile ? 'p-1.5' : ROW_DENSITY_TOKENS[density].containerPad}
             onMouseLeave={() => setHoveredRowIdx(null)}
           >
             {rows.map((row, idx) => {
-              const hideDivider =
-                idx === 0 || hoveredRowIdx === idx || hoveredRowIdx === idx - 1;
+              const tokens = ROW_DENSITY_TOKENS[density];
+              const hideDivider = shouldHideRowDivider(idx, {
+                hoveredIndex: hoveredRowIdx,
+              });
               const hasProgress =
                 typeof row.progressPct === 'number' && row.progressPct > 0;
 
@@ -350,9 +359,7 @@ export function UnifiedAlbumGroup({
                       : undefined
                   }
                   style={{ borderRadius: 'var(--r-sm)' }}
-                  className={`group/row relative flex items-center overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${
-                    isCompact ? 'gap-2.5' : 'gap-3'
-                  } ${row.onClick ? 'cursor-pointer' : ''} ${
+                  className={`group/row relative flex items-center overflow-hidden transition-colors hover:bg-[var(--pd-surface-3)]/55 ${tokens.gap} ${row.onClick ? 'cursor-pointer' : ''} ${
                     mobile
                       ? isCompact
                         ? hasProgress
@@ -361,9 +368,9 @@ export function UnifiedAlbumGroup({
                         : 'min-h-[54px] px-3 py-2'
                       : isCompact
                         ? hasProgress
-                          ? 'min-h-[40px] px-3 pt-1.5 pb-2'
-                          : 'min-h-[36px] px-3 py-1.5'
-                        : 'min-h-[52px] px-3 py-2'
+                          ? 'min-h-[40px] px-2 pt-1.5 pb-2'
+                          : `${tokens.minHeight} ${tokens.rowPad}`
+                        : `${tokens.minHeight} ${tokens.rowPad}`
                   }`}
                 >
                   {/* Optional Leading Slot (e.g. Wanted Track Checkbox) */}
@@ -517,16 +524,7 @@ export function UnifiedAlbumGroup({
 
               return (
                 <Fragment key={row.id}>
-                  {idx > 0 && (
-                    <div
-                      aria-hidden="true"
-                      style={{
-                        backgroundColor: 'var(--pd-hairline)',
-                        opacity: hideDivider ? 0 : 0.72,
-                      }}
-                      className="mx-2 h-px transition-opacity duration-150"
-                    />
-                  )}
+                  {idx > 0 && <RowDivider hidden={hideDivider} inset="sm" />}
                   {row.renderWrapper ? row.renderWrapper(rowContent) : rowContent}
                 </Fragment>
               );

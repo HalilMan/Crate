@@ -156,7 +156,7 @@ export function ArtworkLightbox({
   const handleContextMenu = (e: ReactMouseEvent) => {
     const copyLabel = title
       ? subtitle && subtitle.toLowerCase() !== 'artist'
-        ? `${subtitle} — ${title}`
+        ? `${subtitle} - ${title}`
         : title
       : alt;
 
@@ -285,7 +285,7 @@ export function ArtworkLightbox({
             </div>
           )}
 
-          {/* Live animated artwork overlay — strictly absolute inset-0 so toggling live/still causes zero size shift */}
+          {/* Live animated artwork overlay - strictly absolute inset-0 so toggling live/still causes zero size shift */}
           {hasLiveMedia && liveMediaUrl && livePlaying && (
             <div
               style={{ borderRadius: radiusStyle }}

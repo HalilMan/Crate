@@ -39,7 +39,9 @@ import {
   HorizontalRail,
   Icon,
   IconButton,
+  ListRow,
   OwnedCoverBadge,
+  RowList,
   Segmented,
   Skeleton,
   copyTextWithToast,
@@ -902,7 +904,7 @@ export function DeskPage({
                             icon: 'content_copy',
                             onSelect: () =>
                               void copyTextWithToast(
-                                `${alb.artist_name} — ${alb.title}`,
+                                `${alb.artist_name} - ${alb.title}`,
                                 'Copied album title',
                               ),
                           },
@@ -1088,7 +1090,7 @@ export function DeskPage({
                             icon: 'content_copy',
                             onSelect: () =>
                               void copyTextWithToast(
-                                `${item.artist_name} — ${item.title}`,
+                                `${item.artist_name} - ${item.title}`,
                                 'Copied album title',
                               ),
                           },
@@ -1262,7 +1264,7 @@ export function DeskPage({
                             icon: 'content_copy',
                             onSelect: () =>
                               void copyTextWithToast(
-                                `${item.artist_name} — ${item.title}`,
+                                `${item.artist_name} - ${item.title}`,
                                 'Copied album title',
                               ),
                           },
@@ -1380,7 +1382,7 @@ export function DeskPage({
                             icon: 'content_copy',
                             onSelect: () =>
                               void copyTextWithToast(
-                                `${group.artist_name} — ${group.album_title}`,
+                                `${group.artist_name} - ${group.album_title}`,
                                 'Copied album title',
                               ),
                           },
@@ -1641,67 +1643,63 @@ export function DeskPage({
               </div>
             )}
           </div>
-          <Card padding="none" className="overflow-hidden">
-            <div className="divide-y divide-[var(--pd-hairline)]">
-              {completedImports.map((j) => {
-                let report: ForensicsReport | null = null;
-                try {
-                  report = j.forensics_json
-                    ? (JSON.parse(j.forensics_json) as ForensicsReport)
-                    : null;
-                } catch {
-                  report = null;
-                }
-                if (!report) return null;
-                const isHiRes =
-                  (report.bit_depth ?? 16) >= 24 && (report.sample_rate ?? 44100) > 44100;
-                const specText = studioTelemetry
-                  ? `${report.codec.toUpperCase()}${report.bit_depth ? ` ${report.bit_depth}` : ''}${
-                      report.sample_rate ? `/${(report.sample_rate / 1000).toFixed(1)}` : ''
-                    }`
-                  : isHiRes
-                    ? 'Hi-Res'
-                    : 'Lossless';
-                return (
-                  <button
-                    key={j.id}
-                    type="button"
-                    onClick={() =>
-                      openFromReport({
-                        title: j.target_track,
-                        artist: j.target_artist,
-                        album: j.target_album,
-                        peerSource: j.chosen_peer,
-                        report: report!,
-                      })
-                    }
-                    className="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/50"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <CoverImage
-                        src={j.cover_url}
-                        alt={j.target_album || j.target_track}
-                        radius="sm"
-                        className="h-9 w-9 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                          {j.target_track}
-                        </p>
-                        <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                          {j.target_artist}
-                          {j.target_album ? ` · ${j.target_album}` : ''}
-                        </p>
-                      </div>
-                    </div>
+          <RowList>
+            {completedImports.map((j) => {
+              let report: ForensicsReport | null = null;
+              try {
+                report = j.forensics_json
+                  ? (JSON.parse(j.forensics_json) as ForensicsReport)
+                  : null;
+              } catch {
+                report = null;
+              }
+              if (!report) return null;
+              const isHiRes =
+                (report.bit_depth ?? 16) >= 24 && (report.sample_rate ?? 44100) > 44100;
+              const specText = studioTelemetry
+                ? `${report.codec.toUpperCase()}${report.bit_depth ? ` ${report.bit_depth}` : ''}${
+                    report.sample_rate ? `/${(report.sample_rate / 1000).toFixed(1)}` : ''
+                  }`
+                : isHiRes
+                  ? 'Hi-Res'
+                  : 'Lossless';
+              return (
+                <ListRow
+                  key={j.id}
+                  density="standard"
+                  onClick={() =>
+                    openFromReport({
+                      title: j.target_track,
+                      artist: j.target_artist,
+                      album: j.target_album,
+                      peerSource: j.chosen_peer,
+                      report: report!,
+                    })
+                  }
+                  leading={
+                    <CoverImage
+                      src={j.cover_url}
+                      alt={j.target_album || j.target_track}
+                      radius="sm"
+                      className="h-10 w-10 shrink-0"
+                    />
+                  }
+                  title={j.target_track}
+                  subtitle={
+                    <>
+                      {j.target_artist}
+                      {j.target_album ? ` · ${j.target_album}` : ''}
+                    </>
+                  }
+                  trailing={
                     <Badge tone={isHiRes ? 'hires' : 'ok'} icon="verified">
                       {specText}
                     </Badge>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
+                  }
+                />
+              );
+            })}
+          </RowList>
         </section>
       );
     }

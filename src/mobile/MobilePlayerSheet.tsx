@@ -297,7 +297,7 @@ export function MobilePlayerSheet({
       label: 'Copy Title',
       icon: 'content_copy',
       onSelect: () =>
-        void copyTextWithToast(`${displayTrack.artist} — ${displayTrack.title}`, 'Copied track'),
+        void copyTextWithToast(`${displayTrack.artist} - ${displayTrack.title}`, 'Copied track'),
     },
   ];
 
@@ -437,7 +437,7 @@ export function MobilePlayerSheet({
         </div>
       </div>
 
-      {/* Main Content — Apple Music style: full-bleed live cover pushes controls cleanly down, or square cover with natural shadow clearance */}
+      {/* Main Content - Apple Music style: full-bleed live cover pushes controls cleanly down, or square cover with natural shadow clearance */}
       <div
         ref={scrollRef}
         style={{

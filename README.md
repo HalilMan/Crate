@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/HalilMan/crate/releases/latest">
-      <img src="https://img.shields.io/badge/release-v2.5.2-e84855?style=flat-square" alt="Release v2.5.2" />
+      <img src="https://img.shields.io/badge/release-v2.5.3-e84855?style=flat-square" alt="Release v2.5.3" />
     </a>
     <img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20%C2%B7%20Android-27272a?style=flat-square" alt="Platforms: Windows, Linux, Android" />
     <a href="https://discord.gg/xnfAFuZFQu">
@@ -126,7 +126,7 @@ Native-feeling mobile shell designed for one-handed digging, featuring the **5-t
 Grab the latest builds from **[GitHub Releases](https://github.com/HalilMan/crate/releases/latest)**:
 
 ### Windows 11 Desktop
-1. Download `Crate_2.5.2_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
+1. Download `Crate_2.5.3_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
 2. Run the NSIS installer and complete the 60-second Onboarding wizard to select your music library folder and Soulseek credentials.
 3. Future releases notify automatically inside Crate with 1-click **Install & Restart**.
 

@@ -35,6 +35,7 @@ import {
   Icon,
   IconButton,
   Input,
+  RowList,
   SearchInput,
   Segmented,
   Select,
@@ -1176,7 +1177,7 @@ export function SettingsModal({
                   )}
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
+                <RowList bare>
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5">
                     <div>
                       <div className="flex items-center gap-2">
@@ -1289,7 +1290,7 @@ export function SettingsModal({
                       </div>
                     </div>
                   </div>
-                </div>
+                </RowList>
               </Card>
 
               {/* Live Appearance Preview Card */}
@@ -1318,7 +1319,7 @@ export function SettingsModal({
                   </p>
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
+                <RowList bare>
                   <div className="py-2">
                     <ToggleRow
                       title="OLED True-Black Contrast Boost"
@@ -1428,7 +1429,7 @@ export function SettingsModal({
                       ]}
                     />
                   </div>
-                </div>
+                </RowList>
               </Card>
 
               <Card padding="lg" className="space-y-5">
@@ -1487,7 +1488,7 @@ export function SettingsModal({
                     Interface &amp; Motion
                   </h3>
 
-                  <div className="divide-y divide-[var(--pd-hairline)]">
+                  <RowList bare>
                     {isTauriDesktop() && (
                       <div className="py-2">
                         <ToggleRow
@@ -1529,7 +1530,7 @@ export function SettingsModal({
                         onChange={setReduceMotion}
                       />
                     </div>
-                  </div>
+                  </RowList>
 
                   <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
                     <div className="min-w-0">
@@ -1598,7 +1599,7 @@ export function SettingsModal({
                     )}
                   </div>
 
-                  <div className="divide-y divide-[var(--pd-hairline)]">
+                  <RowList bare>
                     <div className="py-2">
                       <ToggleRow
                         title="Live Covers & Videos in Player"
@@ -1623,14 +1624,14 @@ export function SettingsModal({
                         onChange={setAnimatedArtistBanners}
                       />
                     </div>
-                  </div>
+                  </RowList>
 
                   <div
                     style={{ borderTop: '1px solid var(--pd-hairline)' }}
                     className="space-y-2 pt-3"
                   >
                     <p className="pd-caption font-semibold text-[var(--pd-ink-2)]">Media Sources</p>
-                    <div className="divide-y divide-[var(--pd-hairline)]">
+                    <RowList bare>
                       <div className="py-2">
                         <ToggleRow
                           title="Local Library Media"
@@ -1670,7 +1671,7 @@ export function SettingsModal({
                           }}
                         />
                       </div>
-                    </div>
+                    </RowList>
                   </div>
 
                   <div
@@ -2106,7 +2107,7 @@ export function SettingsModal({
                   <h3 className="pd-body-md font-semibold text-[var(--pd-ink-1)]">
                     Desktop &amp; Maintenance
                   </h3>
-                  <div className="divide-y divide-[var(--pd-hairline)]">
+                  <RowList bare>
                     <div className="py-2">
                       <ToggleRow
                         title="Launch Crate at Startup"
@@ -2143,7 +2144,7 @@ export function SettingsModal({
                         }}
                       />
                     </div>
-                  </div>
+                  </RowList>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <div>
@@ -2582,7 +2583,7 @@ export function SettingsModal({
                       description="All Soulseek peers are currently eligible for downloads."
                     />
                   ) : (
-                    <div className="max-h-60 divide-y divide-[var(--pd-hairline)] overflow-y-auto">
+                    <RowList bare className="max-h-60 overflow-y-auto">
                       {visiblePeers.map((p) => (
                         <div
                           key={p.username}
@@ -2606,7 +2607,7 @@ export function SettingsModal({
                           </Button>
                         </div>
                       ))}
-                    </div>
+                    </RowList>
                   )}
                 </div>
               </AdvancedAccordion>
@@ -2842,7 +2843,7 @@ export function SettingsModal({
                   )}
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
+                <RowList bare>
                   <div className="py-2">
                     <ToggleRow
                       title="Incognito Listening"
@@ -2877,7 +2878,7 @@ export function SettingsModal({
                       }}
                     />
                   </div>
-                </div>
+                </RowList>
               </Card>
 
               <Card padding="lg">
@@ -2916,7 +2917,7 @@ export function SettingsModal({
                 modifiedCount={audioAdvancedModifiedCount}
                 reduceMotion={effectiveReduceMotion}
               >
-                <div className="divide-y divide-[var(--pd-hairline)]">
+                <RowList bare>
                   <div className="py-2">
                     <ToggleRow
                       title="Allow Lossy Fallback (320k MP3)"
@@ -2953,7 +2954,7 @@ export function SettingsModal({
                       }}
                     />
                   </div>
-                </div>
+                </RowList>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <div>
@@ -3181,7 +3182,7 @@ export function SettingsModal({
                   </span>
                 </div>
 
-                <div className="divide-y divide-[var(--pd-hairline)]">
+                <RowList bare>
                   {CHANGELOG_RELEASES.map((rel, index) => {
                     const isLatest = index === 0;
                     const expanded = expandedReleases.has(rel.version);
@@ -3245,7 +3246,7 @@ export function SettingsModal({
                       </div>
                     );
                   })}
-                </div>
+                </RowList>
               </Card>
             </div>
           )}

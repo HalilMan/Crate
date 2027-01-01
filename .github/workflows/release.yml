@@ -209,7 +209,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p release-assets
-          gh release download "${GITHUB_REF_NAME}" --dir release-assets
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --dir release-assets
           rm -f release-assets/SHA256SUMS.txt
 
       - name: Compute and upload SHA256SUMS.txt
@@ -218,7 +218,7 @@ jobs:
         run: |
           (cd release-assets && LC_ALL=C sha256sum * > ../SHA256SUMS.txt)
           cat SHA256SUMS.txt
-          gh release upload "${GITHUB_REF_NAME}" SHA256SUMS.txt --clobber
+          gh release upload "${GITHUB_REF_NAME}" SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber
 
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0

@@ -217,7 +217,7 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
               if (job) {
                 try {
                   new Notification(`Crate · Imported ${job.target_track}`, {
-                    body: `${job.target_artist}${job.target_album ? ` — ${job.target_album}` : ''}`,
+                    body: `${job.target_artist}${job.target_album ? ` - ${job.target_album}` : ''}`,
                   });
                 } catch {
                   // ignore notification errors
@@ -275,7 +275,7 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
                 }
               | undefined;
             const detail = d?.reason
-              ? `${d.reason}. Moved to .trash/ — original track and lyrics kept safe.`
+              ? `${d.reason}. Moved to .trash/; original track and lyrics kept safe.`
               : 'Candidate failed verification and was moved to .trash/. Original track and lyrics kept safe.';
             useDownloadsUiStore.getState().pushToast({
               title: 'Downloaded candidate rejected & rolled back',

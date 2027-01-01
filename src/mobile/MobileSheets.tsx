@@ -38,6 +38,7 @@ import {
   EmptyState,
   Icon,
   Input,
+  RowList,
   SearchInput,
   Skeleton,
   Segmented,
@@ -237,6 +238,7 @@ function PickSourceBody({ job, onClose }: { job: DownloadJob; onClose: () => voi
         className="flex w-full min-w-0 items-center gap-2"
       >
         <SearchInput
+          mobile
           size="lg"
           value={input}
           onValueChange={setInput}
@@ -452,7 +454,7 @@ export function MobileCertSheet({
         <Card surface="surface-1" padding="sm" className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-              {cert.artist ?? '—'} {cert.album ? `· ${cert.album}` : ''}
+              {cert.artist ?? '-'} {cert.album ? `· ${cert.album}` : ''}
             </p>
             <p className="pd-caption pd-tabular text-[var(--pd-ink-2)]">
               {report.codec.toUpperCase()}
@@ -526,7 +528,7 @@ export function MobileCertSheet({
             <Card surface="surface-1" padding="sm">
               <p className="pd-caption text-[var(--pd-ink-3)]">Loudness</p>
               <p className="pd-body-md pd-tabular mt-0.5 font-medium text-[var(--pd-ink-1)]">
-                {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '—'}
+                {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '-'}
               </p>
             </Card>
             <Card surface="surface-1" padding="sm">
@@ -536,14 +538,14 @@ export function MobileCertSheet({
                   report.clipping_detected ? 'text-[var(--pd-warn)]' : 'text-[var(--pd-ink-1)]'
                 }`}
               >
-                {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '—'}
+                {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '-'}
                 {report.clipping_detected ? ' · Clip' : ''}
               </p>
             </Card>
             <Card surface="surface-1" padding="sm">
               <p className="pd-caption text-[var(--pd-ink-3)]">Dynamic Range</p>
               <p className="pd-body-md pd-tabular mt-0.5 font-medium text-[var(--pd-ink-1)]">
-                {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '—'}
+                {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '-'}
                 {report.lra != null ? ` · LRA ${report.lra.toFixed(1)}` : ''}
               </p>
             </Card>
@@ -940,8 +942,7 @@ export function MobileSettingsPage({
 
     return (
       <div className="space-y-4 pb-6">
-        <Card surface="surface-1" padding="none" className="overflow-hidden">
-          <div className="divide-y divide-[var(--pd-hairline)]">
+        <RowList surface="surface-1">
             {indexItems.map((item) => (
               <button
                 key={item.id}
@@ -976,8 +977,7 @@ export function MobileSettingsPage({
                 />
               </button>
             ))}
-          </div>
-        </Card>
+        </RowList>
       </div>
     );
   }
@@ -1818,7 +1818,7 @@ export function MobileSettingsPage({
           <span className="pd-caption pd-tabular text-[var(--pd-ink-3)]">v{APP_VERSION}</span>
         </div>
 
-        <div className="divide-y divide-[var(--pd-hairline)]">
+        <RowList bare>
           {CHANGELOG_RELEASES.map((rel, index) => {
             const isLatest = index === 0;
             const expanded = expandedReleases.has(rel.version);
@@ -1876,7 +1876,7 @@ export function MobileSettingsPage({
               </div>
             );
           })}
-        </div>
+        </RowList>
       </Card>
     </div>
   );

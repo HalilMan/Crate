@@ -1117,8 +1117,8 @@ export function DesktopShell() {
               <button
                 type="button"
                 onClick={toggleStudioTelemetry}
-                aria-label="Studio Telemetry active — press Shift+I to toggle"
-                data-pd-tooltip="Studio Telemetry active — press Shift+I to toggle"
+                aria-label="Studio Telemetry active (press Shift+I to toggle)"
+                data-pd-tooltip="Studio Telemetry active (press Shift+I to toggle)"
                 style={{
                   height: 'var(--pd-h-sm)',
                   borderRadius: 'var(--r-pill)',

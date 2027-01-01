@@ -269,7 +269,7 @@ export function Sidebar({
         }}
         className="absolute inset-y-0 left-0 flex h-full flex-col select-none overflow-hidden"
       >
-        {/* Main Customizable Navigation List — symmetric 15px inset gives an exact 38px circle inside the 68px rail (68 - 30 = 38px) */}
+        {/* Main Customizable Navigation List - symmetric 15px inset gives an exact 38px circle inside the 68px rail (68 - 30 = 38px) */}
         <nav
           style={{ paddingLeft: '15px', paddingRight: '15px' }}
           className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-3 pb-2"

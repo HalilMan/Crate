@@ -29,6 +29,17 @@ export {
   type MissingCoverBadgeProps,
   type OwnedCoverBadgeProps,
 } from './OwnedCoverBadge';
+export {
+  ROW_DENSITY_TOKENS,
+  RowDivider,
+  RowList,
+  shouldHideRowDivider,
+  type RowDensity,
+  type RowDividerInset,
+  type RowDividerProps,
+  type RowListProps,
+  type RowListSurface,
+} from './RowList';
 export { SearchInput, type SearchInputProps } from './SearchInput';
 export { Segmented, type SegmentedOption, type SegmentedProps } from './Segmented';
 export { Select, type SelectOption, type SelectProps } from './Select';
@@ -38,5 +49,12 @@ export { Slider, type SliderProps } from './Slider';
 export { Toggle, type ToggleProps } from './Toggle';
 export { ToggleRow, type ToggleRowProps } from './ToggleRow';
 export { TooltipHost } from './TooltipHost';
-export { TrackRow, type TrackRowProps } from './TrackRow';
+export {
+  EqualizerBars,
+  ListRow,
+  TrackRow,
+  type EqualizerBarsProps,
+  type ListRowProps,
+  type TrackRowProps,
+} from './TrackRow';
 export { usePresence } from './usePresence';

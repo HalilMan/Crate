@@ -19,7 +19,7 @@ import { URL } from 'node:url';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 48120);
 const LIBRARY_ROOT = '/Users/alex/Music';
-const SHOWCASE_VERSION = '2.5.2';
+const SHOWCASE_VERSION = '2.5.3';
 
 const DATA = {
   "artists": {

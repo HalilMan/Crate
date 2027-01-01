@@ -109,7 +109,7 @@ const CANONICAL_DERIVATIVE_PARENS_RE =
   /\s*[\(\[]\s*(?:slowed(?:\s*(?:\+|&|and|\/)\s*reverb)?|reverb|nightcore|8\s*d(?:\s*audio)?|sped\s*up|speed\s*up|karaoke|tribute(?:\s+version)?|instrumental|remix|chopped(?:\s*(?:\+|&|and)\s*screwed)?|screwed|bass\s*boosted|explicit|clean|bonus(?:\s+tracks?)?|single(?:\s+version)?|album\s+version|radio\s+edit|remaster(?:ed)?|official\s+audio|audio|lyrics?|visualizer|feat\.?[^\)\]]*|ft\.?[^\)\]]*|featuring[^\)\]]*)\s*[\)\]]/gi;
 
 const CANONICAL_DERIVATIVE_TAIL_RE =
-  /\s*[-–—]\s*(?:slowed(?:\s*(?:\+|&|and|\/)\s*reverb)?|reverb|nightcore|8\s*d(?:\s*audio)?|sped\s*up|speed\s*up|karaoke|tribute|instrumental|remix|chopped(?:\s*(?:\+|&|and)\s*screwed)?|screwed|bass\s*boosted|explicit|clean|single(?:\s+version)?|radio\s+edit)\s*$/i;
+  /\s*[-–\u2014]\s*(?:slowed(?:\s*(?:\+|&|and|\/)\s*reverb)?|reverb|nightcore|8\s*d(?:\s*audio)?|sped\s*up|speed\s*up|karaoke|tribute|instrumental|remix|chopped(?:\s*(?:\+|&|and)\s*screwed)?|screwed|bass\s*boosted|explicit|clean|single(?:\s+version)?|radio\s+edit)\s*$/i;
 
 const FEAT_TAIL_RE = /\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i;
 

@@ -1,4 +1,4 @@
-# PLATTER 1 ADAPTIVE (P1A) — Crate 2.1 Android Design System & Architecture Spec
+# PLATTER 1 ADAPTIVE (P1A) - Crate 2.1 Android Design System & Architecture Spec
 
 > Version: 1.0 (Crate `v2.1.0` Mobile Companion)
 > Scope: Android 14–16 (`Capacitor 7` WebView + native `MainActivity`)
@@ -9,7 +9,7 @@
 
 ## 1. Relationship to Platter 1 Dynamic (P1D)
 
-**Platter 1 Adaptive (P1A)** is the mobile-native companion language to **Platter 1 Dynamic (P1D)**. It inherits P1D's entire visual DNA — typography (`Cabinet Grotesk` + `Rethink Sans` with `tabular-nums`, zero monospace in UI), `Material Symbols Rounded` variable icon morphing (`FILL 0 -> 1`), Dark Obsidian & Light Stone surface ramps, OKLCH-clamped Dynamic Color, protected semantic colors (`--pd-ok`, `--pd-warn`, `--pd-err`, `--pd-hires`), and Soft & Sculpted radii — and adapts shell geometry, touch ergonomics, elevation, and interaction patterns for one-handed Android 15/16 hardware.
+**Platter 1 Adaptive (P1A)** is the mobile-native companion language to **Platter 1 Dynamic (P1D)**. It inherits P1D's entire visual DNA: typography (`Cabinet Grotesk` + `Rethink Sans` with `tabular-nums`, zero monospace in UI), `Material Symbols Rounded` variable icon morphing (`FILL 0 -> 1`), Dark Obsidian & Light Stone surface ramps, OKLCH-clamped Dynamic Color, protected semantic colors (`--pd-ok`, `--pd-warn`, `--pd-err`, `--pd-hires`), and Soft & Sculpted radii, adapting shell geometry, touch ergonomics, elevation, and interaction patterns for one-handed Android 15/16 hardware.
 
 ### Core Mobile Principles
 1. **Native Android 15/16 citizen:** Full edge-to-edge rendering under transparent status and gesture navigation bars, M3 Expressive navigation geometry, and hardware back-gesture integration.
@@ -59,7 +59,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 ```
 
 ### 2.3 Locked Viewport Frame & Dynamic `<main>` Bottom Clearance
-- Root mobile shell MUST be `h-[100dvh] w-full overflow-hidden flex flex-col relative` — never scroll `html` or `body`.
+- Root mobile shell MUST be `h-[100dvh] w-full overflow-hidden flex flex-col relative` (never scroll `html` or `body`).
 - All horizontal page padding uses `var(--p1a-gutter)` (`16px`).
 - Only `<main>` scrolls (`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pd-scrollbar-none`), hiding native WebView scrollbars so they never appear or steal right-side margin on `360px` phones.
 - **`0px` Invisible Scrollbars (Locked Invariant):** Native scrollbars MUST NEVER take layout width, reserve gutters, or shift page layout anywhere across Mobile or Desktop (`scrollbar-width: none` + `::-webkit-scrollbar { width: 0; height: 0; display: none; }`).
@@ -74,7 +74,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ## 3. Touch Target Floor & Spacing Ergonomics
 
-- **Hard Minimum Floor:** Every tappable mobile control — buttons, icon buttons, tab destinations, filter pills, toggle rows, album cards, track rows, download rows, and sheet action rows — MUST have a rendered hit area of **`>= 44px`** (`min-h-[44px]`, and `min-w-[44px]` for icon-only buttons).
+- **Hard Minimum Floor:** Every tappable mobile control (buttons, icon buttons, tab destinations, filter pills, toggle rows, album cards, track rows, download rows, `SearchInput` clear buttons, and sheet action rows) MUST have a rendered hit area of **`>= 44px`** (`min-h-[44px]`, and `min-w-[44px]` for icon-only buttons). On `SearchInput`, enforce `44x44px` (`h-11 w-11`) strictly on Mobile via `mobile` prop / native shell detection so Desktop `SearchInput` stays sleek (`28-32px`).
 - **Preferred Row Heights:**
   - Standard track / download / list rows: `48px`–`56px` (`min-h-[48px]`).
   - Bottom sheet action items: `48px` (`min-h-[48px]`).
@@ -83,7 +83,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 - **Container-Free Mobile Grids & Rows (P1A Canvas-First Layout):**
   - Album grids, Artist grids, Track rows, Wanted/Mastering rows, and Download rows render **directly on `--pd-surface-0`** without heavy outer `Card` boxes or borders, freeing up horizontal breathing room on `360px` phones.
   - Grid items pair borderless `CoverImage` (`radius="md"` for albums, `radius="pill"` for circular artists) with crisp typography directly beneath.
-  - List rows use subtle horizontal hairline separators and calm tonal secondary/icon-only row actions (reserving solid `--pd-accent` strictly for primary CTAs). For interactive, active-highlighted, or drag-reorder lists (Album track rows, Artist Songs rows, `Home Layout` drag list), use standalone `1px` separator lines *between* rows — hidden immediately above and below active, hovered, or dragged rows — never combining `rounded-*` with `border-b` or `divide-y` on rounded rows. Drag-reorder rows keep balanced horizontal and vertical `items-center` padding around the 6-dot handle and `Toggle`.
+  - List rows use subtle horizontal hairline separators via `RowList` (`bare` for canvas-first mobile lists) and calm tonal secondary/icon-only row actions (reserving solid `--pd-accent` strictly for primary CTAs). Never use `divide-y` or combine `rounded-*` with `border-b` on rows; always use `RowList` / standalone `RowDivider` lines *between* rows (hidden immediately above and below active, hovered, or dragged rows). Drag-reorder rows keep balanced horizontal and vertical `items-center` padding around the 6-dot handle and `Toggle`.
   - Reserve `Card` (`radius="lg"`, `surface="surface-1"`, `16px`) for grouped Settings sections, alert/status banners, and elevated hero surfaces (Highlights cards), following the locked 3-tier radius system (`--r-sm: 8px`, `--r-lg: 16px`, `--r-pill: 9999px`, plus `3px` M3E connected joints).
 
 ---
@@ -92,13 +92,13 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 - **Geometry:** Height `var(--p1a-topbar-h)` (`56px`), top inset `padding-top: var(--p1a-safe-top)`, horizontal padding `var(--p1a-gutter)` (`16px`), `shrink-0`.
 - **Surface:** Opaque `var(--pd-surface-0)` at rest; adds subtle `1px solid var(--pd-hairline)` bottom border when `<main>` is scrolled (`scrollTop > 4`).
-- **Zero Redundant Branding:** **Never** render a `"Crate"` logo icon or `"Crate"` wordmark in the top app bar. App branding lives on the Pairing screen, About sheet, and launcher icon — never wasting header width on primary tabs.
+- **Zero Redundant Branding:** **Never** render a `"Crate"` logo icon or `"Crate"` wordmark in the top app bar. App branding lives on the Pairing screen, About sheet, and launcher icon, never wasting header width on primary tabs.
 - **Left Slot:**
-  - **Root Tabs (`Home`, `Search`, `Library`, `Downloads`):** Active page title in `Cabinet Grotesk` `24px` (`700`, `-0.025em` tracking — `.pd-display-md`).
+  - **Root Tabs (`Home`, `Search`, `Library`, `Downloads`):** Active page title in `Cabinet Grotesk` `24px` (`700`, `-0.025em` tracking, `.pd-display-md`).
   - **Pushed Detail Views (Album / Artist):** `44×44px` Back `IconButton` (`arrow_back`) + truncated title in `Cabinet Grotesk` `20px`–`22px` (`700`).
 - **Right Slot:**
   - **Warning-Only PC Status Pill:** **Hidden** when the paired PC is healthy and online. Appears **only** when `pcStatus !== 'online'` (e.g., `PC Offline` in `--pd-warn` / `--pd-err` 12% tinted pill with optional queued count) and taps through to connection status / retry.
-  - **Single Settings Button:** One `44×44px` `IconButton` (`settings`, `22px` icon, `variant="ghost"`) pushing a real **full-page Settings view** (`< Back` + `"Settings"` top bar inside `MobileShell`, with generous scrolling and clean sections — never a cramped modal sheet). Hidden while already on Settings, and never duplicated inside the bottom bar.
+  - **Single Settings Button:** One `44×44px` `IconButton` (`settings`, `22px` icon, `variant="ghost"`) pushing a real **full-page Settings view** (`< Back` + `"Settings"` top bar inside `MobileShell`, with generous scrolling and clean sections, never a cramped modal sheet). Hidden while already on Settings, and never duplicated inside the bottom bar.
 
 ---
 
@@ -129,7 +129,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 - **Surface & Shape:** Height `var(--p1a-mini-h)` (`60px`), border radius `--r-lg` (`16px`), `.pd-glass` frosted chrome, `overflow-hidden`.
 - **Internal Layout (`padding: 8px`, concentric `8px + 8px = 16px`):**
   - **Cover Art:** `44×44px`, `--r-sm` (`8px`) radius, subtle artwork glow shadow.
-  - **Track Meta:** `flex-1 min-w-0` — Track Title (`14px` `Rethink Sans` `600`, `truncate`) + Artist (`12px` `var(--pd-ink-2)`, `truncate`).
+  - **Track Meta:** `flex-1 min-w-0`: Track Title (`14px` `Rethink Sans` `600`, `truncate`) + Artist (`12px` `var(--pd-ink-2)`, `truncate`).
   - **Transport Controls (2 max, `44×44px` each):**
     1. **Play / Pause** (`44×44px` hit box, `36×36px` visual accent pill or tonal circle, `22px` `play_arrow` / `pause` with `FILL 1` morph).
     2. **Next Track** (`44×44px` hit box, `22px` `skip_next`, `FILL 1`).
@@ -151,7 +151,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 
 ### 7.1 `MobileSheet` Surface & Geometry
 - **Viewport Portal:** `MobileSheet` portals to `document.body` via `createPortal` so ancestor view-transition transforms (`.pd-view-enter`) or `<main overflow-x-hidden>` never clip or trap bottom sheets.
-- **Opaque Surface:** `MobileSheet` MUST use **opaque `var(--pd-surface-2)`** — NOT `.pd-glass` translucency — so scrolling lists, playlist imports, and mastering certificates stay razor-sharp at 60fps on Android WebView.
+- **Opaque Surface:** `MobileSheet` MUST use **opaque `var(--pd-surface-2)`** (NOT `.pd-glass` translucency) so scrolling lists, playlist imports, and mastering certificates stay razor-sharp at 60fps on Android WebView.
 - **Shape:** `border-top-left-radius: 28px; border-top-right-radius: 28px;` with `border-top: 1px solid var(--pd-hairline-strong)` and a dimmed backdrop (`rgba(0, 0, 0, 0.62)` + `backdrop-blur-xs`).
 - **Header:** Centered `36×4px` rounded drag handle (`var(--pd-ink-3)` at 40% opacity), title in `Cabinet Grotesk` `18px` (`600`), optional subtitle, and `44×44px` Close `IconButton`.
 - **Safe Bottom & Hidden Scrollbars:** Inner scroll container applies `.pd-scrollbar-none`, `overscroll-contain`, and `padding-bottom: calc(var(--p1a-safe-bottom) + 20px)`.
@@ -185,7 +185,7 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
    - Matches desktop `v2.0.3` unified artist discographies: merges local + catalog releases under `Albums`, `Singles & EPs`, and `Appears On` tabs, with Follow/Unfollow (`favorite` `FILL` morph), tappable cover `ArtworkLightbox`, and 1-tap `Grab Missing` / `Complete`.
 3. **3-Layer Progressive Disclosure & `studioTelemetry`:**
    - `studioTelemetry` from `useUiPrefsStore` is wired cleanly across all mobile tabs and detail views.
-   - **Layer 1 (Default):** Calm — only actionable states (`Upgrade`, `Suspect`, `Missing`) speak.
+   - **Layer 1 (Default):** Calm; only actionable states (`Upgrade`, `Suspect`, `Missing`) speak.
    - **Layer 2 (1-Tap Inspect):** Tapping a status badge or choosing `Mastering Details` from the long-press action sheet opens `MobileCertSheet`.
    - **Layer 3 (`studioTelemetry: true`):** Reveals inline `tabular-nums` audio specs (`24/96`, `16/44.1`, `320k`) and live peer transfer speeds in `Downloads`.
 4. **Sane Haptics Policy (Zero Regression):**
@@ -200,4 +200,4 @@ Defined on `:root` (or `.p1a-shell`) alongside P1D tokens:
 ## 9. Verification & Sandbox Reference
 
 - The live dev sandbox (`src/dev/DesignSystemSandbox.tsx`) includes a **`Desktop | Phone (390×844)`** switcher rendering an interactive `390×844` Android phone preview of every locked P1A primitive (`56px` page-title top bar, `16px` gutters, concentric `Card` grid, `44px+` rows with `1` primary action + long-press action sheet, `60px` `.pd-glass` Mini Player, Android 16 `64×32px` pill-indicator bottom nav, and opaque `28px`-top `MobileSheet`).
-- Every P1A change must pass `pnpm ui-check` (zero `font-mono`, zero native controls/tooltips, zero `rounded-*` + `border-b` collisions, zero banned copy leaks), `pnpm typecheck`, and `pnpm build` before release.
+- Every P1A change must pass `pnpm ui-check` (zero `font-mono`, zero native controls/tooltips, zero `rounded-*` + `border-b` collisions, zero `divide-y`, zero 4th-tier radii, zero unsafe DOM/eval sinks, zero em dashes, zero banned copy leaks), `pnpm typecheck`, and `pnpm build` before release.

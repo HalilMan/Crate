@@ -33,6 +33,7 @@ import {
   CoverImage,
   EmptyState,
   Icon,
+  RowList,
   SearchInput,
   Segmented,
   Skeleton,
@@ -595,6 +596,7 @@ export function MobileShelfTab({
 
           <div className="flex w-full min-w-0 items-center gap-2">
             <SearchInput
+              mobile
               size="lg"
               value={filter}
               onValueChange={setFilter}
@@ -713,7 +715,7 @@ export function MobileShelfTab({
                 />
               ) : libraryLayout === 'list' ? (
                 <div ref={albumListRef} className="space-y-3">
-                  <div className="divide-y divide-[var(--pd-hairline)]">
+                  <RowList bare>
                     {stackedAlbums.slice(0, albumLimit).map((entry, idx) => {
                       const alb = entry.primary;
                       const isStacked = entry.editions.length > 1;
@@ -805,7 +807,7 @@ export function MobileShelfTab({
                         </button>
                       );
                     })}
-                  </div>
+                  </RowList>
                   <ProgressiveSentinel
                     hasMore={stackedAlbums.length > albumLimit}
                     remaining={stackedAlbums.length - albumLimit}
@@ -990,7 +992,7 @@ export function MobileShelfTab({
             />
           ) : libraryLayout === 'list' ? (
             <div ref={artistListRef} className="space-y-3">
-              <div className="divide-y divide-[var(--pd-hairline)]">
+              <RowList bare>
                 {filteredArtists.slice(0, artistLimit).map((ar, idx) => (
                   <button
                     key={ar.id}
@@ -1057,7 +1059,7 @@ export function MobileShelfTab({
                     </div>
                   </button>
                 ))}
-              </div>
+              </RowList>
               <ProgressiveSentinel
                 hasMore={filteredArtists.length > artistLimit}
                 remaining={filteredArtists.length - artistLimit}

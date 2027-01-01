@@ -59,7 +59,9 @@ import {
   HorizontalRail,
   Icon,
   Input,
+  ListRow,
   OwnedCoverBadge,
+  RowList,
   SearchInput,
   Segmented,
   Select,
@@ -464,9 +466,6 @@ export function DigPage({
         catalogData.tracks.length > 0 ||
         catalogData.url_intent),
   );
-
-  const [hoveredHeroSongIdx, setHoveredHeroSongIdx] = useState<number | null>(null);
-  const [hoveredAllSongIdx, setHoveredAllSongIdx] = useState<number | null>(null);
 
   const peerSeqRef = useRef(0);
   const peerSearchMut = useMutation({
@@ -1755,6 +1754,20 @@ export function DigPage({
                                 background: `linear-gradient(90deg, rgba(${topScrimRgb},${isLightTheme ? 0.5 : 0.7}) 0%, rgba(${topScrimRgb},0) 62%)`,
                               }}
                             />
+                            {isTrackPlaying && (
+                              <span
+                                data-top-result-eq="true"
+                                aria-label="Playing"
+                                style={{
+                                  borderRadius: 'var(--r-pill)',
+                                  backgroundColor: 'rgba(12, 12, 16, 0.64)',
+                                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                                }}
+                                className="pointer-events-none absolute top-4 right-4 z-10 inline-flex h-7 items-center justify-center px-2.5 backdrop-blur-md"
+                              >
+                                <MicroEqualizer active tone="inverse" />
+                              </span>
+                            )}
                           </>
                         )}
                         <div
@@ -1859,22 +1872,11 @@ export function DigPage({
                               Grab
                             </Button>
                           )}
-                          {isTrack && (
-                            <span
-                              className={`ml-auto transition-opacity ${
-                                isTrackPlaying
-                                  ? 'opacity-100'
-                                  : 'opacity-0 group-hover/top:opacity-100 group-focus-within/top:opacity-100'
-                              }`}
-                            >
-                              <MicroEqualizer active={isTrackPlaying} />
-                            </span>
-                          )}
                         </div>
                       </div>
                     </section>
 
-                    {/* Right: Top Songs (4 compact rows, tight symmetric padding, exact equal height with Top Result) */}
+                    {/* Right: Top Songs (4 standard rows, symmetrical p-2 container, exact equal height with Top Result) */}
                     {topHeroTracks.length > 0 && (
                       <section className="flex min-w-0 flex-col gap-2.5">
                         <div className="flex min-h-[32px] items-center justify-between gap-2">
@@ -1890,12 +1892,11 @@ export function DigPage({
                             </Button>
                           )}
                         </div>
-                        <Card
-                          padding="none"
+                        <RowList
                           data-search-songs-card="true"
-                          className="flex h-full flex-1 flex-col justify-start overflow-hidden p-2"
+                          className="h-full flex-1 justify-start"
                         >
-                          {topHeroTracks.map((tr: CatalogTrackResult, idx: number) => {
+                          {topHeroTracks.map((tr: CatalogTrackResult) => {
                             const job = findJobForTrack(jobs, {
                               catalogTrackId: tr.id,
                               artist: tr.artist_name,
@@ -1916,141 +1917,83 @@ export function DigPage({
                               srcUrl: tr.preview_url ?? '',
                             });
                             const rowPlaying = rowActive && isPlayerPlaying;
-                            const prevTr = idx > 0 ? topHeroTracks[idx - 1] : null;
-                            const prevActive =
-                              prevTr != null &&
-                              isSamePlayerTrack(currentTrack, {
-                                localTrackId: prevTr.local_track_id ?? null,
-                                catalogTrackId: prevTr.id,
-                                srcUrl: prevTr.preview_url ?? '',
-                              });
-                            const hideHeroSep =
-                              rowActive ||
-                              prevActive ||
-                              hoveredHeroSongIdx === idx ||
-                              hoveredHeroSongIdx === idx - 1;
 
                             return (
-                              <div
+                              <TrackRow
                                 key={`${tr.provider}-${tr.id}`}
-                                onMouseEnter={() => setHoveredHeroSongIdx(idx)}
-                                onMouseLeave={() =>
-                                  setHoveredHeroSongIdx((cur) => (cur === idx ? null : cur))
+                                density="standard"
+                                active={rowActive}
+                                playing={rowPlaying}
+                                coverUrl={mediaUrl(tr.cover_url)}
+                                coverAlt={tr.title}
+                                playbackSlot="cover"
+                                onPlay={() => playCatalogTrackNow(tr)}
+                                onClick={() => playCatalogTrackNow(tr)}
+                                playLabel={
+                                  rowPlaying
+                                    ? `Pause ${tr.title}`
+                                    : tr.local_track_id
+                                      ? `Play ${tr.title}`
+                                      : `Play 30s preview of ${tr.title}`
                                 }
-                                className="flex flex-col"
-                              >
-                                {idx > 0 && (
-                                  <div
-                                    aria-hidden="true"
-                                    className={`mx-2 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
-                                      hideHeroSep ? 'opacity-0' : 'opacity-100'
-                                    }`}
+                                title={<SearchHighlightText text={tr.title} query={input} />}
+                                subtitle={
+                                  <SearchHighlightText
+                                    text={tr.artist_name}
+                                    query={input}
                                   />
-                                )}
-                                <TrackRow
-                                  active={rowActive}
-                                  playing={rowPlaying}
-                                  className="rounded-[8px] !px-2 py-2"
-                                  leading={
-                                    <button
-                                      type="button"
-                                      onClick={() => playCatalogTrackNow(tr)}
-                                      style={{ borderRadius: 'var(--r-sm)' }}
-                                      className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                                      aria-label={
-                                        rowPlaying
-                                          ? `Pause ${tr.title}`
-                                          : tr.local_track_id
-                                            ? `Play ${tr.title}`
-                                            : `Play 30s preview of ${tr.title}`
-                                      }
-                                      data-pd-tooltip={
-                                        rowPlaying
-                                          ? 'Pause'
-                                          : tr.local_track_id
-                                            ? 'Play local file'
-                                            : 'Play 30s preview'
-                                      }
-                                    >
-                                      <CoverImage
-                                        src={mediaUrl(tr.cover_url)}
-                                        alt={tr.title}
-                                        radius="sm"
-                                        fallbackIconSize={18}
-                                      />
-                                      <div
-                                        data-search-play-overlay="true"
-                                        className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/art:opacity-100"
-                                      >
-                                        <Icon
-                                          name={rowPlaying ? 'pause' : 'play_arrow'}
-                                          size={18}
-                                          filled
-                                          className="text-white"
-                                        />
-                                      </div>
-                                    </button>
-                                  }
-                                  title={<SearchHighlightText text={tr.title} query={input} />}
-                                  subtitle={
-                                    <SearchHighlightText
-                                      text={tr.artist_name}
-                                      query={input}
-                                    />
-                                  }
-                                  duration={fmtMs(tr.duration_ms)}
-                                  actions={
-                                    <InlineTrackAction
-                                      compact
-                                      owned={!!tr.local_track_id}
-                                      ownedSlot={
-                                        tr.local_track_id ? (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              openForLocalTrack({
-                                                localTrackId: tr.local_track_id!,
-                                                title: tr.title,
-                                                artist: tr.artist_name,
-                                                album: tr.album_title,
-                                              })
-                                            }
-                                            className="pd-press cursor-pointer"
-                                            data-pd-tooltip="Open Mastering Details"
-                                          >
-                                            {isLossyOwned ? (
-                                              <Badge tone="warn" icon="upgrade">
-                                                Upgrade
-                                              </Badge>
-                                            ) : studioTelemetry ? (
-                                              <Badge
-                                                tone={
-                                                  tr.local_quality_tier === 'hires_verified'
-                                                    ? 'hires'
-                                                    : 'ok'
-                                                }
-                                                icon="verified"
-                                              >
-                                                {tr.local_codec?.toUpperCase() || 'FLAC'}
-                                              </Badge>
-                                            ) : (
-                                              <Badge tone="ok" icon="check_circle">
-                                                Owned
-                                              </Badge>
-                                            )}
-                                          </button>
-                                        ) : undefined
-                                      }
-                                      job={job}
-                                      optimisticQueued={!!optimisticKeys[tKey]}
-                                      onDownload={() => enqueueTrack(tr)}
-                                    />
-                                  }
-                                />
-                              </div>
+                                }
+                                duration={fmtMs(tr.duration_ms)}
+                                actions={
+                                  <InlineTrackAction
+                                    owned={!!tr.local_track_id}
+                                    ownedSlot={
+                                      tr.local_track_id ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openForLocalTrack({
+                                              localTrackId: tr.local_track_id!,
+                                              title: tr.title,
+                                              artist: tr.artist_name,
+                                              album: tr.album_title,
+                                            })
+                                          }
+                                          className="pd-press cursor-pointer"
+                                          data-pd-tooltip="Open Mastering Details"
+                                        >
+                                          {isLossyOwned ? (
+                                            <Badge tone="warn" icon="upgrade">
+                                              Upgrade
+                                            </Badge>
+                                          ) : studioTelemetry ? (
+                                            <Badge
+                                              tone={
+                                                tr.local_quality_tier === 'hires_verified'
+                                                  ? 'hires'
+                                                  : 'ok'
+                                              }
+                                              icon="verified"
+                                            >
+                                              {tr.local_codec?.toUpperCase() || 'FLAC'}
+                                            </Badge>
+                                          ) : (
+                                            <Badge tone="ok" icon="check_circle">
+                                              Owned
+                                            </Badge>
+                                          )}
+                                        </button>
+                                      ) : undefined
+                                    }
+                                    job={job}
+                                    optimisticQueued={!!optimisticKeys[tKey]}
+                                    onDownload={() => enqueueTrack(tr)}
+                                  />
+                                }
+                              />
                             );
                           })}
-                        </Card>
+                        </RowList>
                       </section>
                     )}
                   </div>
@@ -2334,12 +2277,12 @@ export function DigPage({
                 </section>
               )}
 
-              {/* SONGS TAB: Full ranked track list with standalone 1px dividers */}
+              {/* SONGS TAB: Full ranked track list on canonical RowList + TrackRow */}
               {catalogSection === 'tracks' && filteredCatalogTracks.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Songs</h2>
-                  <Card padding="none" className="overflow-hidden p-2">
-                    {filteredCatalogTracks.map((tr: CatalogTrackResult, idx: number) => {
+                  <RowList>
+                    {filteredCatalogTracks.map((tr: CatalogTrackResult) => {
                       const job = findJobForTrack(jobs, {
                         catalogTrackId: tr.id,
                         artist: tr.artist_name,
@@ -2360,226 +2303,169 @@ export function DigPage({
                         srcUrl: tr.preview_url ?? '',
                       });
                       const rowPlaying = rowActive && isPlayerPlaying;
-                      const prevTr = idx > 0 ? filteredCatalogTracks[idx - 1] : null;
-                      const prevActive =
-                        prevTr != null &&
-                        isSamePlayerTrack(currentTrack, {
-                          localTrackId: prevTr.local_track_id ?? null,
-                          catalogTrackId: prevTr.id,
-                          srcUrl: prevTr.preview_url ?? '',
-                        });
-                      const hideSongSep =
-                        rowActive ||
-                        prevActive ||
-                        hoveredAllSongIdx === idx ||
-                        hoveredAllSongIdx === idx - 1;
 
                       return (
-                        <div
+                        <TrackRow
                           key={`${tr.provider}-${tr.id}`}
-                          onMouseEnter={() => setHoveredAllSongIdx(idx)}
-                          onMouseLeave={() =>
-                            setHoveredAllSongIdx((cur) => (cur === idx ? null : cur))
+                          density="standard"
+                          active={rowActive}
+                          playing={rowPlaying}
+                          coverUrl={mediaUrl(tr.cover_url)}
+                          coverAlt={tr.title}
+                          playbackSlot="cover"
+                          onPlay={() => playCatalogTrackNow(tr)}
+                          onClick={() => playCatalogTrackNow(tr)}
+                          playLabel={
+                            rowPlaying
+                              ? `Pause ${tr.title}`
+                              : tr.local_track_id
+                                ? `Play ${tr.title}`
+                                : `Play 30s preview of ${tr.title}`
                           }
-                        >
-                          {idx > 0 && (
-                            <div
-                              aria-hidden="true"
-                              className={`mx-3 h-px bg-[var(--pd-hairline)] transition-opacity duration-100 ${
-                                hideSongSep ? 'opacity-0' : 'opacity-100'
-                              }`}
+                          onContextMenu={(e) =>
+                            openCrateContextMenu(
+                              e,
+                              [
+                                {
+                                  label: tr.local_track_id
+                                    ? 'Play Track'
+                                    : 'Play 30s Preview',
+                                  icon: 'play_arrow',
+                                  onSelect: () => playCatalogTrackNow(tr),
+                                },
+                                ...(tr.local_track_id
+                                  ? [
+                                      {
+                                        label: 'Mastering Details',
+                                        icon: 'graphic_eq',
+                                        onSelect: () =>
+                                          openForLocalTrack({
+                                            localTrackId: tr.local_track_id!,
+                                            title: tr.title,
+                                            artist: tr.artist_name,
+                                            album: tr.album_title,
+                                          }),
+                                      },
+                                    ]
+                                  : [
+                                      {
+                                        label: 'Grab Track',
+                                        icon: 'download',
+                                        onSelect: () => enqueueTrack(tr),
+                                      },
+                                      {
+                                        label: 'Choose Source…',
+                                        icon: 'tune',
+                                        onSelect: () => enqueueTrack(tr, true),
+                                      },
+                                    ]),
+                                ...(tr.album_id
+                                  ? [
+                                      {
+                                        label: 'Open Album',
+                                        icon: 'album',
+                                        onSelect: () =>
+                                          onOpenCatalogAlbum(tr.provider, tr.album_id),
+                                      },
+                                    ]
+                                  : []),
+                                ...(tr.artist_name
+                                  ? [
+                                      {
+                                        label: 'Open Artist',
+                                        icon: 'person',
+                                        onSelect: () =>
+                                          openArtistFromSearch(tr.provider, null, tr.artist_name),
+                                      },
+                                    ]
+                                  : []),
+                                { type: 'separator' },
+                                {
+                                  label: 'Copy Track Title',
+                                  icon: 'content_copy',
+                                  onSelect: () =>
+                                    void copyTextWithToast(
+                                      `${tr.artist_name} - ${tr.title}`,
+                                      'Copied track',
+                                    ),
+                                },
+                                ...(tr.local_track_id && !isNativeMobile()
+                                  ? [
+                                      { type: 'separator' as const },
+                                      {
+                                        label: 'Reveal in Explorer',
+                                        icon: 'folder_open',
+                                        onSelect: () => {
+                                          void api
+                                            .revealInExplorer({ track_id: tr.local_track_id! })
+                                            .catch(() => {});
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ],
+                              tr.title,
+                            )
+                          }
+                          title={<SearchHighlightText text={tr.title} query={input} />}
+                          subtitle={
+                            <SearchHighlightText
+                              text={`${tr.artist_name} · ${tr.album_title}`}
+                              query={input}
                             />
-                          )}
-                          <TrackRow
-                            active={rowActive}
-                            playing={rowPlaying}
-                            className="rounded-[8px]"
-                            onContextMenu={(e) =>
-                              openCrateContextMenu(
-                                e,
-                                [
-                                  {
-                                    label: tr.local_track_id
-                                      ? 'Play Track'
-                                      : 'Play 30s Preview',
-                                    icon: 'play_arrow',
-                                    onSelect: () => playCatalogTrackNow(tr),
-                                  },
-                                  ...(tr.local_track_id
-                                    ? [
-                                        {
-                                          label: 'Mastering Details',
-                                          icon: 'graphic_eq',
-                                          onSelect: () =>
-                                            openForLocalTrack({
-                                              localTrackId: tr.local_track_id!,
-                                              title: tr.title,
-                                              artist: tr.artist_name,
-                                              album: tr.album_title,
-                                            }),
-                                        },
-                                      ]
-                                    : [
-                                        {
-                                          label: 'Grab Track',
-                                          icon: 'download',
-                                          onSelect: () => enqueueTrack(tr),
-                                        },
-                                        {
-                                          label: 'Choose Source…',
-                                          icon: 'tune',
-                                          onSelect: () => enqueueTrack(tr, true),
-                                        },
-                                      ]),
-                                  ...(tr.album_id
-                                    ? [
-                                        {
-                                          label: 'Open Album',
-                                          icon: 'album',
-                                          onSelect: () =>
-                                            onOpenCatalogAlbum(tr.provider, tr.album_id),
-                                        },
-                                      ]
-                                    : []),
-                                  ...(tr.artist_name
-                                    ? [
-                                        {
-                                          label: 'Open Artist',
-                                          icon: 'person',
-                                          onSelect: () =>
-                                            openArtistFromSearch(tr.provider, null, tr.artist_name),
-                                        },
-                                      ]
-                                    : []),
-                                  { type: 'separator' },
-                                  {
-                                    label: 'Copy Track Title',
-                                    icon: 'content_copy',
-                                    onSelect: () =>
-                                      void copyTextWithToast(
-                                        `${tr.artist_name} — ${tr.title}`,
-                                        'Copied track',
-                                      ),
-                                  },
-                                  ...(tr.local_track_id && !isNativeMobile()
-                                    ? [
-                                        { type: 'separator' as const },
-                                        {
-                                          label: 'Reveal in Explorer',
-                                          icon: 'folder_open',
-                                          onSelect: () => {
-                                            void api
-                                              .revealInExplorer({ track_id: tr.local_track_id! })
-                                              .catch(() => {});
-                                          },
-                                        },
-                                      ]
-                                    : []),
-                                ],
-                                tr.title,
-                              )
-                            }
-                            leading={
-                              <button
-                                type="button"
-                                onClick={() => playCatalogTrackNow(tr)}
-                                style={{ borderRadius: 'var(--r-sm)' }}
-                                className="pd-press group/art relative h-10 w-10 shrink-0 overflow-hidden bg-[var(--pd-surface-3)]"
-                                aria-label={
-                                  rowPlaying
-                                    ? `Pause ${tr.title}`
-                                    : tr.local_track_id
-                                      ? `Play ${tr.title}`
-                                      : `Play 30s preview of ${tr.title}`
-                                }
-                                data-pd-tooltip={
-                                  rowPlaying
-                                    ? 'Pause'
-                                    : tr.local_track_id
-                                      ? 'Play local file'
-                                      : 'Play 30s preview'
-                                }
-                              >
-                                <CoverImage
-                                  src={mediaUrl(tr.cover_url)}
-                                  alt={tr.title}
-                                  radius="sm"
-                                  fallbackIconSize={18}
-                                />
-                                <div
-                                  data-search-play-overlay="true"
-                                  className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/art:opacity-100"
-                                >
-                                  <Icon
-                                    name={rowPlaying ? 'pause' : 'play_arrow'}
-                                    size={18}
-                                    filled
-                                    className="text-white"
-                                  />
-                                </div>
-                              </button>
-                            }
-                            title={<SearchHighlightText text={tr.title} query={input} />}
-                            subtitle={
-                              <SearchHighlightText
-                                text={`${tr.artist_name} · ${tr.album_title}`}
-                                query={input}
-                              />
-                            }
-                            duration={fmtMs(tr.duration_ms)}
-                            actions={
-                              <InlineTrackAction
-                                compact
-                                owned={!!tr.local_track_id}
-                                ownedSlot={
-                                  tr.local_track_id ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openForLocalTrack({
-                                          localTrackId: tr.local_track_id!,
-                                          title: tr.title,
-                                          artist: tr.artist_name,
-                                          album: tr.album_title,
-                                        })
-                                      }
-                                      className="pd-press cursor-pointer"
-                                      data-pd-tooltip="Open Mastering Details"
-                                    >
-                                      {isLossyOwned ? (
-                                        <Badge tone="warn" icon="upgrade">
-                                          Upgrade
-                                        </Badge>
-                                      ) : studioTelemetry ? (
-                                        <Badge
-                                          tone={
-                                            tr.local_quality_tier === 'hires_verified'
-                                              ? 'hires'
-                                              : 'ok'
-                                          }
-                                          icon="verified"
-                                        >
-                                          {tr.local_codec?.toUpperCase() || 'FLAC'}
-                                        </Badge>
-                                      ) : (
-                                        <Badge tone="ok" icon="check_circle">
-                                          Owned
-                                        </Badge>
-                                      )}
-                                    </button>
-                                  ) : undefined
-                                }
-                                job={job}
-                                optimisticQueued={!!optimisticKeys[tKey]}
-                                onDownload={() => enqueueTrack(tr)}
-                                onChooseSource={() => enqueueTrack(tr, true)}
-                              />
-                            }
-                          />
-                        </div>
+                          }
+                          duration={fmtMs(tr.duration_ms)}
+                          actions={
+                            <InlineTrackAction
+                              owned={!!tr.local_track_id}
+                              ownedSlot={
+                                tr.local_track_id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openForLocalTrack({
+                                        localTrackId: tr.local_track_id!,
+                                        title: tr.title,
+                                        artist: tr.artist_name,
+                                        album: tr.album_title,
+                                      })
+                                    }
+                                    className="pd-press cursor-pointer"
+                                    data-pd-tooltip="Open Mastering Details"
+                                  >
+                                    {isLossyOwned ? (
+                                      <Badge tone="warn" icon="upgrade">
+                                        Upgrade
+                                      </Badge>
+                                    ) : studioTelemetry ? (
+                                      <Badge
+                                        tone={
+                                          tr.local_quality_tier === 'hires_verified'
+                                            ? 'hires'
+                                            : 'ok'
+                                        }
+                                        icon="verified"
+                                      >
+                                        {tr.local_codec?.toUpperCase() || 'FLAC'}
+                                      </Badge>
+                                    ) : (
+                                      <Badge tone="ok" icon="check_circle">
+                                        Owned
+                                      </Badge>
+                                    )}
+                                  </button>
+                                ) : undefined
+                              }
+                              job={job}
+                              optimisticQueued={!!optimisticKeys[tKey]}
+                              onDownload={() => enqueueTrack(tr)}
+                              onChooseSource={() => enqueueTrack(tr, true)}
+                            />
+                          }
+                        />
                       );
                     })}
-                  </Card>
+                  </RowList>
                 </section>
               )}
             </div>
@@ -2677,101 +2563,9 @@ export function DigPage({
                   }
                 />
               ) : (
-                <Card padding="none" className="overflow-hidden py-1">
-                  {filteredCandidates.slice(0, peerVisibleCount).map((c, idx) => {
-                      const base = c.filename.split(/[\\/]/).pop() ?? c.filename;
-                      const cleanName = base.replace(/\.[^.]+$/, '');
-                      const job = findJobForTrack(jobs, {
-                        artist: 'Soulseek Direct',
-                        track: cleanName,
-                      });
-                      const tKey = trackOptimisticKey({
-                        artist: 'Soulseek Direct',
-                        track: cleanName,
-                      });
-
-                      return (
-                        <div key={`${c.username}-${c.filename}-${idx}`}>
-                          {idx > 0 && (
-                            <div
-                              aria-hidden="true"
-                              className="mx-4 h-px bg-[var(--pd-hairline)]"
-                            />
-                          )}
-                          <div
-                          onContextMenu={(e) =>
-                            openCrateContextMenu(
-                              e,
-                              [
-                                {
-                                  label: 'Grab File',
-                                  icon: 'download',
-                                  onSelect: () => grabDirectCandidate(c),
-                                },
-                                { type: 'separator' },
-                                {
-                                  label: 'Copy Filename',
-                                  icon: 'content_copy',
-                                  onSelect: () => void copyTextWithToast(base, 'Copied filename'),
-                                },
-                                {
-                                  label: 'Copy Peer Name',
-                                  icon: 'person',
-                                  onSelect: () =>
-                                    void copyTextWithToast(c.username, 'Copied peer name'),
-                                },
-                              ],
-                              base,
-                            )
-                          }
-                          className="flex min-h-[54px] items-center gap-3 px-4 py-2 transition-colors hover:bg-[var(--pd-surface-3)]"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                                {base}
-                              </p>
-                              {c.is_outlier_suspect && (
-                                <Badge tone="warn" icon="warning">
-                                  Outlier
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
-                              <span className="selectable">{c.username}</span> ·{' '}
-                              {c.codec.toUpperCase()}
-                              {studioTelemetry && c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
-                              {studioTelemetry && c.sample_rate
-                                ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz`
-                                : ''}
-                              {studioTelemetry && c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''}
-                              {studioTelemetry ? ` · ${fmtBytes(c.size)}` : ''} ·{' '}
-                              <span
-                                style={{
-                                  color: c.has_free_slot ? 'var(--pd-ok-ink)' : 'var(--pd-warn-ink)',
-                                }}
-                              >
-                                {c.has_free_slot ? 'Free slot' : `Queue ${c.queue_length}`}
-                              </span>
-                              {studioTelemetry ? ` · ${fmtSpeed(c.upload_speed_bps)}` : ''}
-                            </p>
-                          </div>
-                          <InlineTrackAction
-                            compact
-                            job={job}
-                            optimisticQueued={!!optimisticKeys[tKey]}
-                            idleLabel="Grab"
-                            onDownload={() => grabDirectCandidate(c)}
-                          />
-                        </div>
-                        </div>
-                      );
-                    })}
-                  {filteredCandidates.length > peerVisibleCount && (
-                    <div
-                      style={{ borderTop: '1px solid var(--pd-hairline)' }}
-                      className="flex items-center justify-center px-4 py-3"
-                    >
+                <RowList
+                  footer={
+                    filteredCandidates.length > peerVisibleCount ? (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -2780,9 +2574,90 @@ export function DigPage({
                       >
                         Show more ({filteredCandidates.length - peerVisibleCount} remaining)
                       </Button>
-                    </div>
-                  )}
-                </Card>
+                    ) : undefined
+                  }
+                >
+                  {filteredCandidates.slice(0, peerVisibleCount).map((c, idx) => {
+                    const base = c.filename.split(/[\\/]/).pop() ?? c.filename;
+                    const cleanName = base.replace(/\.[^.]+$/, '');
+                    const job = findJobForTrack(jobs, {
+                      artist: 'Soulseek Direct',
+                      track: cleanName,
+                    });
+                    const tKey = trackOptimisticKey({
+                      artist: 'Soulseek Direct',
+                      track: cleanName,
+                    });
+
+                    return (
+                      <ListRow
+                        key={`${c.username}-${c.filename}-${idx}`}
+                        density="standard"
+                        title={base}
+                        badges={
+                          c.is_outlier_suspect ? (
+                            <Badge tone="warn" icon="warning">
+                              Outlier
+                            </Badge>
+                          ) : undefined
+                        }
+                        subtitle={
+                          <span className="pd-tabular">
+                            <span className="selectable">{c.username}</span> ·{' '}
+                            {c.codec.toUpperCase()}
+                            {studioTelemetry && c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
+                            {studioTelemetry && c.sample_rate
+                              ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz`
+                              : ''}
+                            {studioTelemetry && c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''}
+                            {studioTelemetry ? ` · ${fmtBytes(c.size)}` : ''} ·{' '}
+                            <span
+                              style={{
+                                color: c.has_free_slot ? 'var(--pd-ok-ink)' : 'var(--pd-warn-ink)',
+                              }}
+                            >
+                              {c.has_free_slot ? 'Free slot' : `Queue ${c.queue_length}`}
+                            </span>
+                            {studioTelemetry ? ` · ${fmtSpeed(c.upload_speed_bps)}` : ''}
+                          </span>
+                        }
+                        onContextMenu={(e) =>
+                          openCrateContextMenu(
+                            e,
+                            [
+                              {
+                                label: 'Grab File',
+                                icon: 'download',
+                                onSelect: () => grabDirectCandidate(c),
+                              },
+                              { type: 'separator' },
+                              {
+                                label: 'Copy Filename',
+                                icon: 'content_copy',
+                                onSelect: () => void copyTextWithToast(base, 'Copied filename'),
+                              },
+                              {
+                                label: 'Copy Peer Name',
+                                icon: 'person',
+                                onSelect: () =>
+                                  void copyTextWithToast(c.username, 'Copied peer name'),
+                              },
+                            ],
+                            base,
+                          )
+                        }
+                        actions={
+                          <InlineTrackAction
+                            job={job}
+                            optimisticQueued={!!optimisticKeys[tKey]}
+                            idleLabel="Grab"
+                            onDownload={() => grabDirectCandidate(c)}
+                          />
+                        }
+                      />
+                    );
+                  })}
+                </RowList>
               )}
             </div>
           )}

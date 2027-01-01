@@ -85,7 +85,7 @@ export function BatchTagEditModal({
         title: `Updated tags on ${res.updated_count} ${res.updated_count === 1 ? 'track' : 'tracks'}`,
         subtitle:
           res.failed_count > 0
-            ? `${res.failed_count} failed — cover art and lyrics preserved`
+            ? `${res.failed_count} failed; cover art and lyrics preserved`
             : 'Cover art and .lrc lyrics preserved untouched',
         tone: res.failed_count > 0 ? 'default' : 'success',
       });

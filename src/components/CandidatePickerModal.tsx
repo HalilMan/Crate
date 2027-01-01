@@ -4,10 +4,10 @@ import { api } from '../api/client';
 import type { DownloadJob, SoulseekCandidate } from '../api/types';
 import { useCandidatePickerStore } from '../state/candidatePicker';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { Badge, Button, Card, EmptyState, Modal, SearchInput, Skeleton } from '../ui';
+import { Badge, Button, Card, EmptyState, ListRow, Modal, RowList, SearchInput, Skeleton } from '../ui';
 
 function fmtBytes(n: number): string {
-  if (!n || n <= 0) return '—';
+  if (!n || n <= 0) return '-';
   if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / 1024).toFixed(0)} KB`;
 }
@@ -19,7 +19,7 @@ function fmtSpeed(bps: number): string {
 }
 
 function fmtSec(s?: number | null): string {
-  if (!s || s <= 0) return '—';
+  if (!s || s <= 0) return '-';
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
@@ -163,7 +163,7 @@ function CandidatePickerContent({
             <span>
               Swarm ceiling:{' '}
               <strong className="text-[var(--pd-hires)]">
-                {data?.swarm_ceiling_label ?? (isFetching ? 'Scanning peers…' : '—')}
+                {data?.swarm_ceiling_label ?? (isFetching ? 'Scanning peers…' : '-')}
               </strong>
             </span>
           ) : (
@@ -201,20 +201,17 @@ function CandidatePickerContent({
             </div>
           </Card>
         ) : isFetching && candidates.length === 0 ? (
-          <Card padding="none" surface="surface-1" className="overflow-hidden">
+          <RowList surface="surface-1">
             {Array.from({ length: 4 }).map((_, idx) => (
-              <div key={idx}>
-                {idx > 0 && <div aria-hidden="true" className="mx-4 h-px bg-[var(--pd-hairline)]" />}
-                <div className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <Skeleton className="h-4 w-3/5" radius="sm" />
-                    <Skeleton className="h-3 w-2/5" radius="sm" />
-                  </div>
-                  <Skeleton className="h-8 w-20 shrink-0" radius="pill" />
+              <div key={idx} className="flex items-center justify-between gap-3 p-2">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-3/5" radius="sm" />
+                  <Skeleton className="h-3 w-2/5" radius="sm" />
                 </div>
+                <Skeleton className="h-8 w-20 shrink-0" radius="pill" />
               </div>
             ))}
-          </Card>
+          </RowList>
         ) : candidates.length === 0 ? (
           <EmptyState
             icon="search_off"
@@ -239,106 +236,98 @@ function CandidatePickerContent({
             }
           />
         ) : (
-          <Card padding="none" surface="surface-1" className="overflow-hidden">
-            <div>
-              {candidates.map((c, idx) => {
-                const fileBase = c.filename.split(/[\\/]/).pop() ?? c.filename;
-                const folderHint = c.directory.split(/[\\/]/).slice(-2).join(' / ');
-                const isCurrent =
-                  job.chosen_peer === c.username && job.chosen_remote_path === c.filename;
-                const isLossless = !c.is_lossy;
+          <RowList surface="surface-1">
+            {candidates.map((c, idx) => {
+              const fileBase = c.filename.split(/[\\/]/).pop() ?? c.filename;
+              const folderHint = c.directory.split(/[\\/]/).slice(-2).join(' / ');
+              const isCurrent =
+                job.chosen_peer === c.username && job.chosen_remote_path === c.filename;
+              const isLossless = !c.is_lossy;
 
-                return (
-                  <div key={`${c.username}-${c.filename}-${idx}`}>
-                    {idx > 0 && (
-                      <div aria-hidden="true" className="mx-4 h-px bg-[var(--pd-hairline)]" />
-                    )}
-                    <div
-                      style={{
-                        backgroundColor: isCurrent
-                          ? 'color-mix(in srgb, var(--pd-accent) 10%, transparent)'
-                          : undefined,
-                      }}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-[var(--pd-surface-3)]/50"
-                    >
-                      <div className="min-w-[200px] flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                            {fileBase}
-                          </p>
-                          {!studioTelemetry && (
-                            <Badge tone={isLossless ? 'ok' : 'neutral'}>
-                              {isLossless ? 'Lossless' : 'Lossy'}
-                            </Badge>
+              return (
+                <ListRow
+                  key={`${c.username}-${c.filename}-${idx}`}
+                  density="standard"
+                  active={isCurrent}
+                  title={fileBase}
+                  badges={
+                    <>
+                      {!studioTelemetry && (
+                        <Badge tone={isLossless ? 'ok' : 'neutral'}>
+                          {isLossless ? 'Lossless' : 'Lossy'}
+                        </Badge>
+                      )}
+                      {c.is_outlier_suspect && (
+                        <Badge tone="warn" icon="warning">
+                          Outlier
+                        </Badge>
+                      )}
+                      {c.peer_on_cooldown && (
+                        <Badge tone="err" icon="schedule">
+                          Cooldown
+                        </Badge>
+                      )}
+                      {c.artist_match === false && <Badge tone="warn">Artist?</Badge>}
+                      {c.is_fallback_match && <Badge tone="neutral">Fallback</Badge>}
+                      {isCurrent && <Badge tone="accent">Active</Badge>}
+                    </>
+                  }
+                  subtitle={
+                    <div className="space-y-0.5">
+                      {studioTelemetry && folderHint && (
+                        <p className="selectable pd-caption truncate text-[var(--pd-ink-3)]">
+                          {folderHint}
+                        </p>
+                      )}
+                      {studioTelemetry ? (
+                        <div className="pd-caption pd-tabular flex flex-wrap items-center gap-2 text-[var(--pd-ink-2)]">
+                          <span className="font-semibold text-[var(--pd-ink-1)]">
+                            {c.codec.toUpperCase()}
+                            {c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
+                            {c.sample_rate ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz` : ''}
+                            {c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''}
+                          </span>
+                          <span>· {fmtSec(c.duration_sec)}</span>
+                          {c.duration_diff_sec != null && c.duration_diff_sec > 10 && (
+                            <span className="text-[var(--pd-warn-ink)]">(±{c.duration_diff_sec}s)</span>
                           )}
-                          {c.is_outlier_suspect && (
-                            <Badge tone="warn" icon="warning">
-                              Outlier
-                            </Badge>
+                          <span>· {fmtBytes(c.size)}</span>
+                          <span className="selectable">· {c.username}</span>
+                          {c.has_free_slot ? (
+                            <span className="text-[var(--pd-ok-ink)]">Free slot</span>
+                          ) : (
+                            <span className="text-[var(--pd-warn-ink)]">Queue {c.queue_length}</span>
                           )}
-                          {c.peer_on_cooldown && (
-                            <Badge tone="err" icon="schedule">
-                              Cooldown
-                            </Badge>
-                          )}
-                          {c.artist_match === false && <Badge tone="warn">Artist?</Badge>}
-                          {c.is_fallback_match && <Badge tone="neutral">Fallback</Badge>}
-                          {isCurrent && <Badge tone="accent">Active</Badge>}
+                          <span>· {fmtSpeed(c.upload_speed_bps)}</span>
                         </div>
-                        {studioTelemetry && folderHint && (
-                          <p className="selectable pd-caption truncate text-[var(--pd-ink-3)]">
-                            {folderHint}
-                          </p>
-                        )}
-                        {studioTelemetry ? (
-                          <div className="pd-caption pd-tabular mt-1 flex flex-wrap items-center gap-2 text-[var(--pd-ink-2)]">
-                            <span className="font-semibold text-[var(--pd-ink-1)]">
-                              {c.codec.toUpperCase()}
-                              {c.bit_depth ? ` ${c.bit_depth}-bit` : ''}
-                              {c.sample_rate ? ` / ${(c.sample_rate / 1000).toFixed(1)} kHz` : ''}
-                              {c.bitrate_kbps ? ` ${c.bitrate_kbps} kbps` : ''}
-                            </span>
-                            <span>· {fmtSec(c.duration_sec)}</span>
-                            {c.duration_diff_sec != null && c.duration_diff_sec > 10 && (
-                              <span className="text-[var(--pd-warn-ink)]">(±{c.duration_diff_sec}s)</span>
-                            )}
-                            <span>· {fmtBytes(c.size)}</span>
-                            <span className="selectable">· {c.username}</span>
-                            {c.has_free_slot ? (
-                              <span className="text-[var(--pd-ok-ink)]">Free slot</span>
-                            ) : (
-                              <span className="text-[var(--pd-warn-ink)]">Queue {c.queue_length}</span>
-                            )}
-                            <span>· {fmtSpeed(c.upload_speed_bps)}</span>
-                          </div>
-                        ) : (
-                          <div className="pd-caption pd-tabular mt-1 flex flex-wrap items-center gap-2 text-[var(--pd-ink-2)]">
-                            {c.has_free_slot ? (
-                              <span className="text-[var(--pd-ok-ink)]">Free slot</span>
-                            ) : (
-                              <span className="text-[var(--pd-warn-ink)]">Queued</span>
-                            )}
-                            {c.duration_sec ? <span>· {fmtSec(c.duration_sec)}</span> : null}
-                            <span>· Score {Math.round(c.score)}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        icon="download"
-                        loading={selectMut.isPending}
-                        onClick={() => selectMut.mutate(c)}
-                      >
-                        Grab
-                      </Button>
+                      ) : (
+                        <div className="pd-caption pd-tabular flex flex-wrap items-center gap-2 text-[var(--pd-ink-2)]">
+                          {c.has_free_slot ? (
+                            <span className="text-[var(--pd-ok-ink)]">Free slot</span>
+                          ) : (
+                            <span className="text-[var(--pd-warn-ink)]">Queued</span>
+                          )}
+                          {c.duration_sec ? <span>· {fmtSec(c.duration_sec)}</span> : null}
+                          <span>· Score {Math.round(c.score)}</span>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
+                  }
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon="download"
+                      loading={selectMut.isPending}
+                      onClick={() => selectMut.mutate(c)}
+                    >
+                      Grab
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </RowList>
         )}
       </div>
     </Modal>

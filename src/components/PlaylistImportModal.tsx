@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { PlaylistImportResponse } from '../api/types';
 import { useEnqueueDownloads } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { Badge, Button, Card, CoverImage, Input, Modal } from '../ui';
+import { Badge, Button, Card, CoverImage, Input, ListRow, Modal, RowList } from '../ui';
 
 export function PlaylistImportModal({
   open,
@@ -128,33 +128,35 @@ export function PlaylistImportModal({
               </div>
             </Card>
 
-            <Card padding="none" surface="surface-2" className="overflow-hidden">
-              <div className="divide-y divide-[var(--pd-hairline)]">
-                {result.tracks.map((tr) => (
-                  <div key={tr.index} className="flex min-w-0 items-center gap-3 px-3 py-2.5 sm:px-4">
+            <RowList surface="surface-2">
+              {result.tracks.map((tr) => (
+                <ListRow
+                  key={tr.index}
+                  density="compact"
+                  leading={
                     <span className="pd-caption pd-tabular w-6 shrink-0 text-right text-[var(--pd-ink-3)]">
                       {tr.index}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                        {tr.title}
-                      </p>
-                      <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                        {tr.artist_name}
-                        {tr.album_title ? ` · ${tr.album_title}` : ''}
-                      </p>
-                    </div>
-                    {tr.local_track_id ? (
+                  }
+                  title={tr.title}
+                  subtitle={
+                    <>
+                      {tr.artist_name}
+                      {tr.album_title ? ` · ${tr.album_title}` : ''}
+                    </>
+                  }
+                  trailing={
+                    tr.local_track_id ? (
                       <Badge tone="ok" icon="check_circle">
                         {studioTelemetry ? tr.local_codec?.toUpperCase() || 'Owned' : 'Owned'}
                       </Badge>
                     ) : (
                       <Badge tone="accent">Missing</Badge>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
+                    )
+                  }
+                />
+              ))}
+            </RowList>
           </div>
         )}
       </div>

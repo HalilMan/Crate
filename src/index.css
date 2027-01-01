@@ -51,7 +51,7 @@
 }
 
 @layer base {
-  /* PD1 Global Bridge — maps legacy --crate-* tokens onto authoritative --pd-* tokens */
+  /* PD1 Global Bridge - maps legacy --crate-* tokens onto authoritative --pd-* tokens */
   :root,
   html[data-theme="obsidian"],
   html[data-theme="linen"] {

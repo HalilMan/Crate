@@ -5,7 +5,7 @@ import type { DuplicateGroup, DuplicateTrackItem } from '../api/types';
 import { mediaUrl } from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { Badge, Button, Card, CoverImage, EmptyState, Icon, Modal, Skeleton } from '../ui';
+import { Badge, Button, Card, CoverImage, EmptyState, Icon, ListRow, Modal, RowList, Skeleton } from '../ui';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -326,65 +326,60 @@ export function DuplicatesModal({
                     </div>
                   </div>
 
-                  {/* Side-by-side Keeper vs Duplicate(s) */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {/* Keeper vs Duplicate(s) on canonical RowList */}
+                  <RowList surface="surface-2">
                     {group.tracks.map((tr) => {
                       const isKeeper = tr.track_id === keeper.track_id;
                       return (
-                        <button
+                        <ListRow
                           key={tr.track_id}
-                          type="button"
+                          density="standard"
+                          active={isKeeper}
                           onClick={() =>
                             setKeeperOverrides((prev) => ({
                               ...prev,
                               [group.group_id]: tr.track_id,
                             }))
                           }
-                          style={{
-                            borderRadius: 'var(--r-sm)',
-                            backgroundColor: isKeeper
-                              ? 'var(--pd-accent-soft)'
-                              : 'var(--pd-surface-2)',
-                          }}
-                          className="pd-press flex w-full cursor-pointer items-center justify-between gap-2.5 p-2.5 text-left transition-colors"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <Icon
-                                name={isKeeper ? 'check_circle' : 'radio_button_unchecked'}
-                                size={16}
-                                filled={isKeeper}
-                                className={
-                                  isKeeper ? 'text-[var(--pd-ok-ink)]' : 'text-[var(--pd-ink-3)]'
-                                }
-                              />
-                              <span className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                {tr.album_title}
-                              </span>
+                          leading={
+                            <Icon
+                              name={isKeeper ? 'check_circle' : 'radio_button_unchecked'}
+                              size={18}
+                              filled={isKeeper}
+                              className={
+                                isKeeper ? 'text-[var(--pd-ok-ink)]' : 'text-[var(--pd-ink-3)]'
+                              }
+                            />
+                          }
+                          title={tr.album_title}
+                          subtitle={
+                            <span className="pd-tabular">
+                              {studioTelemetry
+                                ? formatSpecLine(tr)
+                                : isLosslessCodec(tr.codec)
+                                  ? 'Lossless'
+                                  : 'Lossy'}{' '}
+                              · {formatBytes(tr.file_size)}
+                              {studioTelemetry && tr.dr_score != null
+                                ? ` · DR${Math.round(tr.dr_score)}`
+                                : ''}
+                              {studioTelemetry && tr.filename ? ` · ${tr.filename}` : ''}
+                            </span>
+                          }
+                          trailing={
+                            <div className="flex shrink-0 items-center gap-2">
+                              {tr.is_recommended_keeper && !isKeeper && (
+                                <span className="pd-micro text-[var(--pd-ink-3)]">Recommended</span>
+                              )}
+                              <Badge tone={isKeeper ? 'ok' : 'warn'}>
+                                {isKeeper ? 'Keeper' : 'To Trash'}
+                              </Badge>
                             </div>
-                            <p className="pd-micro pd-tabular mt-0.5 truncate text-[var(--pd-ink-2)]">
-                              {studioTelemetry ? formatSpecLine(tr) : isLosslessCodec(tr.codec) ? 'Lossless' : 'Lossy'} · {formatBytes(tr.file_size)}
-                              {studioTelemetry && tr.dr_score != null ? ` · DR${Math.round(tr.dr_score)}` : ''}
-                            </p>
-                            {studioTelemetry && (
-                              <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                                {tr.filename}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            <Badge tone={isKeeper ? 'ok' : 'warn'}>
-                              {isKeeper ? 'Keeper' : 'To Trash'}
-                            </Badge>
-                            {tr.is_recommended_keeper && !isKeeper && (
-                              <span className="pd-micro text-[var(--pd-ink-3)]">Recommended</span>
-                            )}
-                          </div>
-                        </button>
+                          }
+                        />
                       );
                     })}
-                  </div>
+                  </RowList>
                 </Card>
               );
             })}

@@ -53,7 +53,7 @@ function resolveHighlights(release: ChangelogRelease): ChangelogHighlight[] {
     const meta = fallbackIconForCategory(sec.category);
     for (const item of sec.items) {
       if (derived.length >= 4) break;
-      const parts = item.split(/[:—–]/);
+      const parts = item.split(/[:\u2014–]/);
       const rawTitle = parts[0]?.trim() || sec.category;
       const title = rawTitle.length > 44 ? `${rawTitle.slice(0, 41).trim()}…` : rawTitle;
       const description =

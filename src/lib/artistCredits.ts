@@ -46,7 +46,7 @@ const PROTECTED_ARTIST_NAMES = new Set([
 
 function cleanCreditName(raw: string): string {
   return raw
-    .replace(/^[\s(\[,;&+\-–—]+|[\s)\],;&+\-–—]+$/g, '')
+    .replace(/^[\s(\[,;&+\-–\u2014]+|[\s)\],;&+\-–\u2014]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

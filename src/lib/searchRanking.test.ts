@@ -181,9 +181,9 @@ const mkTrack = (
 
 // 8. Highlight parts helper (safe array slices)
 {
-  const parts = highlightMatchParts('LAZER DIM 700 — Laced max', 'laced max');
+  const parts = highlightMatchParts('LAZER DIM 700 \u2014 Laced max', 'laced max');
   assert.deepEqual(parts, [
-    { text: 'LAZER DIM 700 — ', matched: false },
+    { text: 'LAZER DIM 700 \u2014 ', matched: false },
     { text: 'Laced max', matched: true },
   ]);
 }

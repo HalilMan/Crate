@@ -2,7 +2,7 @@
 @import "@fontsource-variable/rethink-sans";
 
 /* ==========================================================================
-   Platter Dynamic 1 (PD1) — Crate 2.0 Design System Tokens & Core Primitives
+   Platter Dynamic 1 (PD1) - Crate 2.0 Design System Tokens & Core Primitives
    Authoritative spec: DESIGN_SYSTEM.md
    ========================================================================== */
 
@@ -52,7 +52,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   1. Theme Roots — Dark (Obsidian) Default + Light (Crisp Paper)
+   1. Theme Roots - Dark (Obsidian) Default + Light (Crisp Paper)
    Promoted globally on :root / html and kept compatible with .pd1-root sandbox.
    -------------------------------------------------------------------------- */
 
@@ -116,7 +116,7 @@ html[data-pd-theme="dark"],
   --pd-font-ui: "Rethink Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --pd-font-scale: 1;
 
-  /* Shape Language — 3-Tier Platter System (+ 3px M3E connected joint micro-corner) */
+  /* Shape Language - 3-Tier Platter System (+ 3px M3E connected joint micro-corner) */
   --r-sm: 8px;
   --r-lg: 16px;
   --r-pill: 9999px;
@@ -221,7 +221,7 @@ html[data-theme="linen"],
   --pd-toggle-thumb-off: #f4f2ed;
 }
 
-/* Contrast Boost — OLED True-Black (#000000) in Obsidian Dark + Crisp High Contrast in Paper Light */
+/* Contrast Boost - OLED True-Black (#000000) in Obsidian Dark + Crisp High Contrast in Paper Light */
 html[data-pd-theme="dark"][data-pd-contrast-boost="true"],
 .pd1-root[data-pd-theme="dark"][data-pd-contrast-boost="true"] {
   --pd-surface-0: #000000;
@@ -331,7 +331,7 @@ pre,
 }
 
 /* --------------------------------------------------------------------------
-   3. Material Symbols Rounded — Instant FILL Swap + B1 Center Spring Pop
+   3. Material Symbols Rounded - Instant FILL Swap + B1 Center Spring Pop
    -------------------------------------------------------------------------- */
 
 .pd-icon {
@@ -612,7 +612,7 @@ body::-webkit-scrollbar,
   animation: pd-marquee-pingpong var(--pd-marquee-dur, 10s) ease-in-out infinite;
 }
 
-/* Custom 5-bar micro-equalizer (animates in staggered wave when playing, settles to 5 tiny 2px dots when paused or reduced motion) */
+/* Custom micro-equalizer (3-bar or 5-bar: animates in staggered wave when playing, settles to dots when paused or reduced motion) */
 .pd-eq-bars {
   display: inline-flex;
   align-items: center;
@@ -621,12 +621,74 @@ body::-webkit-scrollbar,
   height: 14px;
 }
 
+.pd-eq-bars[data-compact="true"] {
+  gap: 2px;
+  height: 12px;
+}
+
 .pd-eq-bar {
   width: 2px;
   height: 2px;
   border-radius: 9999px;
   background-color: var(--pd-accent);
   transition: height 180ms var(--pd-ease-decel);
+}
+
+.pd-eq-bars[data-tone="inverse"] .pd-eq-bar {
+  background-color: #ffffff;
+}
+
+/* Universal TrackRow playable slot contract:
+ * Playing at rest -> animated 3-bar equalizer
+ * Playing on fine-pointer hover / focus-visible -> Pause
+ * Not playing on fine-pointer hover / focus-visible -> Play
+ */
+.pd-track-row .pd-play-slot-idle,
+.pd-track-row .pd-play-slot-eq {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms var(--pd-ease-decel), visibility 150ms var(--pd-ease-decel);
+}
+
+.pd-track-row .pd-play-slot-trigger {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 150ms var(--pd-ease-decel), visibility 150ms var(--pd-ease-decel);
+}
+
+.pd-track-row .pd-cover-play-scrim {
+  opacity: 0;
+  transition: opacity 150ms var(--pd-ease-decel);
+}
+
+.pd-track-row .pd-cover-play-scrim[data-playing="true"] {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pd-track-row:hover .pd-play-slot-idle,
+  .pd-track-row:hover .pd-play-slot-eq {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .pd-track-row:hover .pd-play-slot-trigger,
+  .pd-track-row:hover .pd-cover-play-scrim {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.pd-track-row:has(:focus-visible) .pd-play-slot-idle,
+.pd-track-row:has(:focus-visible) .pd-play-slot-eq {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.pd-track-row:has(:focus-visible) .pd-play-slot-trigger,
+.pd-track-row:has(:focus-visible) .pd-cover-play-scrim {
+  opacity: 1;
+  visibility: visible;
 }
 
 @keyframes pd-eq-wave-1 {
@@ -922,7 +984,7 @@ body::-webkit-scrollbar,
   animation: pd-skeleton-pulse 1.5s ease-in-out infinite;
 }
 
-/* Focus ring — outer rounded ring on input shells, zero inner browser box */
+/* Focus ring - outer rounded ring on input shells, zero inner browser box */
 :focus-visible,
 .pd1-root :focus-visible {
   outline: 2px solid var(--pd-accent);
@@ -1126,7 +1188,7 @@ html[data-pd-theme="light"] .pd-btn-glass,
   }
 }
 
-/* Mobile Player Sheet — Apple Music style full-bleed blurred cover backdrop with subtle drift */
+/* Mobile Player Sheet - Apple Music style full-bleed blurred cover backdrop with subtle drift */
 @keyframes p1a-backdrop-drift {
   0% {
     transform: scale(1.36) translate3d(-2.5%, -1.5%, 0) rotate(0deg);
@@ -1173,7 +1235,7 @@ html[data-pd-theme="light"] .p1a-player-backdrop-scrim,
   );
 }
 
-/* NowPlaying Ambient Cover Wash — smooth multi-layer blurred mesh drift */
+/* NowPlaying Ambient Cover Wash - smooth multi-layer blurred mesh drift */
 @keyframes pd-ambient-drift-a {
   0% {
     transform: translate3d(-4%, -3%, 0) scale(1.36) rotate(0deg);
@@ -1278,7 +1340,7 @@ html[data-pd-theme="light"] .pd-now-playing-vignette,
     );
 }
 
-/* Live Covers & Artist Video Banners — suppress Chromium/WebView native play overlays */
+/* Live Covers & Artist Video Banners - suppress Chromium/WebView native play overlays */
 .pd-live-video {
   pointer-events: none;
   user-select: none;

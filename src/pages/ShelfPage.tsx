@@ -60,8 +60,10 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  ListRow,
   MissingCoverBadge,
   Modal,
+  RowList,
   SearchInput,
   Segmented,
   Select,
@@ -229,8 +231,6 @@ export function ShelfPage({
   const [localCollectionScope, setLocalCollectionScope] = useState<CollectionFilter>(
     controlledCollectionScope ?? 'all',
   );
-  const [hoveredAlbumIdx, setHoveredAlbumIdx] = useState<number | null>(null);
-  const [hoveredArtistIdx, setHoveredArtistIdx] = useState<number | null>(null);
 
   const collectionView = controlledCollectionView ?? localCollectionView;
   const albumSort = controlledAlbumSort ?? localAlbumSort;
@@ -679,7 +679,7 @@ export function ShelfPage({
         dismissMasteringTrack(tr.id);
         pushToast({
           title: 'Marked as verified',
-          subtitle: `${tr.artist_name} — ${tr.title}`,
+          subtitle: `${tr.artist_name} - ${tr.title}`,
         });
       },
     });
@@ -1010,7 +1010,7 @@ export function ShelfPage({
                   size="md"
                   variant="secondary"
                   icon={songDir === 'asc' ? 'arrow_upward' : 'arrow_downward'}
-                  label={songDir === 'asc' ? 'Ascending order — click to reverse' : 'Descending order — click to reverse'}
+                  label={songDir === 'asc' ? 'Ascending order (click to reverse)' : 'Descending order (click to reverse)'}
                   onClick={() => setSongDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
                 />
               </>
@@ -1172,272 +1172,239 @@ export function ShelfPage({
                 }
               />
             ) : libraryLayout === 'list' ? (
-              <Card padding="none" className="overflow-hidden p-2" data-testid="library-albums-list">
-                <div className="flex flex-col">
-                  {stackedAlbums.map((entry, idx) => {
-                    const alb = entry.primary;
-                    const isStacked = entry.editions.length > 1;
-                    const total = alb.expected_tracks ?? 0;
-                    const missingCount = entry.primaryMissingCount;
-                    const isLossy = entry.anyUpgradeable;
-
-                    const isAlbumSelected = Boolean(selectedAlbumIds[alb.id]);
-                    const prevEntry = idx > 0 ? stackedAlbums[idx - 1] : null;
-                    const prevAlbumSelected =
-                      prevEntry != null && Boolean(selectedAlbumIds[prevEntry.primary.id]);
-                    const hideTopSep =
-                      isAlbumSelected ||
-                      prevAlbumSelected ||
-                      hoveredAlbumIdx === idx ||
-                      hoveredAlbumIdx === idx - 1;
-                    const toggleAlbumSelection = (shiftKey = false) => {
-                      const orderedIds = stackedAlbums.map((e) => e.primary.id);
-                      setSelectedAlbumIds((prev) => {
-                        const next = { ...prev };
-                        if (shiftKey && lastSelectedIdRef.current != null) {
-                          const a = orderedIds.indexOf(lastSelectedIdRef.current);
-                          const b = orderedIds.indexOf(alb.id);
-                          if (a >= 0 && b >= 0) {
-                            const [lo, hi] = a <= b ? [a, b] : [b, a];
-                            for (let i = lo; i <= hi; i++) next[orderedIds[i]!] = true;
-                            return next;
-                          }
+              <RowList data-testid="library-albums-list">
+                {stackedAlbums.map((entry) => {
+                  const alb = entry.primary;
+                  const isStacked = entry.editions.length > 1;
+                  const total = alb.expected_tracks ?? 0;
+                  const missingCount = entry.primaryMissingCount;
+                  const isLossy = entry.anyUpgradeable;
+                  const isAlbumSelected = Boolean(selectedAlbumIds[alb.id]);
+                  const toggleAlbumSelection = (shiftKey = false) => {
+                    const orderedIds = stackedAlbums.map((e) => e.primary.id);
+                    setSelectedAlbumIds((prev) => {
+                      const next = { ...prev };
+                      if (shiftKey && lastSelectedIdRef.current != null) {
+                        const a = orderedIds.indexOf(lastSelectedIdRef.current);
+                        const b = orderedIds.indexOf(alb.id);
+                        if (a >= 0 && b >= 0) {
+                          const [lo, hi] = a <= b ? [a, b] : [b, a];
+                          for (let i = lo; i <= hi; i++) next[orderedIds[i]!] = true;
+                          return next;
                         }
-                        if (next[alb.id]) delete next[alb.id];
-                        else next[alb.id] = true;
-                        return next;
-                      });
-                      lastSelectedIdRef.current = alb.id;
-                    };
+                      }
+                      if (next[alb.id]) delete next[alb.id];
+                      else next[alb.id] = true;
+                      return next;
+                    });
+                    lastSelectedIdRef.current = alb.id;
+                  };
 
-                    const handleOpenEntry = (e?: React.MouseEvent) => {
-                      const ctrlOrMeta = Boolean(e?.ctrlKey || e?.metaKey);
-                      const shift = Boolean(e?.shiftKey);
-                      if (ctrlOrMeta || (shift && (selectMode || lastSelectedIdRef.current != null))) {
-                        e?.preventDefault();
-                        if (!selectMode) setSelectMode(true);
-                        toggleAlbumSelection(shift);
-                        return;
-                      }
-                      if (selectMode) {
-                        toggleAlbumSelection(shift);
-                        return;
-                      }
-                      if (isStacked) {
-                        setEditionPickerStack(entry);
-                        return;
-                      }
-                      onOpenLocalAlbum(alb.id, {
-                        title: alb.title,
-                        artistName: alb.artist_name,
-                        coverUrl:
-                          mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
-                        year: alb.release_year ? String(alb.release_year) : null,
-                        releaseType: alb.release_type,
-                        trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
-                      });
-                    };
+                  const handleOpenEntry = (e?: React.MouseEvent) => {
+                    const ctrlOrMeta = Boolean(e?.ctrlKey || e?.metaKey);
+                    const shift = Boolean(e?.shiftKey);
+                    if (ctrlOrMeta || (shift && (selectMode || lastSelectedIdRef.current != null))) {
+                      e?.preventDefault();
+                      if (!selectMode) setSelectMode(true);
+                      toggleAlbumSelection(shift);
+                      return;
+                    }
+                    if (selectMode) {
+                      toggleAlbumSelection(shift);
+                      return;
+                    }
+                    if (isStacked) {
+                      setEditionPickerStack(entry);
+                      return;
+                    }
+                    onOpenLocalAlbum(alb.id, {
+                      title: alb.title,
+                      artistName: alb.artist_name,
+                      coverUrl:
+                        mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`) ?? alb.cover_url,
+                      year: alb.release_year ? String(alb.release_year) : null,
+                      releaseType: alb.release_type,
+                      trackCount: alb.expected_tracks ?? alb.effective_owned_tracks,
+                    });
+                  };
 
-                    return (
-                      <div key={entry.key}>
-                        {idx > 0 && (
-                          <div
-                            aria-hidden="true"
-                            className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
-                              hideTopSep ? 'opacity-0' : 'opacity-100'
-                            }`}
-                          />
-                        )}
-                        <div
-                          onMouseEnter={() => setHoveredAlbumIdx(idx)}
-                          onMouseLeave={() =>
-                            setHoveredAlbumIdx((cur) => (cur === idx ? null : cur))
-                          }
-                          onClick={(e) => handleOpenEntry(e)}
-                          onContextMenu={(e) =>
-                            pdOpenCrateContextMenu(
-                              e,
-                              [
-                                ...(isStacked
-                                  ? [
-                                      {
-                                        label: `Choose Edition (${entry.editions.length})`,
-                                        icon: 'layers',
-                                        onSelect: () => setEditionPickerStack(entry),
-                                      },
-                                    ]
-                                  : []),
-                                {
-                                  label: 'Open Album',
-                                  icon: 'album',
-                                  onSelect: () => onOpenLocalAlbum(alb.id),
-                                },
-                                { type: 'separator' },
-                                {
-                                  label: 'Copy Album Title',
-                                  icon: 'content_copy',
-                                  onSelect: () =>
-                                    void pdCopyTextWithToast(
-                                      `${alb.artist_name} - ${entry.displayTitle}`,
-                                      'Copied album title',
-                                    ),
-                                },
-                                ...(alb.folder_path
-                                  ? [
-                                      {
-                                        label: 'Copy Folder Path',
-                                        icon: 'content_copy',
-                                        onSelect: () =>
-                                          void pdCopyTextWithToast(
-                                            alb.folder_path,
-                                            'Copied folder path',
-                                          ),
-                                      },
-                                    ]
-                                  : []),
-                                ...(!isNativeMobile()
-                                  ? [
-                                      { type: 'separator' as const },
-                                      {
-                                        label: 'Reveal in Explorer',
-                                        icon: 'folder_open',
-                                        onSelect: () => {
-                                          void api
-                                            .revealInExplorer({ album_id: alb.id })
-                                            .catch((err) =>
-                                              pushToast({
-                                                title: 'Could not open Explorer',
-                                                subtitle: (err as Error).message,
-                                                tone: 'error',
-                                              }),
-                                            );
-                                        },
-                                      },
-                                    ]
-                                  : []),
-                              ],
-                              entry.displayTitle,
-                            )
-                          }
-                          className={`group flex cursor-pointer items-center rounded-[8px] transition-colors ${
-                            libraryCompactList
-                              ? 'min-h-[40px] gap-3 px-3 py-1'
-                              : 'min-h-[58px] gap-3.5 px-3 py-2'
-                          } ${
-                            isAlbumSelected
-                              ? 'bg-[var(--pd-accent-soft)]'
-                              : 'hover:bg-[var(--pd-surface-3)]/50'
-                          }`}
-                        >
-                        {selectMode && (
-                          <span onClick={(e) => e.stopPropagation()}>
-                            <Checkbox
-                              checked={isAlbumSelected}
-                              aria-label={`Select ${entry.displayTitle}`}
-                              onChange={() => toggleAlbumSelection(false)}
-                            />
-                          </span>
-                        )}
-                        <div className={`relative shrink-0 ${libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'}`}>
-                          {isStacked && !libraryCompactList && (
-                            <span
-                              aria-hidden="true"
-                              style={{
-                                borderRadius: 'var(--r-sm)',
-                                backgroundColor: 'var(--pd-surface-3)',
-                                border: '1px solid var(--pd-hairline-strong)',
-                              }}
-                              className="pointer-events-none absolute -top-1 left-1 right-1 h-2"
-                            />
+                  return (
+                    <ListRow
+                      key={entry.key}
+                      density={libraryCompactList ? 'compact' : 'standard'}
+                      selected={isAlbumSelected}
+                      onClick={(e) => handleOpenEntry(e)}
+                      onContextMenu={(e) =>
+                        pdOpenCrateContextMenu(
+                          e,
+                          [
+                            ...(isStacked
+                              ? [
+                                  {
+                                    label: `Choose Edition (${entry.editions.length})`,
+                                    icon: 'layers',
+                                    onSelect: () => setEditionPickerStack(entry),
+                                  },
+                                ]
+                              : []),
+                            {
+                              label: 'Open Album',
+                              icon: 'album',
+                              onSelect: () => onOpenLocalAlbum(alb.id),
+                            },
+                            { type: 'separator' },
+                            {
+                              label: 'Copy Album Title',
+                              icon: 'content_copy',
+                              onSelect: () =>
+                                void pdCopyTextWithToast(
+                                  `${alb.artist_name} - ${entry.displayTitle}`,
+                                  'Copied album title',
+                                ),
+                            },
+                            ...(alb.folder_path
+                              ? [
+                                  {
+                                    label: 'Copy Folder Path',
+                                    icon: 'content_copy',
+                                    onSelect: () =>
+                                      void pdCopyTextWithToast(
+                                        alb.folder_path,
+                                        'Copied folder path',
+                                      ),
+                                  },
+                                ]
+                              : []),
+                            ...(!isNativeMobile()
+                              ? [
+                                  { type: 'separator' as const },
+                                  {
+                                    label: 'Reveal in Explorer',
+                                    icon: 'folder_open',
+                                    onSelect: () => {
+                                      void api
+                                        .revealInExplorer({ album_id: alb.id })
+                                        .catch((err) =>
+                                          pushToast({
+                                            title: 'Could not open Explorer',
+                                            subtitle: (err as Error).message,
+                                            tone: 'error',
+                                          }),
+                                        );
+                                    },
+                                  },
+                                ]
+                              : []),
+                          ],
+                          entry.displayTitle,
+                        )
+                      }
+                      leading={
+                        <div className="flex items-center gap-2.5">
+                          {selectMode && (
+                            <span onClick={(e) => e.stopPropagation()}>
+                              <Checkbox
+                                checked={isAlbumSelected}
+                                aria-label={`Select ${entry.displayTitle}`}
+                                onChange={() => toggleAlbumSelection(false)}
+                              />
+                            </span>
                           )}
-                          <div
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className={`relative overflow-hidden bg-[var(--pd-surface-3)] ${
-                              libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'
-                            }`}
-                          >
-                            <PdCoverImage
-                              src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
-                              fallbackSrc={alb.cover_url}
-                              alt={entry.displayTitle}
-                              radius="sm"
-                              className="h-full w-full object-cover"
-                            />
+                          <div className={`relative shrink-0 ${libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'}`}>
+                            {isStacked && !libraryCompactList && (
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  borderRadius: 'var(--r-sm)',
+                                  backgroundColor: 'var(--pd-surface-3)',
+                                  border: '1px solid var(--pd-hairline-strong)',
+                                }}
+                                className="pointer-events-none absolute -top-1 left-1 right-1 h-2"
+                              />
+                            )}
+                            <div
+                              style={{ borderRadius: 'var(--r-sm)' }}
+                              className={`relative overflow-hidden bg-[var(--pd-surface-3)] ${
+                                libraryCompactList ? 'h-7 w-7' : 'h-10 w-10'
+                              }`}
+                            >
+                              <PdCoverImage
+                                src={mediaUrl(`/api/v1/artwork/album/${alb.id}?size=320`)}
+                                fallbackSrc={alb.cover_url}
+                                alt={entry.displayTitle}
+                                radius="sm"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
                           </div>
                         </div>
-
-                        {libraryCompactList ? (
-                          <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                            <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                              {entry.displayTitle}
-                            </p>
-                            <span className="pd-caption truncate text-[var(--pd-ink-3)]">
+                      }
+                      title={
+                        libraryCompactList ? (
+                          <span className="flex min-w-0 items-baseline gap-2">
+                            <span className="truncate">{entry.displayTitle}</span>
+                            <span className="pd-caption truncate font-normal text-[var(--pd-ink-3)]">
                               {alb.artist_name}
                             </span>
-                          </div>
+                          </span>
                         ) : (
-                          <div className="min-w-0 flex-1">
-                            <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                              {entry.displayTitle}
-                            </p>
-                            <p className="pd-caption truncate text-[var(--pd-ink-2)]">
-                              {alb.artist_name}
-                            </p>
-                          </div>
-                        )}
-
-                        {(isStacked ||
-                          missingCount > 0 ||
-                          isLossy ||
-                          (studioTelemetry && alb.quality_summary)) && (
-                          <div className="flex shrink-0 items-center justify-end gap-1.5">
-                            {isStacked && (
-                              <Badge tone="neutral" icon="layers">
-                                {entry.editions.length} editions
-                              </Badge>
-                            )}
-                            {missingCount > 0 && (
-                              <Badge tone="accent" icon="playlist_add">
-                                {missingCount} missing
-                              </Badge>
-                            )}
-                            {isLossy && (
-                              <Badge tone="warn" icon="upgrade">
-                                Upgrade
-                              </Badge>
-                            )}
-                            {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
-                              <Badge
-                                tone={alb.hires_count > 0 ? 'hires' : 'ok'}
-                                icon="verified"
-                              >
-                                {alb.quality_summary}
-                              </Badge>
-                            )}
-                          </div>
-                        )}
-
-                        <span className="pd-caption pd-tabular hidden shrink-0 text-[var(--pd-ink-2)] sm:inline">
-                          {alb.release_year ?? '—'}
-                        </span>
-
-                        <span className="pd-caption pd-tabular min-w-[76px] shrink-0 text-right text-[var(--pd-ink-3)]">
-                          {alb.effective_owned_tracks}
-                          {total > 0 && total !== alb.effective_owned_tracks ? `/${total}` : ''}{' '}
-                          {alb.effective_owned_tracks === 1 && !total ? 'track' : 'tracks'}
-                        </span>
-
+                          entry.displayTitle
+                        )
+                      }
+                      subtitle={libraryCompactList ? undefined : alb.artist_name}
+                      meta={
+                        <>
+                          {(isStacked ||
+                            missingCount > 0 ||
+                            isLossy ||
+                            (studioTelemetry && alb.quality_summary)) && (
+                            <div className="flex shrink-0 items-center justify-end gap-1.5">
+                              {isStacked && (
+                                <Badge tone="neutral" icon="layers">
+                                  {entry.editions.length} editions
+                                </Badge>
+                              )}
+                              {missingCount > 0 && (
+                                <Badge tone="accent" icon="playlist_add">
+                                  {missingCount} missing
+                                </Badge>
+                              )}
+                              {isLossy && (
+                                <Badge tone="warn" icon="upgrade">
+                                  Upgrade
+                                </Badge>
+                              )}
+                              {!missingCount && !isLossy && studioTelemetry && alb.quality_summary && (
+                                <Badge
+                                  tone={alb.hires_count > 0 ? 'hires' : 'ok'}
+                                  icon="verified"
+                                >
+                                  {alb.quality_summary}
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                          <span className="pd-caption pd-tabular hidden shrink-0 text-[var(--pd-ink-2)] sm:inline">
+                            {alb.release_year ?? '-'}
+                          </span>
+                          <span className="pd-caption pd-tabular min-w-[76px] shrink-0 text-right text-[var(--pd-ink-3)]">
+                            {alb.effective_owned_tracks}
+                            {total > 0 && total !== alb.effective_owned_tracks ? `/${total}` : ''}{' '}
+                            {alb.effective_owned_tracks === 1 && !total ? 'track' : 'tracks'}
+                          </span>
+                        </>
+                      }
+                      trailing={
                         <Icon
                           name="chevron_right"
                           size={20}
-                          className="shrink-0 text-[var(--pd-ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--pd-ink-1)]"
+                          className="shrink-0 text-[var(--pd-ink-3)] transition-transform duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-[var(--pd-ink-1)]"
                         />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
+                      }
+                    />
+                  );
+                })}
+              </RowList>
             ) : (
               <div className={`grid gap-4 ${gridClass}`}>
                 {stackedAlbums.map((entry) => {
@@ -1521,7 +1488,7 @@ export function ShelfPage({
                               icon: 'content_copy',
                               onSelect: () =>
                                 void pdCopyTextWithToast(
-                                  `${alb.artist_name} — ${entry.displayTitle}`,
+                                  `${alb.artist_name} - ${entry.displayTitle}`,
                                   'Copied album title',
                                 ),
                             },
@@ -1706,140 +1673,109 @@ export function ShelfPage({
               }
             />
           ) : libraryLayout === 'list' ? (
-            <Card padding="none" className="overflow-hidden p-2">
-              <div className="flex flex-col">
-                {filteredArtists.map((artist, idx) => {
-                  const hideArtistSep =
-                    hoveredArtistIdx === idx || hoveredArtistIdx === idx - 1;
-                  const artistHoverHandlers = getArtistHoverHandlers({
-                    localArtistId: artist.id,
-                    artistName: artist.display_name,
-                    provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
-                    catalogId: artist.deezer_id ?? artist.itunes_id,
-                  });
-                  return (
-                    <div key={artist.id}>
-                      {idx > 0 && (
-                        <div
-                          aria-hidden="true"
-                          className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
-                            hideArtistSep ? 'opacity-0' : 'opacity-100'
-                          }`}
+            <RowList data-testid="library-artists-list">
+              {filteredArtists.map((artist) => {
+                const artistHoverHandlers = getArtistHoverHandlers({
+                  localArtistId: artist.id,
+                  artistName: artist.display_name,
+                  provider: artist.deezer_id ? 'deezer' : artist.itunes_id ? 'itunes' : null,
+                  catalogId: artist.deezer_id ?? artist.itunes_id,
+                });
+                const portrait = resolveArtistPortrait({
+                  localArtistId: artist.id,
+                  bannerPath: artist.banner_path,
+                  localImageUrl: artist.image_url,
+                  size: 320,
+                });
+                return (
+                  <ListRow
+                    key={artist.id}
+                    density="standard"
+                    onMouseEnter={() => artistHoverHandlers.onMouseEnter?.()}
+                    onMouseLeave={() => artistHoverHandlers.onMouseLeave?.()}
+                    onClick={() =>
+                      onOpenLocalArtist(artist.id, {
+                        name: artist.display_name,
+                        imageUrl: portrait.primary ?? portrait.fallback,
+                      })
+                    }
+                    onContextMenu={(e) =>
+                      pdOpenCrateContextMenu(
+                        e,
+                        [
+                          {
+                            label: 'Open Artist',
+                            icon: 'person',
+                            onSelect: () => onOpenLocalArtist(artist.id),
+                          },
+                          {
+                            label: artist.track_discography
+                              ? 'Unfollow Artist'
+                              : 'Follow Artist',
+                            icon: 'favorite',
+                            onSelect: () =>
+                              patchArtistMut.mutate({
+                                id: artist.id,
+                                name: artist.display_name,
+                                track_discography: !artist.track_discography,
+                              }),
+                          },
+                          { type: 'separator' },
+                          {
+                            label: 'Copy Artist Name',
+                            icon: 'content_copy',
+                            onSelect: () =>
+                              void pdCopyTextWithToast(artist.display_name, 'Copied artist name'),
+                          },
+                        ],
+                        artist.display_name,
+                      )
+                    }
+                    leading={
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
+                        <PdCoverImage
+                          src={portrait.primary}
+                          fallbackSrc={portrait.fallback}
+                          alt={artist.display_name}
+                          radius="pill"
+                          fallbackIconName="person"
+                          className="h-full w-full object-cover"
                         />
-                      )}
-                      <div
-                        {...artistHoverHandlers}
-                        onMouseEnter={() => {
-                          setHoveredArtistIdx(idx);
-                          artistHoverHandlers.onMouseEnter?.();
-                        }}
-                        onMouseLeave={() => {
-                          setHoveredArtistIdx((cur) => (cur === idx ? null : cur));
-                          artistHoverHandlers.onMouseLeave?.();
-                        }}
-                        onClick={() => {
-                          const portrait = resolveArtistPortrait({
-                            localArtistId: artist.id,
-                            bannerPath: artist.banner_path,
-                            localImageUrl: artist.image_url,
-                            size: 320,
-                          });
-                          onOpenLocalArtist(artist.id, {
-                            name: artist.display_name,
-                            imageUrl: portrait.primary ?? portrait.fallback,
-                          });
-                        }}
-                        onContextMenu={(e) =>
-                          pdOpenCrateContextMenu(
-                            e,
-                            [
-                              {
-                                label: 'Open Artist',
-                                icon: 'person',
-                                onSelect: () => onOpenLocalArtist(artist.id),
-                              },
-                              {
-                                label: artist.track_discography
-                                  ? 'Unfollow Artist'
-                                  : 'Follow Artist',
-                                icon: 'favorite',
-                                onSelect: () =>
-                                  patchArtistMut.mutate({
-                                    id: artist.id,
-                                    name: artist.display_name,
-                                    track_discography: !artist.track_discography,
-                                  }),
-                              },
-                              { type: 'separator' },
-                              {
-                                label: 'Copy Artist Name',
-                                icon: 'content_copy',
-                                onSelect: () =>
-                                  void pdCopyTextWithToast(artist.display_name, 'Copied artist name'),
-                              },
-                            ],
-                            artist.display_name,
-                          )
-                        }
-                        className="group flex min-h-[58px] cursor-pointer items-center gap-3.5 rounded-[8px] px-3 py-2 transition-colors hover:bg-[var(--pd-surface-3)]/50"
-                      >
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
-                      {(() => {
-                        const portrait = resolveArtistPortrait({
-                          localArtistId: artist.id,
-                          bannerPath: artist.banner_path,
-                          localImageUrl: artist.image_url,
-                          size: 320,
-                        });
-                        return (
-                          <PdCoverImage
-                            src={portrait.primary}
-                            fallbackSrc={portrait.fallback}
-                            alt={artist.display_name}
-                            radius="pill"
-                            fallbackIconName="person"
-                            className="h-full w-full object-cover"
-                          />
-                        );
-                      })()}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="pd-body-md truncate font-medium text-[var(--pd-ink-1)]">
-                        {artist.display_name}
-                      </p>
-                      <p className="pd-caption pd-tabular truncate text-[var(--pd-ink-2)]">
+                      </div>
+                    }
+                    title={artist.display_name}
+                    subtitle={
+                      <span className="pd-tabular">
                         {artist.album_count} {artist.album_count === 1 ? 'album' : 'albums'}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-3">
-                      {artist.track_discography ? (
-                        <Badge tone="accent" icon="favorite">
-                          Following
-                        </Badge>
-                      ) : artist.is_local_only ? (
-                        <Badge tone="neutral" icon="visibility_off">
-                          Ignored
-                        </Badge>
-                      ) : null}
-
-                      <span className="pd-caption pd-tabular min-w-[76px] shrink-0 text-right text-[var(--pd-ink-3)]">
-                        {artist.track_count} {artist.track_count === 1 ? 'track' : 'tracks'}
                       </span>
-
+                    }
+                    meta={
+                      <>
+                        {artist.track_discography ? (
+                          <Badge tone="accent" icon="favorite">
+                            Following
+                          </Badge>
+                        ) : artist.is_local_only ? (
+                          <Badge tone="neutral" icon="visibility_off">
+                            Ignored
+                          </Badge>
+                        ) : null}
+                        <span className="pd-caption pd-tabular min-w-[76px] shrink-0 text-right text-[var(--pd-ink-3)]">
+                          {artist.track_count} {artist.track_count === 1 ? 'track' : 'tracks'}
+                        </span>
+                      </>
+                    }
+                    trailing={
                       <Icon
                         name="chevron_right"
                         size={20}
-                        className="shrink-0 text-[var(--pd-ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--pd-ink-1)]"
+                        className="shrink-0 text-[var(--pd-ink-3)] transition-transform duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-[var(--pd-ink-1)]"
                       />
-                    </div>
-                  </div>
-                </div>
-                  );
-                })}
-              </div>
-            </Card>
+                    }
+                  />
+                );
+              })}
+            </RowList>
           ) : (
             <div className={`grid gap-4 ${gridClass}`}>
               {filteredArtists.map((artist) => (
@@ -2160,7 +2096,7 @@ export function ShelfPage({
                             icon: 'content_copy',
                             onSelect: () =>
                               void pdCopyTextWithToast(
-                                `${group.artist_name} — ${group.album_title}`,
+                                `${group.artist_name} - ${group.album_title}`,
                                 'Copied album title',
                               ),
                           },
@@ -2487,7 +2423,7 @@ export function ShelfPage({
                                     dismissMasteringTrack(tr.id);
                                     pushToast({
                                       title: 'Marked as verified',
-                                      subtitle: `${tr.artist_name} — ${tr.title}`,
+                                      subtitle: `${tr.artist_name} - ${tr.title}`,
                                     });
                                   },
                                 },
@@ -2526,7 +2462,7 @@ export function ShelfPage({
                                     enqueueMut.mutate({
                                       items: group.items.map((it) => toUpgradeInput(it.track)),
                                       toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
-                                      toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
+                                      toastSubtitle: `${group.artistName} - ${group.albumTitle}`,
                                     }),
                                 },
                                 {
@@ -2583,7 +2519,7 @@ export function ShelfPage({
                                     enqueueMut.mutate({
                                       items: group.items.map((it) => toUpgradeInput(it.track)),
                                       toastTitle: `Queued ${group.items.length} ${group.items.length === 1 ? 'track' : 'tracks'}`,
-                                      toastSubtitle: `${group.artistName} — ${group.albumTitle}`,
+                                      toastSubtitle: `${group.artistName} - ${group.albumTitle}`,
                                     })
                                   }
                                 >

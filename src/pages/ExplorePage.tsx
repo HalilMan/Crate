@@ -105,7 +105,7 @@ export function ExplorePage({
       if (missingTracks.length === 0) {
         pushToast({
           title: 'Already in library',
-          subtitle: `${item.artist_name} — ${item.title}`,
+          subtitle: `${item.artist_name} - ${item.title}`,
           tone: 'default',
         });
         return;
@@ -207,7 +207,7 @@ export function ExplorePage({
                       icon: 'content_copy',
                       onSelect: () =>
                         void copyTextWithToast(
-                          `${item.artist_name} — ${item.title}`,
+                          `${item.artist_name} - ${item.title}`,
                           'Copied album title',
                         ),
                     },
@@ -300,7 +300,7 @@ export function ExplorePage({
 
   return (
     <div className="space-y-9">
-      {/* Header (no redundant inner Back button — global topbar handles back navigation) */}
+      {/* Header (no redundant inner Back button - global topbar handles back navigation) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="pd-display-md truncate text-[var(--pd-ink-1)]">Explore</h1>

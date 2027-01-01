@@ -696,6 +696,7 @@ export function MobileStudioTab({
           <div className="space-y-3">
             <div className="flex w-full min-w-0 items-center gap-2">
               <SearchInput
+                mobile
                 size="lg"
                 value={wantedFilter}
                 onValueChange={setWantedFilter}

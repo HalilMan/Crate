@@ -638,7 +638,7 @@ export function OutputDeviceSwitcher({
         aria-expanded={open}
         data-pd-tooltip={
           isRemoteControl
-            ? 'Playing on Phone — click to switch output'
+            ? 'Playing on Phone (click to switch output)'
             : 'Output Device (PC / Phone)'
         }
         onClick={() => setOpen((v) => !v)}
@@ -1823,7 +1823,7 @@ export function MiniPlayerBar({
                       icon: 'content_copy',
                       onSelect: () =>
                         void copyTextWithToast(
-                          `${displayTrack.artist} — ${displayTrack.title}`,
+                          `${displayTrack.artist} - ${displayTrack.title}`,
                           'Copied track',
                         ),
                     },
@@ -2058,7 +2058,7 @@ export function MiniPlayerBar({
           data-pd-tooltip={
             isRemoteControl
               ? 'Volume is controlled on Phone'
-              : `Volume ${volPct}% — scroll mouse wheel to adjust`
+              : `Volume ${volPct}% (scroll mouse wheel to adjust)`
           }
           style={{
             height: '38px',

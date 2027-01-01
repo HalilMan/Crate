@@ -17,16 +17,18 @@ import {
   CoverImage,
   EmptyState,
   MarqueeText,
+  RowDivider,
   Skeleton,
   TrackRow,
   copyTextWithToast,
   openCrateContextMenu,
+  shouldHideRowDivider,
 } from '../ui';
 import { MobileActionSheet, type MobileActionSheetItem } from '../mobile/MobileSheets';
 import { useLongPress } from '../mobile/useLongPress';
 
 function fmtDuration(ms?: number | null): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return '—';
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return '-';
   const totalSec = Math.floor(ms / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
@@ -474,8 +476,13 @@ export function VirtualizedLibrarySongs({
 
         const isSelected = Boolean(selectedTrackIds?.[track.id]);
         const prevSelected = prevTrack != null && Boolean(selectedTrackIds?.[prevTrack.id]);
-        const hideDesktopTopSeparator =
-          hideTopSeparator || isSelected || prevSelected;
+        const hideDesktopTopSeparator = shouldHideRowDivider(vRow.index, {
+          hoveredIndex: hoveredIdx,
+          isCurrentActive: isActive,
+          isPrevActive: prevActive,
+          isCurrentSelected: isSelected,
+          isPrevSelected: prevSelected,
+        });
         const badge = isTrackCorrupted(track)
           ? { label: 'Corrupted', tone: 'err' as const }
           : track.quality_tier === 'suspect'
@@ -503,44 +510,30 @@ export function VirtualizedLibrarySongs({
             className="flex flex-col justify-center"
           >
             {vRow.index > 0 && (
-              <div
-                aria-hidden="true"
-                className={`mx-3 h-px shrink-0 bg-[var(--pd-hairline)] transition-opacity duration-100 ${
-                  hideDesktopTopSeparator ? 'opacity-0' : 'opacity-100'
-                }`}
-              />
+              <RowDivider hidden={hideDesktopTopSeparator} inset="sm" />
             )}
             <TrackRow
-              className={`rounded-[8px] ${compact ? '!min-h-[38px] !py-1' : ''}`}
+              density={compact ? 'compact' : 'standard'}
               leading={
-                <div className="flex items-center gap-2.5">
-                  {selectMode && onToggleSelectTrack && (
-                    <span onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        checked={isSelected}
-                        aria-label={`Select ${track.title}`}
-                        onChange={() => onToggleSelectTrack(track.id, false, orderedTrackIds)}
-                      />
-                    </span>
-                  )}
-                  <div
-                    style={{ borderRadius: 'var(--r-sm)' }}
-                    className={`${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 overflow-hidden bg-[var(--pd-surface-3)]`}
-                  >
-                    <CoverImage
-                      src={mediaUrl(`/api/v1/artwork/album/${track.album_id}?size=128`)}
-                      alt={track.album_title}
-                      radius="sm"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                </div>
+                selectMode && onToggleSelectTrack ? (
+                  <Checkbox
+                    checked={isSelected}
+                    aria-label={`Select ${track.title}`}
+                    onChange={() => onToggleSelectTrack(track.id, false, orderedTrackIds)}
+                  />
+                ) : undefined
               }
+              coverUrl={mediaUrl(`/api/v1/artwork/album/${track.album_id}?size=128`)}
+              coverAlt={track.album_title}
               trackNumber={vRow.index + 1}
+              playbackSlot="number"
               title={track.title}
               subtitle={compact ? undefined : `${track.artist_name} · ${track.album_title}`}
               duration={fmtDuration(track.duration_ms)}
-              active={isActive || isSelected}
+              active={isActive}
+              selected={isSelected}
+              playing={isActive && effectivePlaying}
+              playLabel={isActive && effectivePlaying ? `Pause ${track.title}` : `Play ${track.title}`}
               onPlay={() => handlePlayFromIndex(vRow.index)}
               onClick={(e) => {
                 const ctrlOrMeta = Boolean(e?.ctrlKey || e?.metaKey);
@@ -594,7 +587,7 @@ export function VirtualizedLibrarySongs({
                       icon: 'content_copy',
                       onSelect: () =>
                         void copyTextWithToast(
-                          `${track.artist_name} — ${track.title}`,
+                          `${track.artist_name} - ${track.title}`,
                           'Copied track info',
                         ),
                     },
@@ -651,7 +644,7 @@ export function VirtualizedLibrarySongs({
           </div>
         )
       ) : (
-        <Card padding="none" className="overflow-hidden p-2">
+        <Card padding="none" data-row-list="true" className="overflow-hidden p-2">
           {useParentScroll ? (
             innerList
           ) : (

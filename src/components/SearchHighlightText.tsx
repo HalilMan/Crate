@@ -30,31 +30,23 @@ export function SearchHighlightText({
  */
 export function MicroEqualizer({
   active = false,
+  tone = 'accent',
   className = '',
 }: {
   active?: boolean;
+  tone?: 'accent' | 'inverse';
   className?: string;
 }) {
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex h-3.5 items-end gap-[2px] ${className}`}
+      data-playing={active ? 'true' : 'false'}
+      data-tone={tone}
+      className={`pd-eq-bars ${className}`}
     >
-      <span
-        className={`block w-[2.5px] rounded-full bg-[var(--pd-accent)] ${
-          active ? 'pd-eq-bar pd-eq-1' : 'h-[45%] opacity-75'
-        }`}
-      />
-      <span
-        className={`block w-[2.5px] rounded-full bg-[var(--pd-accent)] ${
-          active ? 'pd-eq-bar pd-eq-2' : 'h-[90%] opacity-90'
-        }`}
-      />
-      <span
-        className={`block w-[2.5px] rounded-full bg-[var(--pd-accent)] ${
-          active ? 'pd-eq-bar pd-eq-3' : 'h-[60%] opacity-75'
-        }`}
-      />
+      <span className="pd-eq-bar" />
+      <span className="pd-eq-bar" />
+      <span className="pd-eq-bar" />
     </span>
   );
 }

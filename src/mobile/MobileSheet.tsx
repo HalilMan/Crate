@@ -71,7 +71,7 @@ export function MobileSheet({
         cur.startTime = performance.now();
         setDragging(true);
       } else if (rawDy < -6) {
-        // User is scrolling down inside the sheet body — release gesture tracking
+        // User is scrolling down inside the sheet body - release gesture tracking
         touchRef.current = null;
         return;
       } else {

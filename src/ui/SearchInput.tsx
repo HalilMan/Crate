@@ -1,6 +1,15 @@
 import { forwardRef, type ReactNode } from 'react';
+import { isNativeMobile } from '../state/connection';
 import { Icon } from './Icon';
 import { Input, type InputProps } from './Input';
+
+function isMobileViewportShell(): boolean {
+  if (isNativeMobile()) return true;
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    return window.location.search.includes('mobile=1');
+  }
+  return false;
+}
 
 export interface SearchInputProps extends Omit<InputProps, 'icon' | 'trailing' | 'type'> {
   value: string;
@@ -10,6 +19,8 @@ export interface SearchInputProps extends Omit<InputProps, 'icon' | 'trailing' |
   onClear?: () => void;
   /** Optional platform accent tint when the input holds a pasted music URL (Spotify / Apple Music / Deezer). */
   linkAccentColor?: string | null;
+  /** Enforce 44x44px touch clear button strictly on Mobile (auto-detected when omitted). */
+  mobile?: boolean;
 }
 
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
@@ -20,6 +31,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
     extraTrailing,
     onClear,
     linkAccentColor,
+    mobile,
     placeholder = 'Search…',
     onChange,
     wrapperStyle,
@@ -29,6 +41,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   },
   ref,
 ) {
+  const isMobile = mobile ?? isMobileViewportShell();
   const handleClear = () => {
     onValueChange('');
     onClear?.();
@@ -59,16 +72,21 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       }
     : inputStyle;
 
+  const clearBtnClass = isMobile
+    ? 'h-11 w-11 -mr-2.5'
+    : rest.size === 'lg'
+      ? 'h-7 w-7'
+      : 'h-6 w-6';
+
   const trailingNode = (
     <>
       {value.length > 0 ? (
         <button
           type="button"
+          data-search-clear="true"
           aria-label="Clear search"
           onClick={handleClear}
-          className={`pd-press inline-flex items-center justify-center rounded-full text-[var(--pd-ink-3)] hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer ${
-            rest.size === 'lg' ? 'h-11 w-11 -mr-1.5' : 'h-6 w-6'
-          }`}
+          className={`pd-press inline-flex items-center justify-center rounded-full text-[var(--pd-ink-3)] hover:bg-[var(--pd-surface-3)] hover:text-[var(--pd-ink-1)] cursor-pointer ${clearBtnClass}`}
         >
           <Icon name="close" size={rest.size === 'lg' ? 18 : 16} />
         </button>

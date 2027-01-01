@@ -10,7 +10,9 @@ import {
   Icon,
   IconButton,
   LiveMediaSurface,
+  RowList,
   Slider,
+  TrackRow,
 } from '../ui';
 import { useCertificateModalStore } from '../components/MasteringCertificateModal';
 import {
@@ -77,7 +79,6 @@ export function NowPlayingPage({
   const [queueOpen, setQueueOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true,
   );
-  const [hoveredQueueIdx, setHoveredQueueIdx] = useState<number | null>(null);
   const [liveMediaFailed, setLiveMediaFailed] = useState(false);
   const volumeZoneRef = useRef<HTMLDivElement | null>(null);
 
@@ -222,82 +223,39 @@ export function NowPlayingPage({
         />
       </div>
 
-      {/* Independent Scrollable Queue List (Standalone 1px Row Dividers) */}
-      <div
-        className="min-h-0 flex-1 overflow-y-auto p-2"
-        onMouseLeave={() => setHoveredQueueIdx(null)}
-      >
+      {/* Independent Scrollable Queue List on canonical RowList + TrackRow */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {queue.length === 0 ? (
           <div className="flex h-full min-h-[180px] items-center justify-center p-6 text-center">
             <p className="pd-caption text-[var(--pd-ink-3)]">Queue is empty.</p>
           </div>
         ) : (
-          queue.map((item, idx) => {
-            const isCurrent = idx === queueIndex;
-            const hideTopSeparator =
-              isCurrent ||
-              idx - 1 === queueIndex ||
-              hoveredQueueIdx === idx ||
-              hoveredQueueIdx === idx - 1;
-            return (
-              <div key={`${item.srcUrl}-${idx}`}>
-                {idx > 0 && (
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      backgroundColor: 'var(--pd-hairline)',
-                      opacity: hideTopSeparator ? 0 : 1,
-                    }}
-                    className="mx-2.5 h-px transition-opacity"
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => playTrack(item, queue)}
-                  onMouseEnter={() => setHoveredQueueIdx(idx)}
-                  onMouseLeave={() => setHoveredQueueIdx((cur) => (cur === idx ? null : cur))}
-                  style={{
-                    borderRadius: 'var(--r-sm)',
-                    backgroundColor: isCurrent ? 'var(--pd-accent-soft)' : undefined,
-                  }}
-                  className="pd-press flex w-full cursor-pointer items-center gap-3 px-2.5 py-2 text-left transition-colors hover:bg-[var(--pd-surface-3)]/70"
-                >
-                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-[var(--pd-surface-3)]">
-                    <CoverImage
-                      src={mediaUrl(item.coverUrl)}
-                      alt={item.title}
-                      radius="sm"
-                      fallbackIconSize={16}
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p
-                      className={`pd-body-sm truncate font-medium ${
-                        isCurrent ? 'text-[var(--pd-accent)]' : 'text-[var(--pd-ink-1)]'
-                      }`}
-                    >
-                      {item.title}
-                    </p>
-                    <p className="pd-micro truncate text-[var(--pd-ink-2)]">{item.artist}</p>
-                  </div>
-                  {isCurrent && playing && (
-                    <span
-                      className="pd-eq-bars shrink-0 pr-1"
-                      data-playing="true"
-                      aria-label="Playing"
-                    >
-                      <span className="pd-eq-bar" />
-                      <span className="pd-eq-bar" />
-                      <span className="pd-eq-bar" />
-                      <span className="pd-eq-bar" />
-                      <span className="pd-eq-bar" />
-                    </span>
-                  )}
-                </button>
-              </div>
-            );
-          })
+          <RowList bare className="p-2">
+            {queue.map((item, idx) => {
+              const isCurrent = idx === queueIndex;
+              const isRowPlaying = isCurrent && playing;
+              const handlePlay = () => {
+                if (isCurrent) togglePlay();
+                else playTrack(item, queue);
+              };
+              return (
+                <TrackRow
+                  key={`${item.srcUrl}-${idx}`}
+                  density="standard"
+                  coverUrl={mediaUrl(item.coverUrl)}
+                  coverAlt={item.title}
+                  playbackSlot="cover"
+                  title={item.title}
+                  subtitle={item.artist}
+                  active={isCurrent}
+                  playing={isRowPlaying}
+                  playLabel={isRowPlaying ? `Pause ${item.title}` : `Play ${item.title}`}
+                  onPlay={handlePlay}
+                  onClick={handlePlay}
+                />
+              );
+            })}
+          </RowList>
         )}
       </div>
     </>
@@ -583,7 +541,7 @@ export function NowPlayingPage({
                   data-pd-tooltip={
                     isRemoteControl
                       ? 'Volume is controlled on Phone'
-                      : `Volume ${volPct}% — scroll mouse wheel to adjust`
+                      : `Volume ${volPct}%, scroll mouse wheel to adjust`
                   }
                   className={`flex items-center gap-1.5 ${
                     isRemoteControl ? 'cursor-not-allowed opacity-45' : ''

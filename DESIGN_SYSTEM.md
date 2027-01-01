@@ -102,10 +102,10 @@ Depth is built through clean tonal surface elevation (`surface-0` -> `surface-1`
 
 ### 4.3 Protected Semantic Colors (NEVER Overridden by Accent or Dynamic Color)
 Semantic status meanings stay constant regardless of theme or album art:
-- `--pd-ok`: `#3CC67A` (dark) / `#1B874B` (light) — Verified lossless / completed
-- `--pd-warn`: `#F0A93B` (dark) / `#B86E08` (light) — Suspect rip / lossy upgrade available / paused
-- `--pd-err`: `#F05252` (dark) / `#C92A2A` (light) — Failed download / corrupted audio / offline error
-- `--pd-hires`: `#A78BFA` (dark) / `#6D28D9` (light) — 24-bit / Hi-Res badge (visible in Inspect / Studio Telemetry)
+- `--pd-ok`: `#3CC67A` (dark) / `#1B874B` (light): Verified lossless / completed
+- `--pd-warn`: `#F0A93B` (dark) / `#B86E08` (light): Suspect rip / lossy upgrade available / paused
+- `--pd-err`: `#F05252` (dark) / `#C92A2A` (light): Failed download / corrupted audio / offline error
+- `--pd-hires`: `#A78BFA` (dark) / `#6D28D9` (light): 24-bit / Hi-Res badge (visible in Inspect / Studio Telemetry)
 - Status badges use calm tinted backgrounds (`12%` opacity fill + crisp text, no heavy neon borders).
 
 ### 4.4 Restrained Frosted Glass Recipe (Floating Chrome ONLY)
@@ -124,14 +124,21 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 ## 5. Shape Language (Soft & Sculpted) & Geometry Scale
 
 ### Border Radius Tokens (Locked 3-Tier System)
-- **Tier 1 — Subtle / Inner (`--r-sm: 8px`):** Nested items, context menu rows, inner covers, album thumbnails, compact row controls.
-- **Tier 2 — Card / Panel (`--r-lg: 16px`):** ALL cards, panels, modals, sheets, Settings containers, Context Menus, Dropdown Popovers, Home Highlights hero cards, and Recommended/Catalog cards (`8px` inner cover + `8px` pad = `16px` outer — no separate `20px` tier).
-- **Tier 3 — Full Pill (`--r-pill: 9999px`):** Buttons, segmented tracks & sliding thumbs, toggles, search inputs, active sidebar pills, status chips, connected volume pill, Floating Mini Player capsule.
+- **Tier 1 - Subtle / Inner (`--r-sm: 8px`):** Nested items, context menu rows, inner covers, album thumbnails, compact row controls.
+- **Tier 2 - Card / Panel (`--r-lg: 16px`):** ALL cards, panels, modals, sheets, Settings containers, Context Menus, Dropdown Popovers, Home Highlights hero cards, and Recommended/Catalog cards (`8px` inner cover + `8px` pad = `16px` outer; no separate `20px` tier).
+- **Tier 3 - Full Pill (`--r-pill: 9999px`):** Buttons, segmented tracks & sliding thumbs, toggles, search inputs, active sidebar pills, status chips, connected volume pill, Floating Mini Player capsule.
 - *(Plus `--r-joint: 3px` micro-corners reserved strictly for M3E connected inner joints.)*
 
 **Concentric Nesting Rule:** Whenever a rounded element sits inside a padded container, enforce `outer_radius = inner_radius + padding` (e.g., `8px` menu item or cover inside `8px` padding = `16px` outer container). No pinched corners anywhere.
 
-**Standalone Row Separators (Zero `rounded-*` + `border-b` Collisions):** Never combine `border-b` (or parent `divide-y`) with rounded active, hovered, or dragged rows (track rows, drag-reorder lists, `Up Next` queue rows). Render standalone `1px` hairline separators *between* rows and hide them immediately above and below active, hovered, or dragged rows. Drag-reorder rows (`Sidebar Customization`, `Home Layout`) maintain balanced horizontal and vertical `items-center` padding so the 6-dot handle and `Toggle` sit centered with breathing room.
+**Mandatory Row & Row-Container Primitives (`RowList`, `TrackRow`, `ListRow`):**
+- NEVER hand-roll row paddings, `border-b`, `divide-y`, or custom play/pause hover overlays inside page or modal components. Always compose the canonical shared presets exported from `src/ui/` (`RowList`, `RowDivider`, `TrackRow`, `ListRow`).
+- **`RowList` Container:** `16px` (`--r-lg`) rounded card (`surface="surface-1" | "surface-2"`) with locked symmetrical `p-2` (`8px`) outer padding on all 4 sides (`16px outer - 8px pad = 8px --r-sm` inner concentric match). Automatically renders standalone `1px` inset hairline separators (`mx-2` / `mx-3`) between adjacent rows that fade to `opacity-0` above and below hovered, keyboard-focused, playing, or selected rows.
+- **`TrackRow` / `ListRow` Density Presets (`density="standard"` default vs `density="compact"`):**
+  - `density="standard"` (DEFAULT): Symmetrical `p-2` (`8px`) row padding, `rounded-[8px]` (`--r-sm`) highlight, `gap-3` (`12px`) internal rhythm, `40x40` cover thumbnails, **Standard `32x32` ghost icon buttons** (never `24x24` micro-actions), and a locked `12px` (`gap-3`) gap before the far-right `tabular-nums` duration timer.
+  - `density="compact"` (strictly for dense grouped child rows or explicit compact list modes): Symmetrical `px-2 py-1.5` padding, `rounded-[8px]` highlight, `28x28` covers, and `24x24` `.pd-micro-action` buttons.
+- **Universal Playable Track Animation & Hover Contract:** Every playable row app-wide renders an animated 3-bar equalizer (`EqualizerBars` / `.pd-eq-bars`) centered inside its playback slot (over the `40x40` cover on thumbnail rows, or in the track-number column on numbered tracklists) while playing at rest, swaps cleanly to `Pause` on fine-pointer hover / `:focus-visible`, and shows crisp `Play` on hover / `:focus-visible` when not playing.
+- Drag-reorder rows (`Sidebar Customization`, `Home Layout`) maintain balanced horizontal and vertical `items-center` padding so the 6-dot handle and `Toggle` sit centered with breathing room.
 
 **Zero Floating Cover Year Badges & Unified Section Arrows:** Never overlay floating year pills (e.g. `2025`) on album or release cover artwork anywhere in the app; place release years cleanly in metadata subtitles or omit them. Every `See all` and `See more` section header action uses the identical `arrow_forward` right-arrow icon and spacing.
 
@@ -141,9 +148,10 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 
 ### Spacing & Control Height Scale (`4px` base / `8px` rhythm)
 - **Locked Control Heights:**
-  - `sm` = `32px` (`h-8`, `px-3`, `12px` text, `18px` icon) — inline row actions, compact filters, header controls.
-  - `md` = `38px` (`h-[38px]`, `px-4`, `13px` text, `20px` icon) — standard buttons, inputs, dropdown triggers, segmented controls.
-  - `lg` = `44px` (`h-11`, `px-5`, `14px` text, `20px` icon) — primary search bar, hero CTAs, modal primary actions.
+  - `sm` = `32px` (`h-8`, `px-3`, `12px` text, `18px` icon): inline row actions, compact filters, header controls.
+  - `md` = `38px` (`h-[38px]`, `px-4`, `13px` text, `20px` icon): standard buttons, inputs, dropdown triggers, segmented controls.
+  - `lg` = `44px` (`h-11`, `px-5`, `14px` text, `20px` icon): primary search bar, hero CTAs, modal primary actions.
+- **`SearchInput` Clear Button Rule (Desktop vs Mobile):** Keep the clear `X` button sleek (`28-32px`, `h-7 w-7` for `lg` and `h-6 w-6` for `md`/`sm`) on Desktop so it never collides with the `44px` search bar borders. Apply `44x44px` (`h-11 w-11`) strictly on Mobile (`mobile` prop / native Mobile shell) to preserve Mobile's `>= 44px` touch floor.
 - **Row Alignment Rule:** Every sibling control on the same horizontal toolbar or row MUST share the exact same height token (`sm`, `md`, or `lg`), vertical center alignment, and uniform `gap-2` (`8px`) or `gap-3` (`12px`).
 - **Button Hierarchy Rule:** Reserve solid accent fill (`--pd-accent`) strictly for **one** primary action per view or section. All repeated row actions (`Grab`, `Replace`, `Upgrade`, `Inspect`) use calm tonal secondary or ghost styling.
 
@@ -165,14 +173,14 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
 
 ## 7. Unbreakable Desktop Shell & Navigation Architecture
 
-### 7.1 Locked Viewport Frame — Separated Rounded Panels Shell
+### 7.1 Locked Viewport Frame - Separated Rounded Panels Shell
 - Root container MUST be `h-screen w-screen overflow-hidden flex flex-col bg-[var(--pd-surface-0)]` (never scroll `html` or `body`!).
 - **Full-Width Sleek Topbar (`h-11` / `44px`, `shrink-0`, over `--pd-surface-0`, ZERO bottom border line, `data-tauri-drag-region`):**
   - Left: ONLY `<-` / `->` Back & Forward history icon buttons (`32px`, wired to full `ViewState[]` + sub-tab + scroll history + Mouse buttons 3 & 4). No Crate logo or app title text in the topbar.
   - Center: clean empty window drag region (double-click maximizes/restores).
   - Right: `Studio` neutral chip (only when `studioTelemetry` is ON), Soulseek warning chip (HIDDEN when healthy/online; shown ONLY when Paused/Offline/Error), Update pill (only when an update is available), and toggleable custom window controls (`46x44` Minimize / Maximize / Close, red hover on Close).
 - **Separated `16px` (`--r-lg`) Rounded Panels Workspace (`flex-1 min-h-0 flex gap-2 px-2 pb-2`):**
-  - **Left Panel — Collapsible & Resizable Sidebar (`--pd-surface-1`, `rounded-[16px]`, `overflow-hidden`, zero right border):**
+  - **Left Panel - Collapsible & Resizable Sidebar (`--pd-surface-1`, `rounded-[16px]`, `overflow-hidden`, zero right border):**
     - Drag-resizable (`180px`–`320px`, default `232px`); Collapsed icon-rail width: `68px` (smoothly animated with fixed icon X offset and symmetric horizontal padding so collapse never jumps; `Collapse` matches `Settings` `38px`). Optional `Expand on hover` floats with `.pd-glass` and `16px` corners.
     - **Responsive Desktop Rule:** Desktop NEVER morphs into the phone layout at narrow widths! Below `960px` window width, the sidebar smoothly auto-collapses to the `68px` icon rail while keeping full desktop ergonomics.
     - **Default Sidebar Order (Customizable: toggle visibility & reorder in Settings!):**
@@ -201,13 +209,13 @@ Strictly applied to: **Floating Mini Player Capsule**, **Context Menus**, **Drop
   - Generous rows that NEVER squish vertically, with clean progress bars, peer info (tucked in Studio Telemetry mode), and clear 1-click actions (`Inspect`, `Repick`, `Reveal in Explorer`, `Cancel`).
 
 ### 7.4 Home Page ("Useful Visual Candy")
-- **Section 1: Crate Highlights Rail** (3 to 4 tall `16px`-rounded borderless hero cards with uniform `16px` padding, bold `Cabinet Grotesk` titles, ambient gradient extracted from each card's own displayed album cover with calm contrast-clamped dark/light fallbacks, softly tilted/layered concentric album cover art thumbnails showcasing the concerned album covers—or random shelf covers when none are pending—and 1-click actions):
+- **Section 1: Crate Highlights Rail** (3 to 4 tall `16px`-rounded borderless hero cards with uniform `16px` padding, bold `Cabinet Grotesk` titles, ambient gradient extracted from each card's own displayed album cover with calm contrast-clamped dark/light fallbacks, softly tilted/layered concentric album cover art thumbnails showcasing the concerned album covers, or random shelf covers when none are pending, and 1-click actions):
   1. New Drop Spotlight *(when followed artists have new releases)*
   2. Almost Complete Record *(e.g. "3 tracks left" + 1-click Complete)*
   3. Lossless Upgrade Spotlight *(favorite MP3 album + 1-click Upgrade)*
   4. From Your Vault / Verified Master *(keeps Home inspiring even when library is spotless)*
-- **Section 2: Recently Added** — spacious, generous album grid (clean covers, zero fake progress bars).
-- **Section 3: Finish These Records** — clean horizontal scroll rail (never leaves an awkward lonely 1-card orphan row!).
+- **Section 2: Recently Added:** spacious, generous album grid (clean covers, zero fake progress bars).
+- **Section 3: Finish These Records:** clean horizontal scroll rail (never leaves an awkward lonely 1-card orphan row!).
 
 ### 7.5 Full-Page Settings
 - Dedicated page (not a cramped modal) with clean left category list (`Appearance`, `Sidebar & Navigation`, `Library & Folders`, `Downloads & Soulseek`, `Phone & Remote`, `Audio & Studio`, `About & Updates`) and spacious `20px`-rounded section cards.
@@ -265,15 +273,16 @@ All pages must build exclusively from these locked primitives (zero raw `<select
 - `Select` (frosted popover menu, `Rethink Sans`, keyboard nav)
 - `Segmented` (smooth sliding thumb pill, matched control height)
 - `Toggle` & `ToggleRow` (M3E-inspired tactile switch with spring thumb)
-- `Input` & `SearchInput` (locked height, clean focus ring, `.selectable`)
-- `Card` & `HighlightCard` (`16px`/`20px` tonal surfaces, zero border soup)
+- `Input` & `SearchInput` (locked height, clean focus ring, `.selectable`, sleek `28-32px` clear `X` on Desktop vs `44x44px` strictly on Mobile)
+- `RowList`, `RowDivider`, `TrackRow`, `ListRow` & `EqualizerBars` (mandatory `16px` `p-2` container, hover-hiding standalone `1px` separators, `density="standard"` default with `32x32` ghost actions and `12px` timer gap vs `density="compact"` with `24x24` micro-actions, universal playing equalizer -> Pause/Play hover contract)
+- `Card` & `HighlightCard` (`16px` tonal surfaces, zero border soup)
 - `Badge` (calm semantic pill chips with `tabular-nums`)
 - `ContextMenu` (dynamic frosted menu host)
 - `Modal` & `Sheet` (frosted backdrop + spring entrance)
 - `CoverImage` (atomic fallback + retry + aspect lock)
 - `EmptyState` & `Skeleton`
 
-**Static Enforcement (`pnpm ui-check`):** `scripts/ui-audit.mjs` runs in `<1s` with zero external dependencies and fails on any `font-mono`/monospace usage, native `<select>`/`type="checkbox"`/`type="number"`/`title=`, legacy icon imports, same-element `rounded-*` + `border-b` collisions, or banned copy leaks.
+**Static Enforcement (`pnpm ui-check`):** `scripts/ui-audit.mjs` runs in `<600ms` with zero external dependencies and fails on any `font-mono`/monospace usage, native `<select>`/`type="checkbox"`/`type="number"`/`title=`, legacy icon imports, same-element `rounded-*` + `border-b` collisions, `divide-y` in production `src/`, 4th-tier radii (`--r-md`, `--r-xl`, `rounded-[12px]`, `rounded-[14px]`, `rounded-xl`), unsafe DOM/eval sinks (`dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `eval(`), `<pre>` tags lacking `var(--pd-font-ui)`, banned copy leaks, or em dashes in production `src/` and authoritative docs.
 
 ---
 

@@ -110,7 +110,7 @@ export function InlineTrackAction({
   const wrap = (content: ReactNode) => (
     <div
       className={`flex w-auto shrink-0 items-center justify-end ${
-        compact ? 'min-w-[56px] gap-1.5' : 'min-w-[72px] gap-2'
+        compact ? 'min-w-[24px] gap-1.5' : 'min-w-[32px] gap-2'
       }`}
     >
       {content}
@@ -207,8 +207,8 @@ export function InlineTrackAction({
         <button
           type="button"
           onClick={() => openPicker(job)}
-          aria-label="Queued — click to pick a source manually"
-          data-pd-tooltip="Queued — click to pick a source manually"
+          aria-label="Queued, click to pick a source manually"
+          data-pd-tooltip="Queued, click to pick a source manually"
           style={{
             height: '24px',
             borderRadius: 'var(--r-sm)',
@@ -228,7 +228,7 @@ export function InlineTrackAction({
         variant="secondary"
         loading
         onClick={() => openPicker(job)}
-        data-pd-tooltip="Queued — click to pick a source manually"
+        data-pd-tooltip="Queued, click to pick a source manually"
       >
         Queued
       </Button>,
@@ -286,7 +286,7 @@ export function InlineTrackAction({
           type="button"
           onClick={() => openPicker(job)}
           aria-label={`Downloading ${pct}%, click to change source`}
-          data-pd-tooltip={`Downloading from ${job.chosen_peer ?? 'peer'} — click to change source`}
+          data-pd-tooltip={`Downloading from ${job.chosen_peer ?? 'peer'}, click to change source`}
           style={{
             height: 'var(--pd-h-sm)',
             borderRadius: 'var(--r-sm)',
@@ -400,10 +400,10 @@ export function InlineTrackAction({
     const report = parseJobReport(job);
     const primaryLabel = isWarn
       ? job.error_msg
-        ? `Review quality — ${job.error_msg}`
+        ? `Review quality: ${job.error_msg}`
         : 'Review quality details'
       : job.error_msg
-        ? `Pick Source — ${job.error_msg}`
+        ? `Pick Source: ${job.error_msg}`
         : 'Pick Soulseek source';
     const handlePrimary = () => {
       if (isWarn && report) {
@@ -535,7 +535,7 @@ export function InlineTrackAction({
       {onChooseSource && (
         <IconButton
           size="sm"
-          variant="secondary"
+          variant="ghost"
           icon="tune"
           label="Choose Soulseek source"
           onClick={onChooseSource}
@@ -543,14 +543,14 @@ export function InlineTrackAction({
       )}
       <IconButton
         size="sm"
-        variant="secondary"
+        variant="ghost"
         icon={idleIcon}
         label={idleTooltip}
         onClick={onDownload}
         style={{
-          backgroundColor: 'var(--pd-accent-soft)',
           color: 'var(--pd-accent)',
         }}
+        className="hover:bg-[var(--pd-accent-soft)]"
       />
     </>,
   );

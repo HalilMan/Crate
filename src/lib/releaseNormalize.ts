@@ -1,7 +1,7 @@
 import { mediaUrl } from '../state/connection';
 
 const TRAILING_SUFFIX_RE =
-  /\s*[-–—]\s*(?:single|ep|super\s+deluxe|digital\s+deluxe|deluxe(?:\s+edition)?|explicit|clean|bonus(?:\s+tracks?)?|complete(?:\s+edition)?|expanded(?:\s+edition)?|extended(?:\s+edition)?)\s*$/i;
+  /\s*[-–\u2014]\s*(?:single|ep|super\s+deluxe|digital\s+deluxe|deluxe(?:\s+edition)?|explicit|clean|bonus(?:\s+tracks?)?|complete(?:\s+edition)?|expanded(?:\s+edition)?|extended(?:\s+edition)?)\s*$/i;
 
 const BRACKET_SUFFIX_RE =
   /\s*[\(\[]\s*(?:single|ep|super\s+deluxe|digital\s+deluxe|deluxe(?:\s+edition)?|explicit|clean|bonus(?:\s+tracks?)?|complete(?:\s+edition)?|expanded(?:\s+edition)?|extended(?:\s+edition)?|anniversary(?:\s+edition)?|special(?:\s+edition)?|collector'?s?(?:\s+edition)?|remaster(?:ed)?|version|edition)\s*[\)\]]/gi;
@@ -9,9 +9,9 @@ const BRACKET_SUFFIX_RE =
 const FEAT_BRACKET_RE = /\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]/gi;
 const FEAT_TAIL_RE = /\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i;
 const EDITION_TAIL_EXTRA_RE =
-  /\s*[-–—:]\s*(?:sorry\s+4\s+da\s+wait|flxtra|tour(?:\s+edition)?)\s*$/i;
-const SINGLE_SUFFIX_RE = /(?:\s*[-–—]\s*single|\s*[\(\[]\s*single\s*[\)\]])\s*$/i;
-const EP_SUFFIX_RE = /(?:\s*[-–—]\s*ep|\s*[\(\[]\s*ep\s*[\)\]])\s*$/i;
+  /\s*[-–\u2014:]\s*(?:sorry\s+4\s+da\s+wait|flxtra|tour(?:\s+edition)?)\s*$/i;
+const SINGLE_SUFFIX_RE = /(?:\s*[-–\u2014]\s*single|\s*[\(\[]\s*single\s*[\)\]])\s*$/i;
+const EP_SUFFIX_RE = /(?:\s*[-–\u2014]\s*ep|\s*[\(\[]\s*ep\s*[\)\]])\s*$/i;
 const REMIX_INSTRUMENTAL_RE = /\b(?:remix(?:es)?|instrumental(?:s)?)\b/i;
 
 /**

@@ -30,7 +30,7 @@ import {
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
 import { isSafeExternalHref, useUpdaterStore } from '../state/updater';
-import { Badge, Button, Card, CoverImage, Icon, IconButton, OwnedCoverBadge, Segmented, Skeleton } from '../ui';
+import { Badge, Button, Card, CoverImage, Icon, IconButton, OwnedCoverBadge, RowList, Segmented, Skeleton } from '../ui';
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
 import { useElasticRail } from './useElasticRail';
@@ -1163,7 +1163,7 @@ export function MobileDeskTab({
                     )}
 
                     {activeFinishMode === 'incomplete' ? (
-                      <div className="divide-y divide-[var(--pd-hairline)]">
+                      <RowList bare>
                         {incompleteGroups.slice(0, 4).map((g) => (
                           <div
                             key={g.catalog_album_id}
@@ -1209,9 +1209,9 @@ export function MobileDeskTab({
                             />
                           </div>
                         ))}
-                      </div>
+                      </RowList>
                     ) : (
-                      <div className="divide-y divide-[var(--pd-hairline)]">
+                      <RowList bare>
                         {discographyGaps.slice(0, 6).map((item) => {
                           const albumJobs = findJobsForAlbum(jobs, {
                             catalogAlbumId: item.id,
@@ -1294,7 +1294,7 @@ export function MobileDeskTab({
                             </div>
                           );
                         })}
-                      </div>
+                      </RowList>
                     )}
                   </section>
                 );
@@ -1310,7 +1310,7 @@ export function MobileDeskTab({
                 return (
                   <section key="imports" className="space-y-2">
                     <h2 className="pd-heading-sm text-[var(--pd-ink-1)]">Recent Imports</h2>
-                    <div className="divide-y divide-[var(--pd-hairline)]">
+                    <RowList bare>
                       {completedImports.map((j) => {
                         let report: ForensicsReport | null = null;
                         try {
@@ -1361,7 +1361,7 @@ export function MobileDeskTab({
                           </button>
                         );
                       })}
-                    </div>
+                    </RowList>
                   </section>
                 );
               }

@@ -53,6 +53,7 @@ import {
   MarqueeText,
   MissingCoverBadge,
   OwnedCoverBadge,
+  RowList,
   Segmented,
   Skeleton,
   copyTextWithToast,
@@ -82,7 +83,7 @@ function rgbTripletToHex(rgb: string | null): string | null {
 }
 
 function fmtMs(ms?: number | null): string {
-  if (!ms) return '—';
+  if (!ms) return '-';
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
@@ -688,7 +689,7 @@ export function MobileAlbumView({
       label: 'Copy Album Title',
       icon: 'content_copy',
       onSelect: () =>
-        void copyTextWithToast(artistName ? `${artistName} — ${title}` : title, 'Copied album title'),
+        void copyTextWithToast(artistName ? `${artistName} - ${title}` : title, 'Copied album title'),
     });
     if (localFolderPath) {
       actions.push({
@@ -898,7 +899,7 @@ export function MobileAlbumView({
       label: 'Copy Track Title',
       icon: 'content_copy',
       onSelect: () =>
-        void copyTextWithToast(`${opts.trackArtist} — ${opts.trackTitle}`, 'Copied track'),
+        void copyTextWithToast(`${opts.trackArtist} - ${opts.trackTitle}`, 'Copied track'),
     });
 
     if (isOnline && (opts.job || opts.localTrackId)) {
@@ -1112,7 +1113,7 @@ export function MobileAlbumView({
 
       {/* Only show skeletons when NEITHER local nor catalog tracks are loaded (prevents loading jump) */}
       {isInitialLoading ? (
-        <div className="divide-y divide-[var(--pd-hairline)]">
+        <RowList bare>
           {Array.from({ length: 7 }).map((_, i) => (
             <div key={i} className="flex min-h-[54px] items-center gap-3 py-2.5">
               <Skeleton className="h-4 w-5 shrink-0" radius="sm" />
@@ -1122,7 +1123,7 @@ export function MobileAlbumView({
               </div>
             </div>
           ))}
-        </div>
+        </RowList>
       ) : catTracks.length === 0 &&
         localTracks.length === 0 &&
         (localQuery.isError || catalogQuery.isError) ? (
@@ -1566,7 +1567,7 @@ export function MobileAlbumView({
                       />
                     )}
                     <MobileLongPressTrackRow
-                      trackNumber={t.track_number ?? '—'}
+                      trackNumber={t.track_number ?? '-'}
                       title={t.title}
                       subtitle={subtitleParts.join(' · ')}
                       active={isPlayingRow}
@@ -1620,7 +1621,7 @@ export function MobileAlbumView({
             Owned tracks from linked editions count toward this release so you never re-download
             duplicates across standard and deluxe versions.
           </p>
-          <div className="divide-y divide-[var(--pd-hairline)]">
+          <RowList bare>
             {pairs.map((p) => (
               <div
                 key={p.album_id}
@@ -1675,7 +1676,7 @@ export function MobileAlbumView({
                 )}
               </div>
             ))}
-          </div>
+          </RowList>
           {pairCandidates.length > 0 && (
             <Button
               variant="secondary"
@@ -1704,7 +1705,7 @@ export function MobileAlbumView({
             No other local editions by {artistName || 'this artist'} were found.
           </p>
         ) : (
-          <div className="divide-y divide-[var(--pd-hairline)]">
+          <RowList bare>
             {pairCandidates.map((cand) => (
               <button
                 key={cand.id}
@@ -1724,7 +1725,7 @@ export function MobileAlbumView({
                 </span>
               </button>
             ))}
-          </div>
+          </RowList>
         )}
       </MobileSheet>
 
@@ -2469,7 +2470,7 @@ export function MobileArtistView({
   const renderReleaseGrid = (items: UnifiedArtistRelease[]) => {
     if (artistLayout === 'list') {
       return (
-        <div className="divide-y divide-[var(--pd-hairline)]">
+        <RowList bare>
           {items.map((rel) => (
             <div key={rel.key} className="flex min-h-[60px] items-center gap-3 py-2.5">
               <button
@@ -2525,7 +2526,7 @@ export function MobileArtistView({
               </div>
             </div>
           ))}
-        </div>
+        </RowList>
       );
     }
 
@@ -2831,7 +2832,7 @@ export function MobileArtistView({
           />
         )}
 
-      {/* Tab Content — strictly deduplicated unified releases */}
+      {/* Tab Content - strictly deduplicated unified releases */}
       <div key={tab} className="pd-view-enter">
         {tab === 'overview' && (
           <div className="space-y-6">
@@ -2938,7 +2939,7 @@ export function MobileArtistView({
                                   icon: 'content_copy',
                                   onSelect: () =>
                                     void copyTextWithToast(
-                                      `${t.artist_name || artistName} — ${t.title}`,
+                                      `${t.artist_name || artistName} - ${t.title}`,
                                       'Copied track',
                                     ),
                                 },
@@ -3214,7 +3215,7 @@ export function MobileArtistView({
 
         {tab === 'songs' &&
           (songsQuery.isLoading ? (
-            <div className="divide-y divide-[var(--pd-hairline)]">
+            <RowList bare>
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="flex min-h-[54px] items-center gap-3 py-2.5">
                   <Skeleton className="h-4 w-5 shrink-0" radius="sm" />
@@ -3224,7 +3225,7 @@ export function MobileArtistView({
                   </div>
                 </div>
               ))}
-            </div>
+            </RowList>
           ) : localSongs.length === 0 ? (
             <EmptyState
               icon="music_note"
@@ -3370,7 +3371,7 @@ export function MobileArtistView({
                             label: 'Copy Track Title',
                             icon: 'content_copy',
                             onSelect: () =>
-                              void copyTextWithToast(`${artistName} — ${t.title}`, 'Copied track'),
+                              void copyTextWithToast(`${artistName} - ${t.title}`, 'Copied track'),
                           },
                         ],
                       });

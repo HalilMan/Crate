@@ -2,7 +2,7 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.5.0`** (`v2.5.2` Security Hardening ready on branch `feat/v2.5.2-android-ci-and-release`)
+> Shipped Baseline: **`v2.5.2`** (`v2.5.3` Release CI & Row Presets ready on branch `fix/v2.5.3-row-presets-and-release-ci`)
 
 ---
 
@@ -127,7 +127,15 @@
 
 ---
 
-## Milestone `v2.5.3` - Phase 2 Architecture & Polish (Next)
+## Milestone `v2.5.3` - Release CI Fix, Canonical Row Presets & UI Audit Guardrails ✅ READY
+- [x] **Release CI Job 4 Fix (`.github/workflows/release.yml`):** Passed `--repo "${GITHUB_REPOSITORY}"` explicitly to both `gh release download` and `gh release upload`, computed `SHA256SUMS.txt` outside `release-assets/`, and preserved SHA-pinned actions and minimal job-scoped permissions.
+- [x] **Desktop vs Mobile `SearchInput` Clear Button Fix:** Kept Desktop `SearchInput` clear button sleek (`28px` on `lg`, `24px` on `md`/`sm`) while preserving the `44x44px` touch clear target strictly on Mobile.
+- [x] **Single-Source-of-Truth `RowList` & `TrackRow`/`ListRow` App-Wide:** Built canonical `RowList`, `RowDivider`, `TrackRow`, `ListRow`, and `EqualizerBars` primitives in `src/ui/` (`density="standard"` default with `p-2` outer card, hover-hiding standalone `1px` separators, `32x32` ghost actions, `12px` timer gap, and universal playing equalizer -> Pause/Play hover contract) and swept every Desktop view, modal list, and `divide-y` container app-wide, plus fixed Search `Top Result` playing equalizer inset bounds.
+- [x] **Design System Lock, Zero Em Dashes & `ui-audit.mjs` Guardrails:** Locked the row preset and `SearchInput` rules into `DESIGN_SYSTEM.md`, `PLATTER_ADAPTIVE.md`, and `.agents/rules/crate-invariants.md`, enforced 5 new static checks in `scripts/ui-audit.mjs` (4th-tier radii, unsafe DOM/eval sinks, `<pre>` UI font styling, `divide-y`, and em dashes), and bumped version to `2.5.3` (`versionCode 20108`).
+
+---
+
+## Milestone `v2.5.4` - Phase 2 Architecture & Polish (Next)
 - [ ] **`parking_lot` Lock Migration:** Replace standard `std::sync::Mutex`/`RwLock` hotspots across backend state and DB/cache guards with `parking_lot` for poison-free, lower-overhead locking.
 - [ ] **Backend & Frontend Monolith Splits:** Split oversized modules (`orchestrator.rs`, `routes/library.rs`, `routes/stats.rs`, `SettingsModal.tsx`, `ShelfPage.tsx`, `DigPage.tsx`, `MobileDetailViews.tsx`) into focused, maintainable submodules.
 - [ ] **Material Symbols Icon Strategy Review:** Evaluate bundling/subsetting and icon styling refinements across Desktop and Mobile.

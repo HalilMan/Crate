@@ -31,6 +31,8 @@ import {
   HorizontalRail,
   Icon,
   IconButton,
+  ListRow,
+  RowList,
   Segmented,
   Skeleton,
 } from '../ui';
@@ -1030,56 +1032,51 @@ export function StatsPage({
                     description="Play music in Crate or sync Noctis plays to populate your chart."
                   />
                 ) : (
-                  <div>
+                  <RowList bare className="-mx-2">
                     {stats.listening.top_artists.slice(0, 6).map((item, idx) => {
                       const meta = resolveArtistMeta(item.local_artist_id, item.artist_name);
                       const clickable = meta.id != null;
                       return (
-                        <div key={item.artist_key}>
-                          {idx > 0 && (
-                            <div aria-hidden="true" className="mx-2 h-px bg-[var(--pd-hairline)]" />
-                          )}
-                          <button
-                            type="button"
-                            disabled={!clickable}
-                            onClick={() => {
-                              if (meta.id != null) onOpenLocalArtist(meta.id, meta.seed);
-                            }}
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className={`flex min-h-[52px] w-full items-center gap-3 px-2 py-2 text-left transition-colors ${
-                              clickable
-                                ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                                : 'cursor-default'
-                            }`}
-                          >
-                            <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
-                              {idx + 1}
+                        <ListRow
+                          key={item.artist_key}
+                          density="standard"
+                          disabled={!clickable}
+                          onClick={
+                            clickable
+                              ? () => onOpenLocalArtist(meta.id!, meta.seed)
+                              : undefined
+                          }
+                          leading={
+                            <div className="flex items-center gap-3">
+                              <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
+                                {idx + 1}
+                              </span>
+                              <div className="aspect-square h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
+                                <CoverImage
+                                  src={meta.portrait}
+                                  alt={item.artist_name}
+                                  radius="pill"
+                                  fallbackIconName="person"
+                                  className="aspect-square h-full w-full rounded-full object-cover"
+                                />
+                              </div>
+                            </div>
+                          }
+                          title={item.artist_name}
+                          subtitle={
+                            <span className="pd-tabular">
+                              {formatDuration(item.total_minutes)} listened
                             </span>
-                            <div className="aspect-square h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
-                              <CoverImage
-                                src={meta.portrait}
-                                alt={item.artist_name}
-                                radius="pill"
-                                fallbackIconName="person"
-                                className="aspect-square h-full w-full rounded-full object-cover"
-                              />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                {item.artist_name}
-                              </p>
-                              <p className="pd-caption pd-tabular text-[var(--pd-ink-3)]">
-                                {formatDuration(item.total_minutes)} listened
-                              </p>
-                            </div>
+                          }
+                          trailing={
                             <span className="pd-caption pd-tabular shrink-0 font-semibold text-[var(--pd-ink-2)]">
                               {item.play_count.toLocaleString()} plays
                             </span>
-                          </button>
-                        </div>
+                          }
+                        />
                       );
                     })}
-                  </div>
+                  </RowList>
                 ))}
 
               {topTab === 'albums' &&
@@ -1091,7 +1088,7 @@ export function StatsPage({
                     description="Spin a few records to rank your favorite albums."
                   />
                 ) : (
-                  <div>
+                  <RowList bare className="-mx-2">
                     {stats.listening.top_albums.slice(0, 6).map((item, idx) => {
                       const meta = resolveAlbumMeta(
                         item.album_id,
@@ -1101,48 +1098,39 @@ export function StatsPage({
                       );
                       const clickable = meta.id != null;
                       return (
-                        <div key={item.album_key}>
-                          {idx > 0 && (
-                            <div aria-hidden="true" className="mx-2 h-px bg-[var(--pd-hairline)]" />
-                          )}
-                          <button
-                            type="button"
-                            disabled={!clickable}
-                            onClick={() => {
-                              if (meta.id != null) onOpenLocalAlbum(meta.id, meta.seed);
-                            }}
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className={`flex min-h-[52px] w-full items-center gap-3 px-2 py-2 text-left transition-colors ${
-                              clickable
-                                ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                                : 'cursor-default'
-                            }`}
-                          >
-                            <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
-                              {idx + 1}
-                            </span>
-                            <CoverImage
-                              src={meta.cover}
-                              alt={item.album_title}
-                              radius="sm"
-                              className="h-10 w-10 shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                {item.album_title}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-3)]">
-                                {item.artist_name}
-                              </p>
+                        <ListRow
+                          key={item.album_key}
+                          density="standard"
+                          disabled={!clickable}
+                          onClick={
+                            clickable
+                              ? () => onOpenLocalAlbum(meta.id!, meta.seed)
+                              : undefined
+                          }
+                          leading={
+                            <div className="flex items-center gap-3">
+                              <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
+                                {idx + 1}
+                              </span>
+                              <CoverImage
+                                src={meta.cover}
+                                alt={item.album_title}
+                                radius="sm"
+                                className="h-10 w-10 shrink-0"
+                              />
                             </div>
+                          }
+                          title={item.album_title}
+                          subtitle={item.artist_name}
+                          trailing={
                             <span className="pd-caption pd-tabular shrink-0 font-semibold text-[var(--pd-ink-2)]">
                               {item.play_count.toLocaleString()} plays
                             </span>
-                          </button>
-                        </div>
+                          }
+                        />
                       );
                     })}
-                  </div>
+                  </RowList>
                 ))}
 
               {topTab === 'tracks' &&
@@ -1154,7 +1142,7 @@ export function StatsPage({
                     description="Your most replayed songs will appear here."
                   />
                 ) : (
-                  <div>
+                  <RowList bare className="-mx-2">
                     {stats.listening.top_tracks.slice(0, 6).map((item, idx) => {
                       const meta = resolveAlbumMeta(
                         item.album_id,
@@ -1164,49 +1152,44 @@ export function StatsPage({
                       );
                       const clickable = meta.id != null;
                       return (
-                        <div key={`${item.artist_name}-${item.track_title}-${idx}`}>
-                          {idx > 0 && (
-                            <div aria-hidden="true" className="mx-2 h-px bg-[var(--pd-hairline)]" />
-                          )}
-                          <button
-                            type="button"
-                            disabled={!clickable}
-                            onClick={() => {
-                              if (meta.id != null) onOpenLocalAlbum(meta.id, meta.seed);
-                            }}
-                            style={{ borderRadius: 'var(--r-sm)' }}
-                            className={`flex min-h-[52px] w-full items-center gap-3 px-2 py-2 text-left transition-colors ${
-                              clickable
-                                ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                                : 'cursor-default'
-                            }`}
-                          >
-                            <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
-                              {idx + 1}
-                            </span>
-                            <CoverImage
-                              src={meta.cover}
-                              alt={item.album_title || item.track_title}
-                              radius="sm"
-                              className="h-10 w-10 shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                {item.track_title}
-                              </p>
-                              <p className="pd-caption truncate text-[var(--pd-ink-3)]">
-                                {item.artist_name}
-                                {item.album_title ? ` · ${item.album_title}` : ''}
-                              </p>
+                        <ListRow
+                          key={`${item.artist_name}-${item.track_title}-${idx}`}
+                          density="standard"
+                          disabled={!clickable}
+                          onClick={
+                            clickable
+                              ? () => onOpenLocalAlbum(meta.id!, meta.seed)
+                              : undefined
+                          }
+                          leading={
+                            <div className="flex items-center gap-3">
+                              <span className="pd-caption pd-tabular w-5 shrink-0 text-center font-semibold text-[var(--pd-ink-3)]">
+                                {idx + 1}
+                              </span>
+                              <CoverImage
+                                src={meta.cover}
+                                alt={item.album_title || item.track_title}
+                                radius="sm"
+                                className="h-10 w-10 shrink-0"
+                              />
                             </div>
+                          }
+                          title={item.track_title}
+                          subtitle={
+                            <>
+                              {item.artist_name}
+                              {item.album_title ? ` · ${item.album_title}` : ''}
+                            </>
+                          }
+                          trailing={
                             <span className="pd-caption pd-tabular shrink-0 font-semibold text-[var(--pd-ink-2)]">
                               {item.play_count.toLocaleString()} plays
                             </span>
-                          </button>
-                        </div>
+                          }
+                        />
                       );
                     })}
-                  </div>
+                  </RowList>
                 ))}
             </Card>
 
@@ -1278,7 +1261,7 @@ export function StatsPage({
                       >
                         <p className="pd-micro text-[var(--pd-ink-3)]">Avg DR14</p>
                         <p className="pd-heading-sm pd-tabular mt-1 text-[var(--pd-ink-1)]">
-                          {sonic.avg_dr14 != null ? `DR${sonic.avg_dr14.toFixed(1)}` : '—'}
+                          {sonic.avg_dr14 != null ? `DR${sonic.avg_dr14.toFixed(1)}` : '-'}
                         </p>
                       </div>
                       <div
@@ -1287,7 +1270,7 @@ export function StatsPage({
                       >
                         <p className="pd-micro text-[var(--pd-ink-3)]">Avg LUFS</p>
                         <p className="pd-heading-sm pd-tabular mt-1 text-[var(--pd-ink-1)]">
-                          {sonic.avg_lufs != null ? `${sonic.avg_lufs.toFixed(1)}` : '—'}
+                          {sonic.avg_lufs != null ? `${sonic.avg_lufs.toFixed(1)}` : '-'}
                         </p>
                       </div>
                       <div
@@ -1594,27 +1577,21 @@ export function StatsPage({
                       Featured guest appearances will be ranked here.
                     </p>
                   ) : (
-                    <div>
-                      {stats.collector.collaborator_mvp.slice(0, 4).map((c, idx) => {
+                    <RowList bare className="-mx-2">
+                      {stats.collector.collaborator_mvp.slice(0, 4).map((c) => {
                         const meta = resolveArtistMeta(c.local_artist_id, c.artist);
+                        const clickable = meta.id != null;
                         return (
-                          <div key={c.artist_key}>
-                            {idx > 0 && (
-                              <div aria-hidden="true" className="mx-2 h-px bg-[var(--pd-hairline)]" />
-                            )}
-                            <button
-                              type="button"
-                              disabled={meta.id == null}
-                              onClick={() => {
-                                if (meta.id != null) onOpenLocalArtist(meta.id, meta.seed);
-                              }}
-                              style={{ borderRadius: 'var(--r-sm)' }}
-                              className={`flex min-h-[48px] w-full items-center gap-3 px-2 py-1.5 text-left transition-colors ${
-                                meta.id != null
-                                  ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                                  : 'cursor-default'
-                              }`}
-                            >
+                          <ListRow
+                            key={c.artist_key}
+                            density="compact"
+                            disabled={!clickable}
+                            onClick={
+                              clickable
+                                ? () => onOpenLocalArtist(meta.id!, meta.seed)
+                                : undefined
+                            }
+                            leading={
                               <div className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[var(--pd-surface-3)]">
                                 <CoverImage
                                   src={meta.portrait ?? (c.image_url ? mediaUrl(c.image_url) : null)}
@@ -1624,24 +1601,22 @@ export function StatsPage({
                                   className="aspect-square h-full w-full rounded-full object-cover"
                                 />
                               </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                                  {c.artist}
-                                </p>
-                                {c.co_credited_with.length > 0 && (
-                                  <p className="pd-micro truncate text-[var(--pd-ink-3)]">
-                                    with {c.co_credited_with.slice(0, 3).join(', ')}
-                                  </p>
-                                )}
-                              </div>
+                            }
+                            title={c.artist}
+                            subtitle={
+                              c.co_credited_with.length > 0
+                                ? `with ${c.co_credited_with.slice(0, 3).join(', ')}`
+                                : undefined
+                            }
+                            trailing={
                               <span className="pd-micro pd-tabular shrink-0 font-semibold text-[var(--pd-ink-2)]">
                                 {c.collaboration_tracks} feats
                               </span>
-                            </button>
-                          </div>
+                            }
+                          />
                         );
                       })}
-                    </div>
+                    </RowList>
                   )}
                 </div>
               </div>
@@ -1680,45 +1655,35 @@ export function StatsPage({
                   description="Upgrade lossy tracks in Mastering to build your verified FLAC ledger."
                 />
               ) : (
-                <div>
-                  {stats.collector.upgrades_completed.recent_ledger.slice(0, 8).map((entry, idx) => {
+                <RowList bare className="-mx-2">
+                  {stats.collector.upgrades_completed.recent_ledger.slice(0, 8).map((entry) => {
                     const meta = resolveAlbumMeta(entry.album_id, entry.album, entry.artist);
+                    const clickable = meta.id != null;
                     const specLabel =
                       studioTelemetry && entry.bit_depth && entry.sample_rate
                         ? `${(entry.codec ?? 'FLAC').toUpperCase()} ${entry.bit_depth}/${(entry.sample_rate / 1000).toFixed(1).replace(/\.0$/, '')}`
                         : 'Verified FLAC';
                     return (
-                      <div key={entry.job_id}>
-                        {idx > 0 && (
-                          <div aria-hidden="true" className="mx-2 h-px bg-[var(--pd-hairline)]" />
-                        )}
-                        <button
-                          type="button"
-                          disabled={meta.id == null}
-                          onClick={() => {
-                            if (meta.id != null) onOpenLocalAlbum(meta.id, meta.seed);
-                          }}
-                          style={{ borderRadius: 'var(--r-sm)' }}
-                          className={`flex min-h-[52px] w-full items-center gap-3 px-2 py-2 text-left transition-colors ${
-                            meta.id != null
-                              ? 'pd-press cursor-pointer hover:bg-[var(--pd-surface-3)]'
-                              : 'cursor-default'
-                          }`}
-                        >
+                      <ListRow
+                        key={entry.job_id}
+                        density="standard"
+                        disabled={!clickable}
+                        onClick={
+                          clickable
+                            ? () => onOpenLocalAlbum(meta.id!, meta.seed)
+                            : undefined
+                        }
+                        leading={
                           <CoverImage
                             src={meta.cover}
                             alt={entry.album}
                             radius="sm"
                             className="h-10 w-10 shrink-0"
                           />
-                          <div className="min-w-0 flex-1">
-                            <p className="pd-body-sm truncate font-medium text-[var(--pd-ink-1)]">
-                              {entry.title}
-                            </p>
-                            <p className="pd-caption truncate text-[var(--pd-ink-3)]">
-                              {entry.artist} · {entry.album}
-                            </p>
-                          </div>
+                        }
+                        title={entry.title}
+                        subtitle={`${entry.artist} · ${entry.album}`}
+                        trailing={
                           <div className="flex shrink-0 items-center gap-2">
                             <Badge tone="ok">{specLabel}</Badge>
                             {!isMobile && (
@@ -1727,11 +1692,11 @@ export function StatsPage({
                               </span>
                             )}
                           </div>
-                        </button>
-                      </div>
+                        }
+                      />
                     );
                   })}
-                </div>
+                </RowList>
               )}
             </Card>
           </div>

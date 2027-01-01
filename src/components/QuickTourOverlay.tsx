@@ -14,13 +14,13 @@ interface TourStop {
 const TOUR_STOPS: TourStop[] = [
   {
     targetId: 'desk',
-    title: 'Home — Your Crate Highlights',
+    title: 'Home: Your Crate Highlights',
     description:
       'See new drops from followed artists, almost-complete records ready to finish, lossless upgrades, and recently added albums at a glance.',
   },
   {
     targetId: 'dig',
-    title: 'Search — Catalog, Playlists & Soulseek',
+    title: 'Search: Catalog, Playlists & Soulseek',
     description:
       'Search the music catalog or direct Soulseek peers, import Spotify, Apple Music, and Deezer playlists, and grab verified lossless tracks.',
   },
@@ -32,7 +32,7 @@ const TOUR_STOPS: TourStop[] = [
   },
   {
     targetId: 'deck',
-    title: 'Downloads — Transfers & Quality Proof',
+    title: 'Downloads: Transfers & Quality Proof',
     description:
       'Track live downloads, switch peers on the fly, review flagged files, or open any track’s Mastering Certificate.',
   },

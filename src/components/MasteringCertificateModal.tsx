@@ -158,7 +158,7 @@ export function MasteringCertificateModal() {
       pushToast({
         title: 'Suspect track approved & imported',
         subtitle: target
-          ? `${target.artist ? `${target.artist} — ` : ''}${target.title}`
+          ? `${target.artist ? `${target.artist} - ` : ''}${target.title}`
           : undefined,
       });
       close();
@@ -337,7 +337,7 @@ export function MasteringCertificateModal() {
       open
       onClose={handleClose}
       title={target.title}
-      subtitle={[target.artist, target.album].filter(Boolean).join(' — ') || 'Mastering Certificate'}
+      subtitle={[target.artist, target.album].filter(Boolean).join(' - ') || 'Mastering Certificate'}
       maxWidth="lg"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -487,7 +487,7 @@ export function MasteringCertificateModal() {
               <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">Loudness</p>
                 <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
-                  {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '—'}
+                  {report.lufs != null ? `${report.lufs.toFixed(1)} LUFS` : '-'}
                 </p>
               </Card>
               <Card padding="sm" surface="surface-1">
@@ -497,14 +497,14 @@ export function MasteringCertificateModal() {
                     report.clipping_detected ? 'text-[var(--pd-warn)]' : 'text-[var(--pd-ink-1)]'
                   }`}
                 >
-                  {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '—'}
+                  {report.true_peak_db != null ? `${report.true_peak_db.toFixed(2)} dBTP` : '-'}
                   {report.clipping_detected ? ' · Clip' : ''}
                 </p>
               </Card>
               <Card padding="sm" surface="surface-1">
                 <p className="pd-caption text-[var(--pd-ink-3)]">Dynamic Range</p>
                 <p className="pd-body-sm pd-tabular mt-0.5 font-semibold text-[var(--pd-ink-1)]">
-                  {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '—'}
+                  {report.dr_score != null ? `DR${Math.round(report.dr_score)}` : '-'}
                   {report.lra != null ? ` · LRA ${report.lra.toFixed(1)}` : ''}
                 </p>
               </Card>

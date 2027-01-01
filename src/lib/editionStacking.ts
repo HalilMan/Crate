@@ -20,7 +20,7 @@ function normalizeArtistKey(raw?: string | null): string {
  * main studio album card.
  */
 const NON_STACKABLE_VARIANT_RE =
-  /(?:[\(\[]\s*(?:remix(?:es)?|instrumental(?:s)?|acapella|a\s+cappella|live(?:\s+at\b[^\)\]]*|\s+from\b[^\)\]]*|\s+in\b[^\)\]]*)?|karaoke|chopped|slowed|sped\s+up)\s*[\)\]]|\s*[-–—:]\s*(?:remix(?:es)?|instrumental(?:s)?|live(?:\s+at\b.*|\s+from\b.*)?|chopped\b.*|slowed\b.*)\s*$)/i;
+  /(?:[\(\[]\s*(?:remix(?:es)?|instrumental(?:s)?|acapella|a\s+cappella|live(?:\s+at\b[^\)\]]*|\s+from\b[^\)\]]*|\s+in\b[^\)\]]*)?|karaoke|chopped|slowed|sped\s+up)\s*[\)\]]|\s*[-–\u2014:]\s*(?:remix(?:es)?|instrumental(?:s)?|live(?:\s+at\b.*|\s+from\b.*)?|chopped\b.*|slowed\b.*)\s*$)/i;
 
 /**
  * Bracketed edition qualifiers: `(Phase 2)`, `(P2)`, `(FLXTRA)`, `(DIGITAL DELUXE)`,
@@ -34,7 +34,7 @@ const EDITION_BRACKET_RE =
  * `- Expanded Edition`, `: Phase 2`, `- FLXTRA`, etc.
  */
 const EDITION_DELIMITER_TAIL_RE =
-  /\s*[-–—:]\s*((?:super\s+|digital\s+|complete\s+|ultimate\s+|platinum\s+|special\s+|collector'?s?\s+|expanded\s+|extended\s+|tour\s+)?deluxe(?:\s+edition|\s+version)?|expanded(?:\s+edition|\s+version)?|extended(?:\s+edition|\s+version)?|complete(?:\s+edition|\s+version)?|special(?:\s+edition|\s+version)?|collector'?s?(?:\s+edition|\s+version)?|tour(?:\s+edition|\s+version)?|bonus(?:\s+tracks?(?:\s+edition|\s+version)?)?|(?:\d+(?:st|nd|rd|th)\s+)?anniversary(?:\s+edition|\s+deluxe(?:\s+edition)?)?|phase\s*\d+|flxtra|sorry\s+4\s+da\s+wait|director'?s?\s+cut|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+edition)?)\s*$/i;
+  /\s*[-–\u2014:]\s*((?:super\s+|digital\s+|complete\s+|ultimate\s+|platinum\s+|special\s+|collector'?s?\s+|expanded\s+|extended\s+|tour\s+)?deluxe(?:\s+edition|\s+version)?|expanded(?:\s+edition|\s+version)?|extended(?:\s+edition|\s+version)?|complete(?:\s+edition|\s+version)?|special(?:\s+edition|\s+version)?|collector'?s?(?:\s+edition|\s+version)?|tour(?:\s+edition|\s+version)?|bonus(?:\s+tracks?(?:\s+edition|\s+version)?)?|(?:\d+(?:st|nd|rd|th)\s+)?anniversary(?:\s+edition|\s+deluxe(?:\s+edition)?)?|phase\s*\d+|flxtra|sorry\s+4\s+da\s+wait|director'?s?\s+cut|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+edition)?)\s*$/i;
 
 /**
  * Unbracketed trailing edition qualifiers (strictly multi-word or unmistakable edition tokens

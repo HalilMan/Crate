@@ -28,6 +28,7 @@ import {
   EmptyState,
   Icon,
   IconButton,
+  RowList,
   SearchInput,
   Segmented,
   copyTextWithToast,
@@ -1337,11 +1338,9 @@ export function DownloadsPage() {
           })}
         </div>
       ) : (
-        <Card padding="none" className="overflow-hidden">
-          <div className="divide-y divide-[var(--pd-hairline)]">
-            {visibleJobs.map(renderJobRow)}
-          </div>
-        </Card>
+        <RowList>
+          {visibleJobs.map(renderJobRow)}
+        </RowList>
       )}
       </div>
 

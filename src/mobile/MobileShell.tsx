@@ -768,7 +768,7 @@ export function MobileShell() {
       }
       className="p1a-shell relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--pd-surface-0)] text-[var(--pd-ink-1)]"
     >
-      {/* P1A 56px Page-Title Top App Bar — transparent at scroll y=0 on detail views so hero wash flows seamlessly */}
+      {/* P1A 56px Page-Title Top App Bar - transparent at scroll y=0 on detail views so hero wash flows seamlessly */}
       <header
         style={{
           paddingTop: 'var(--p1a-safe-top)',

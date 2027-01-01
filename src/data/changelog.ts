@@ -21,6 +21,68 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.5.3',
+    date: 'January 2027',
+    headline: 'Canonical Row Presets App-Wide, Search Clear Fix & Release CI Guardrails',
+    summary:
+      'Fixes GitHub Release checksum and SLSA provenance publishing, scopes the 44px SearchInput clear button strictly to Mobile so Desktop stays sleek, unifies every Desktop list onto single-source-of-truth RowList and TrackRow presets with universal playing equalizer animations, and locks strict static UI guardrails into pnpm ui-check.',
+    highlights: [
+      {
+        icon: 'view_list',
+        tone: 'accent',
+        title: 'Canonical RowList & TrackRow Presets',
+        description:
+          'One reusable row system with symmetrical p-2 concentric cards, hover-hiding standalone 1px separators, 32x32 ghost actions, and 12px timer rhythm app-wide.',
+      },
+      {
+        icon: 'graphic_eq',
+        tone: 'ok',
+        title: 'Universal Playable Row Animations',
+        description:
+          'Every playable track row shows an animated 3-bar equalizer at rest, swaps cleanly to Pause on hover or keyboard focus, and displays crisp Play on idle rows.',
+      },
+      {
+        icon: 'search',
+        tone: 'hires',
+        title: 'Desktop Search Clear & Top Result Polish',
+        description:
+          'Desktop SearchInput clear button stays a sleek 28px while Mobile keeps its 44px touch floor, and Top Result playing equalizer sits cleanly inset inside card bounds.',
+      },
+      {
+        icon: 'verified_user',
+        tone: 'warn',
+        title: 'Release CI Fix & Static UI Linter',
+        description:
+          'Fixes release checksum and SLSA attestation uploads without checkout and expands ui-check to block divide-y, 4th-tier radii, unsafe DOM sinks, and em dashes.',
+      },
+    ],
+    sections: [
+      {
+        category: 'Design',
+        items: [
+          'Introduced single-source-of-truth RowList, RowDivider, TrackRow, ListRow, and EqualizerBars primitives in src/ui/ with density="standard" (default) and density="compact" presets',
+          'Migrated Search Songs & Soulseek Peers, Artist Overview Popular / Songs / Release lists, Album tracklists, Library Songs / Albums / Artists lists, Up Next Queue, Recent Imports, Stats, and modal lists onto RowList + TrackRow/ListRow',
+          'Standardized trailing row actions to 32x32 ghost icon buttons with a locked 12px gap before tabular-nums durations on all standard Desktop rows',
+          'Fixed Search Top Result playing equalizer inset padding so it never clips against card edges or artwork',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Fixed GitHub Release Job 4 (SHA256SUMS.txt & SLSA provenance) by passing --repo explicitly to gh release download and upload',
+          'Scoped SearchInput 44x44px clear button strictly to Mobile so Desktop large search inputs keep a sleek 28px clear trigger',
+          'Eliminated all divide-y list containers and em dashes across production UI copy and authoritative design docs',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Expanded scripts/ui-audit.mjs (pnpm ui-check) with zero-false-positive checks for 4th-tier radii, unsafe DOM/eval sinks, <pre> UI font styling, divide-y lists, and em dashes',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.5.2',
     date: 'January 2027',
     headline: 'Security Hardening, Android Keystore & Release Provenance',

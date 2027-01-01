@@ -327,7 +327,7 @@ export function FirstRunWizardModal() {
                         {detectedDir}
                       </p>
                       <p className="pd-caption mt-1.5 text-[var(--pd-ink-3)]">
-                        Crate indexes your existing files read-only — nothing is moved or overwritten.
+                        Crate indexes your existing files read-only; nothing is moved or overwritten.
                       </p>
                     </div>
                   </div>
@@ -481,7 +481,7 @@ export function FirstRunWizardModal() {
             </div>
           )}
 
-          {/* STEP 3: MAKE IT YOURS — INSTANT LIVE PREVIEW */}
+          {/* STEP 3: MAKE IT YOURS - INSTANT LIVE PREVIEW */}
           {step === 3 && (
             <div className="space-y-4">
               <div className="flex items-center gap-2.5 text-[var(--pd-ink-1)]">
