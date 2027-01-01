@@ -63,12 +63,13 @@ export const useRealtimeStore = create<RealtimeState>((set) => ({
 export function useBackendWebSocket(opts?: { enabled?: boolean }) {
   const enabled = opts?.enabled ?? true;
   const queryClient = useQueryClient();
+  const hydrated = useConnectionStore((s) => s.hydrated);
   const serverBaseUrl = useConnectionStore((s) => s.serverBaseUrl);
   const authToken = useConnectionStore((s) => s.authToken);
   const authError = useConnectionStore((s) => s.authError);
 
   useEffect(() => {
-    if (!enabled || !authToken || authError) return;
+    if (!enabled || !hydrated || !authToken || authError) return;
     const ensureTicket = () => {
       void useConnectionStore.getState().refreshMediaTicket();
     };
@@ -82,14 +83,14 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
     }
     const timer = window.setInterval(ensureTicket, 10 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [enabled, serverBaseUrl, authToken, authError]);
+  }, [enabled, hydrated, serverBaseUrl, authToken, authError]);
 
   useEffect(() => {
     const { setConnected, setScanning, setLastEvent } = useRealtimeStore.getState();
     const isDesignSystemRoute =
       typeof window !== 'undefined' && window.location.hash.startsWith('#design-system');
     const url = wsUrl();
-    if (!enabled || isDesignSystemRoute || !url || authError) {
+    if (!enabled || !hydrated || isDesignSystemRoute || !url || authError) {
       setConnected(false);
       return;
     }
@@ -338,5 +339,5 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
       currentWs = null;
       closing?.close();
     };
-  }, [enabled, serverBaseUrl, authToken, authError, queryClient]);
+  }, [enabled, hydrated, serverBaseUrl, authToken, authError, queryClient]);
 }

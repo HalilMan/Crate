@@ -21,6 +21,69 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.5.2',
+    date: 'January 2027',
+    headline: 'Security Hardening, Android Keystore & Release Provenance',
+    summary:
+      'Hardens Desktop Tauri/Axum security boundaries, patches Capacitor 7 to 7.6.11, encrypts the Android remote Bearer token in hardware-backed Android Keystore with zero-logout migration, enforces HTTPS on public hosts while preserving local LAN HTTP, and adds SHA-pinned CI releases with SHA256SUMS and SLSA build provenance.',
+    highlights: [
+      {
+        icon: 'shield',
+        tone: 'ok',
+        title: 'Desktop & Axum Security Hardening',
+        description:
+          'Strict Tauri CSP, DNS-rebinding Host checks, Sec-WebSocket-Protocol auth, ephemeral media tickets, auth throttling, and pinned slskd SHA-256 verification.',
+      },
+      {
+        icon: 'key',
+        tone: 'accent',
+        title: 'Android Keystore & Backup Lockdown',
+        description:
+          'Remote Bearer tokens migrate automatically into hardware-backed AndroidKeyStore AES-256-GCM with cloud backup and device transfer disabled.',
+      },
+      {
+        icon: 'https',
+        tone: 'hires',
+        title: 'Public-Host HTTPS Enforcement',
+        description:
+          'Requires HTTPS for all public domains while preserving direct HTTP connections on local LAN and Tailscale private addresses.',
+      },
+      {
+        icon: 'verified',
+        tone: 'warn',
+        title: 'Verified Releases & Security Policy',
+        description:
+          'SHA-pinned GitHub Actions with least-privilege permissions, SHA256SUMS.txt, SLSA build provenance attestations, and SECURITY.md.',
+      },
+    ],
+    sections: [
+      {
+        category: 'New',
+        items: [
+          'Hardware-backed AndroidKeyStore AES-256-GCM storage for the Android remote Bearer token with automatic one-time migration from legacy storage',
+          'App-level transport validation requiring HTTPS for public hostnames while allowing HTTP strictly on localhost, RFC 1918 LAN, *.local/*.lan/*.home.arpa, and Tailscale CGNAT hosts',
+          'Published SECURITY.md with private vulnerability reporting instructions, scope boundaries, and security architecture overview',
+          'Structured GitHub issue forms (bug report, feature request) and Discord community contact link',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Upgraded Capacitor core, CLI, and Android runtime to 7.6.11 (patching CVE-2026-103922)',
+          'Disabled Android allowBackup, fullBackupContent, and API 31+ data extraction transfers; restricted MainActivity export to launcher aliases only',
+          'Hardened GitHub release workflow with read-only default permissions, SHA-pinned actions, SHA256SUMS.txt, and SLSA build provenance attestations',
+        ],
+      },
+      {
+        category: 'Fixes',
+        items: [
+          'Blocked dangerous non-HTTP URL schemes (javascript:, file:, data:) in mobile pairing and remote connection helpers',
+          'Gated WebSocket connections and 401 auth errors on Android Keystore hydration readiness to prevent premature PairingScreen flashes',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.5.1',
     date: 'December 2026',
     headline: 'Pre-Import Metadata Hygiene, Isolated AppData Trash & Live Polish',

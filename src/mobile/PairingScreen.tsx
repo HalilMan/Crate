@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera as CapCamera, CameraResultType, CameraSource } from '@capacitor/camera';
 import jsQR from 'jsqr';
 import { testRemoteConnection } from '../api/client';
-import { normalizeBaseUrl, useConnectionStore } from '../state/connection';
+import { useConnectionStore, validateServerBaseUrl } from '../state/connection';
 import { Button, Card, Icon, IconButton, Input } from '../ui';
 
 function parsePairingPayload(raw: string): { url?: string; token?: string } | null {
@@ -214,30 +214,39 @@ export function PairingScreen({
   };
 
   const handleSave = async (requireOnline: boolean) => {
-    const normalized = normalizeBaseUrl(urlInput);
-    if (!normalized) {
-      setStatusMsg({ tone: 'err', text: 'Enter your Caddy URL (e.g. https://crate.domain.com)' });
+    const validated = validateServerBaseUrl(urlInput);
+    if (!validated.ok) {
+      setStatusMsg({ tone: 'err', text: validated.error });
       return;
     }
+    const normalized = validated.url;
     setSaving(true);
-    if (requireOnline) {
-      const res = await testRemoteConnection(normalized, tokenInput);
-      if (!res.ok) {
-        setSaving(false);
-        setStatusMsg({
-          tone: 'err',
-          text: `${res.error ?? 'PC offline'}. You can still tap "Save Offline Mode" below.`,
-        });
-        return;
+    try {
+      if (requireOnline) {
+        const res = await testRemoteConnection(normalized, tokenInput);
+        if (!res.ok) {
+          setSaving(false);
+          setStatusMsg({
+            tone: 'err',
+            text: `${res.error ?? 'PC offline'}. You can still tap "Save Offline Mode" below.`,
+          });
+          return;
+        }
+        await setConnection(normalized, tokenInput);
+        setPcStatus('online', res.version ?? null);
+      } else {
+        await setConnection(normalized, tokenInput);
+        setPcStatus('offline');
       }
-      await setConnection(normalized, tokenInput);
-      setPcStatus('online', res.version ?? null);
-    } else {
-      await setConnection(normalized, tokenInput);
-      setPcStatus('offline');
+      setSaving(false);
+      onCancel?.();
+    } catch (err) {
+      setSaving(false);
+      setStatusMsg({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save connection',
+      });
     }
-    setSaving(false);
-    onCancel?.();
   };
 
   const content = (
@@ -456,7 +465,7 @@ export function PairingScreen({
 
       {!isModal && (
         <p className="pd-caption pt-6 text-center text-[var(--pd-ink-3)]">
-          Direct LAN &amp; Caddy HTTPS Supported · Keys Stay On Device
+          HTTPS Required on Public Domains · Local LAN HTTP Supported · Token Stored in Android Keystore
         </p>
       )}
     </div>

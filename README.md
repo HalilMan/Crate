@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/HalilMan/crate/releases/latest">
-      <img src="https://img.shields.io/badge/release-v2.5.0-e84855?style=flat-square" alt="Release v2.5.0" />
+      <img src="https://img.shields.io/badge/release-v2.5.2-e84855?style=flat-square" alt="Release v2.5.2" />
     </a>
     <img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux%20%C2%B7%20Android-27272a?style=flat-square" alt="Platforms: Windows, Linux, Android" />
     <a href="https://discord.gg/xnfAFuZFQu">
@@ -21,6 +21,7 @@
     <a href="#screenshots">Screenshots</a> &nbsp;&middot;&nbsp;
     <a href="#download--install">Download &amp; Install</a> &nbsp;&middot;&nbsp;
     <a href="#community--feedback">Community</a> &nbsp;&middot;&nbsp;
+    <a href="SECURITY.md">Security</a> &nbsp;&middot;&nbsp;
     <a href="#tech-stack">Tech Stack</a> &nbsp;&middot;&nbsp;
     <a href="#legal-notice">Legal Notice</a>
   </p>
@@ -125,7 +126,7 @@ Native-feeling mobile shell designed for one-handed digging, featuring the **5-t
 Grab the latest builds from **[GitHub Releases](https://github.com/HalilMan/crate/releases/latest)**:
 
 ### Windows 11 Desktop
-1. Download `Crate_2.5.0_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
+1. Download `Crate_2.5.2_x64-setup.exe` (or the latest `Crate_<version>_x64-setup.exe`).
 2. Run the NSIS installer and complete the 60-second Onboarding wizard to select your music library folder and Soulseek credentials.
 3. Future releases notify automatically inside Crate with 1-click **Install & Restart**.
 
@@ -164,6 +165,7 @@ Crate includes **`Noctis.Plugins.Crate`** (`v1.0.0`) under [`noctis-plugin/`](no
 
 - **Discord**: Join the Crate community for releases, tips, setup help, and feature discussion at **[discord.gg/xnfAFuZFQu](https://discord.gg/xnfAFuZFQu)**.
 - **Bug Reports & Feature Requests**: Open an issue on **[GitHub Issues](https://github.com/HalilMan/crate/issues)** with your OS, Crate version, and sanitized diagnostics report from Settings when applicable.
+- **Security Policy**: Review Crate's security architecture or report vulnerabilities privately via **[SECURITY.md](SECURITY.md)**.
 
 ---
 

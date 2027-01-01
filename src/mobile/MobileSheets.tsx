@@ -1015,6 +1015,8 @@ export function MobileSettingsPage({
                 {serverBaseUrl && (
                   <p className="pd-caption selectable mt-0.5 truncate text-[var(--pd-ink-2)]">
                     {connectionOrigin}
+                    {' · '}
+                    {serverBaseUrl.startsWith('https://') ? 'HTTPS' : 'Local LAN HTTP'}
                   </p>
                 )}
               </div>

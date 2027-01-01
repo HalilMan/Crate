@@ -1,0 +1,43 @@
+name: Feature Request
+description: Suggest a new capability or workflow improvement for Crate.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Desktop App (Windows / Linux)
+        - Android Companion
+        - Soulseek & Downloads
+        - Forensics & Mastering
+        - Library & Tagging
+        - Noctis Bridge / Plugin
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What workflow is missing or painful today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work in Crate?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context (Optional)
+      description: Screenshots, references, or edge cases.
+    validations:
+      required: false

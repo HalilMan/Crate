@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Crate Discord Community
+    url: https://discord.gg/xnfAFuZFQu
+    about: Ask questions, get setup help, share feedback, or chat about releases and features.
+  - name: Report a Security Vulnerability
+    url: https://github.com/HalilMan/crate/security/advisories/new
+    about: Privately report security vulnerabilities via GitHub Security Advisories.

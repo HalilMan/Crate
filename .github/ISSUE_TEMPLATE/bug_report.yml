@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a crash, incorrect behavior, or UI issue in Crate.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please use [GitHub Private Vulnerability Reporting](https://github.com/HalilMan/crate/security/advisories/new) instead of a public issue.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / OS
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Linux (.deb)
+        - Linux (.AppImage)
+        - Android Companion
+        - Noctis Plugin
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Crate Version
+      description: Found in Settings -> About & Updates.
+      placeholder: "e.g. 2.5.2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Clear steps to trigger the issue.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+      description: What you expected to happen and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostics (Optional)
+      description: Copy from Settings -> About & Updates -> Copy Diagnostics. Tokens and paths are already redacted.
+      render: text
+    validations:
+      required: false

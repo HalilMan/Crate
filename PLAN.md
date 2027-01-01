@@ -2,7 +2,7 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.5.0`** (`v2.5.1` ready on branch `fix/v2.5.1-importer-trash-and-live-polish`)
+> Shipped Baseline: **`v2.5.0`** (`v2.5.2` Security Hardening ready on branch `feat/v2.5.2-android-ci-and-release`)
 
 ---
 
@@ -119,7 +119,15 @@
 
 ---
 
-## Milestone `v2.5.2` - Phase 2 Architecture & Polish (Next)
+## Milestone `v2.5.2` - Security First (Desktop, Android & Supply Chain Hardening) ✅ READY
+- [x] **Desktop Tauri & Axum Hardening (Batch 1):** Strict Tauri CSP, DNS-rebinding `Host` guard, CSRF/Origin checks, `Sec-WebSocket-Protocol` WebSocket auth, short-lived route-scoped ephemeral media tickets, remote auth throttling, loopback-only host route guards, and pinned `slskd` SHA-256 verification.
+- [x] **Capacitor 7.6.11 & Android Keystore (Batch 2):** Upgraded `@capacitor/core`, `@capacitor/cli`, and `@capacitor/android` to `7.6.11` (`CVE-2026-103922`), added native `AndroidKeyStore` AES-256-GCM Bearer token storage (`SecureTokenPlugin.java`) with one-time zero-logout migration, and gated WebSocket/API auth on Keystore hydration readiness.
+- [x] **Android Manifest & Public-Host HTTPS Enforcement:** Disabled `allowBackup`, `fullBackupContent`, and API 31+ `data_extraction_rules.xml` transfers; locked down `MainActivity` export; enforced HTTPS for public domains while keeping local LAN / RFC 1918 / Tailscale CGNAT HTTP working, backed by `scripts/test-connection-security.ts`.
+- [x] **CI Supply Chain, `SECURITY.md` & Issue Templates:** Set read-only default workflow permissions, pinned every GitHub Action to verified 40-char commit SHAs, added `SHA256SUMS.txt` and `actions/attest-build-provenance`, created `SECURITY.md` and `.github/ISSUE_TEMPLATE/*`, and bumped versions to `2.5.2` (`versionCode 20107`).
+
+---
+
+## Milestone `v2.5.3` - Phase 2 Architecture & Polish (Next)
 - [ ] **`parking_lot` Lock Migration:** Replace standard `std::sync::Mutex`/`RwLock` hotspots across backend state and DB/cache guards with `parking_lot` for poison-free, lower-overhead locking.
 - [ ] **Backend & Frontend Monolith Splits:** Split oversized modules (`orchestrator.rs`, `routes/library.rs`, `routes/stats.rs`, `SettingsModal.tsx`, `ShelfPage.tsx`, `DigPage.tsx`, `MobileDetailViews.tsx`) into focused, maintainable submodules.
 - [ ] **Material Symbols Icon Strategy Review:** Evaluate bundling/subsetting and icon styling refinements across Desktop and Mobile.

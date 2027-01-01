@@ -1,8 +1,8 @@
 import {
   apiUrl,
   getAuthHeaders,
-  normalizeBaseUrl,
   useConnectionStore,
+  validateServerBaseUrl,
 } from '../state/connection';
 import type {
   AlbumPairsResponse,
@@ -84,7 +84,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  if (res.status === 401) {
+  if (res.status === 401 && useConnectionStore.getState().hydrated) {
     useConnectionStore.getState().setAuthError(true);
   }
   if (!res.ok) {
@@ -101,9 +101,10 @@ export async function testRemoteConnection(
   rawUrl: string,
   rawToken: string,
 ): Promise<{ ok: boolean; version?: string; error?: string }> {
-  const base = normalizeBaseUrl(rawUrl);
+  const validated = validateServerBaseUrl(rawUrl);
+  if (!validated.ok) return { ok: false, error: validated.error };
+  const base = validated.url;
   const token = rawToken.trim();
-  if (!base) return { ok: false, error: 'Server URL is required' };
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 7000);
   try {

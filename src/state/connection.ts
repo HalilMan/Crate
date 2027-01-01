@@ -1,9 +1,33 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { create } from 'zustand';
 import { invalidateArtworkColorForAlbum } from '../lib/artworkColor';
+import {
+  isLocalOrPrivateHost,
+  normalizeBaseUrl,
+  PUBLIC_HTTP_ERROR,
+  validateServerBaseUrl,
+  type ServerUrlValidationResult,
+} from '../lib/connectionSecurity';
+
+export {
+  isLocalOrPrivateHost,
+  normalizeBaseUrl,
+  PUBLIC_HTTP_ERROR,
+  validateServerBaseUrl,
+  type ServerUrlValidationResult,
+};
 
 const STORAGE_KEY = 'crate.remote.connection.v1';
+const SECURE_TOKEN_KEY = 'crate.remote.auth_token.v1';
+
+interface SecureTokenNativePlugin {
+  get(options: { key: string }): Promise<{ value: string | null }>;
+  set(options: { key: string; value: string }): Promise<void>;
+  remove(options: { key: string }): Promise<void>;
+}
+
+const SecureToken = registerPlugin<SecureTokenNativePlugin>('SecureToken');
 
 interface CoverVersionState {
   versions: Record<number, number>;
@@ -53,48 +77,79 @@ export function isLocalDesktopHost(): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === 'tauri.localhost' || host === '';
 }
 
-export function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^(127\.|10\.|192\.168\.|100\.|localhost\b)/i.test(trimmed)) {
-    return `http://${trimmed}`;
-  }
-  return `https://${trimmed}`;
-}
-
 interface PersistedConnection {
   serverBaseUrl: string;
-  authToken: string | null;
+  authToken?: string | null;
 }
 
-function readLocalStorageConnection(): PersistedConnection {
+function readLocalStorageConnection(): { serverBaseUrl: string; authToken: string | null } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { serverBaseUrl: '', authToken: null };
     const parsed = JSON.parse(raw) as Partial<PersistedConnection>;
     return {
-      serverBaseUrl: typeof parsed.serverBaseUrl === 'string' ? normalizeBaseUrl(parsed.serverBaseUrl) : '',
-      authToken: typeof parsed.authToken === 'string' && parsed.authToken.trim() ? parsed.authToken.trim() : null,
+      serverBaseUrl:
+        typeof parsed.serverBaseUrl === 'string' ? normalizeBaseUrl(parsed.serverBaseUrl) : '',
+      authToken:
+        typeof parsed.authToken === 'string' && parsed.authToken.trim()
+          ? parsed.authToken.trim()
+          : null,
     };
   } catch {
     return { serverBaseUrl: '', authToken: null };
   }
 }
 
-async function writePersistedConnection(data: PersistedConnection): Promise<void> {
+async function readNativeSecureToken(): Promise<string | null> {
+  if (!isNativeMobile()) return null;
+  try {
+    const res = await SecureToken.get({ key: SECURE_TOKEN_KEY });
+    return typeof res?.value === 'string' && res.value.trim() ? res.value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeNativeSecureToken(token: string | null): Promise<boolean> {
+  if (!isNativeMobile()) return false;
+  try {
+    if (token) {
+      await SecureToken.set({ key: SECURE_TOKEN_KEY, value: token });
+    } else {
+      await SecureToken.remove({ key: SECURE_TOKEN_KEY });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writePersistedConnection(data: {
+  serverBaseUrl: string;
+  authToken: string | null;
+}): Promise<void> {
+  if (isNativeMobile()) {
+    await writeNativeSecureToken(data.authToken);
+    // Keep non-secret serverBaseUrl in localStorage & Preferences; never persist Bearer token in plaintext on native Android.
+    const nonSecretJson = JSON.stringify({ serverBaseUrl: data.serverBaseUrl });
+    try {
+      localStorage.setItem(STORAGE_KEY, nonSecretJson);
+    } catch {
+      // ignore web storage quota issues
+    }
+    try {
+      await Preferences.set({ key: STORAGE_KEY, value: nonSecretJson });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
   const json = JSON.stringify(data);
   try {
     localStorage.setItem(STORAGE_KEY, json);
   } catch {
     // ignore web storage quota issues
-  }
-  if (isNativeMobile()) {
-    try {
-      await Preferences.set({ key: STORAGE_KEY, value: json });
-    } catch {
-      // ignore
-    }
   }
 }
 
@@ -119,14 +174,16 @@ interface ConnectionState {
 
 const initialLocal = readLocalStorageConnection();
 const desktopInitial = isLocalDesktopHost();
+const nativeInitial = isNativeMobile();
 let inflightMediaTicket: Promise<string | null> | null = null;
+let inflightHydrate: Promise<void> | null = null;
 
 export const useConnectionStore = create<ConnectionState>((set, get) => ({
-  hydrated: !isNativeMobile(),
+  hydrated: !nativeInitial,
   serverBaseUrl: desktopInitial
     ? ''
-    : initialLocal.serverBaseUrl || (typeof window !== 'undefined' ? window.location.origin : ''),
-  authToken: desktopInitial ? null : initialLocal.authToken,
+    : initialLocal.serverBaseUrl || (!nativeInitial && typeof window !== 'undefined' ? window.location.origin : ''),
+  authToken: desktopInitial || nativeInitial ? null : initialLocal.authToken,
   mediaTicket: null,
   mediaTicketExpiresAt: null,
   pcStatus: desktopInitial ? 'online' : 'unknown',
@@ -136,41 +193,103 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
 
   hydrate: async () => {
     if (get().hydrated) return;
-    if (isNativeMobile()) {
-      try {
-        const res = await Preferences.get({ key: STORAGE_KEY });
-        if (res.value) {
-          const parsed = JSON.parse(res.value) as Partial<PersistedConnection>;
-          const url = typeof parsed.serverBaseUrl === 'string' ? normalizeBaseUrl(parsed.serverBaseUrl) : '';
-          const tok = typeof parsed.authToken === 'string' && parsed.authToken.trim() ? parsed.authToken.trim() : null;
-          set({
-            hydrated: true,
-            serverBaseUrl: url,
-            authToken: tok,
-            mediaTicket: null,
-            mediaTicketExpiresAt: null,
-          });
-          return;
+    if (inflightHydrate) return inflightHydrate;
+    const task = (async () => {
+      const ls = readLocalStorageConnection();
+      if (isNativeMobile()) {
+        let prefUrl = '';
+        let prefLegacyToken: string | null = null;
+        try {
+          const res = await Preferences.get({ key: STORAGE_KEY });
+          if (res.value) {
+            const parsed = JSON.parse(res.value) as Partial<PersistedConnection>;
+            prefUrl =
+              typeof parsed.serverBaseUrl === 'string' ? normalizeBaseUrl(parsed.serverBaseUrl) : '';
+            prefLegacyToken =
+              typeof parsed.authToken === 'string' && parsed.authToken.trim()
+                ? parsed.authToken.trim()
+                : null;
+          }
+        } catch {
+          // ignore preferences read errors
         }
-      } catch {
-        // fallback to localStorage below
+
+        const resolvedUrl = prefUrl || ls.serverBaseUrl || '';
+        const legacyToken = prefLegacyToken || ls.authToken || null;
+        let secureToken = await readNativeSecureToken();
+
+        // One-time seamless migration from legacy plaintext storage into AndroidKeyStore
+        if (!secureToken && legacyToken) {
+          const migrated = await writeNativeSecureToken(legacyToken);
+          secureToken = legacyToken;
+          if (migrated) {
+            const nonSecretJson = JSON.stringify({ serverBaseUrl: resolvedUrl });
+            try {
+              localStorage.setItem(STORAGE_KEY, nonSecretJson);
+            } catch {
+              // ignore
+            }
+            try {
+              await Preferences.set({ key: STORAGE_KEY, value: nonSecretJson });
+            } catch {
+              // ignore
+            }
+          }
+        } else if (secureToken && (ls.authToken || prefLegacyToken)) {
+          // Scrub any lingering legacy plaintext token once Keystore holds it
+          const nonSecretJson = JSON.stringify({ serverBaseUrl: resolvedUrl });
+          try {
+            localStorage.setItem(STORAGE_KEY, nonSecretJson);
+          } catch {
+            // ignore
+          }
+          try {
+            await Preferences.set({ key: STORAGE_KEY, value: nonSecretJson });
+          } catch {
+            // ignore
+          }
+        }
+
+        set({
+          hydrated: true,
+          serverBaseUrl: resolvedUrl,
+          authToken: secureToken,
+          mediaTicket: null,
+          mediaTicketExpiresAt: null,
+          authError: false,
+        });
+        return;
       }
+
+      set({
+        hydrated: true,
+        serverBaseUrl:
+          desktopInitial
+            ? ''
+            : ls.serverBaseUrl || (typeof window !== 'undefined' ? window.location.origin : ''),
+        authToken: desktopInitial ? null : ls.authToken,
+        mediaTicket: null,
+        mediaTicketExpiresAt: null,
+      });
+    })();
+    inflightHydrate = task;
+    try {
+      await task;
+    } finally {
+      inflightHydrate = null;
     }
-    const ls = readLocalStorageConnection();
-    set({
-      hydrated: true,
-      serverBaseUrl:
-        desktopInitial
-          ? ''
-          : ls.serverBaseUrl || (!isNativeMobile() && typeof window !== 'undefined' ? window.location.origin : ''),
-      authToken: desktopInitial ? null : ls.authToken,
-      mediaTicket: null,
-      mediaTicketExpiresAt: null,
-    });
   },
 
   setConnection: async (rawUrl, rawToken) => {
-    const serverBaseUrl = normalizeBaseUrl(rawUrl);
+    const trimmedUrl = rawUrl.trim();
+    let serverBaseUrl = '';
+    if (trimmedUrl) {
+      const validated = validateServerBaseUrl(trimmedUrl);
+      if (!validated.ok) {
+        throw new Error(validated.error);
+      }
+      serverBaseUrl = validated.url;
+    }
     const authToken = rawToken && rawToken.trim() ? rawToken.trim() : null;
     await writePersistedConnection({ serverBaseUrl, authToken });
     set({

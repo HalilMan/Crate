@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         EdgeToEdge.enable(this);
         registerPlugin(AppIconPlugin.class);
+        registerPlugin(SecureTokenPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
