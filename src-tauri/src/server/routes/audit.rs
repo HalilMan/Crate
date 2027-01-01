@@ -361,8 +361,12 @@ pub async fn audit_single_track(
     }
 
     let audit_path = PathBuf::from(&cached.file_path);
-    let report = tokio::task::spawn_blocking(move || audit_audio_file(&audit_path))
-        .await??;
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(65),
+        tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("DSP_DECODE_TIMEOUT: single-track audit exceeded 65s"))???;
     let report_for_db = report.clone();
 
     let track = st
@@ -433,8 +437,11 @@ pub async fn audit_batch_flacs(
             continue;
         }
         let audit_path = PathBuf::from(&cached.file_path);
-        if let Ok(Ok(report)) =
-            tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)).await
+        if let Ok(Ok(Ok(report))) = tokio::time::timeout(
+            std::time::Duration::from_secs(65),
+            tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)),
+        )
+        .await
         {
             let _ = st
                 .db
@@ -627,17 +634,28 @@ pub async fn start_integrity_sweep(
             }
 
             let audit_path = PathBuf::from(&cached.file_path);
-            let report = match tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(e)) => ForensicsReport {
+            let report = match tokio::time::timeout(
+                std::time::Duration::from_secs(65),
+                tokio::task::spawn_blocking(move || audit_audio_file(&audit_path)),
+            )
+            .await
+            {
+                Ok(Ok(Ok(r))) => r,
+                Ok(Ok(Err(e))) => ForensicsReport {
                     verdict: VerdictKind::Fail,
                     reason: Some(format!("CORRUPT_DECODE: {}", e)),
                     integrity_status: Some("corrupt".to_string()),
                     ..Default::default()
                 },
-                Err(e) => ForensicsReport {
+                Ok(Err(e)) => ForensicsReport {
                     verdict: VerdictKind::Fail,
                     reason: Some(format!("DECODE_PANIC: {}", e)),
+                    integrity_status: Some("corrupt".to_string()),
+                    ..Default::default()
+                },
+                Err(_) => ForensicsReport {
+                    verdict: VerdictKind::Fail,
+                    reason: Some("DSP_DECODE_TIMEOUT: integrity decode exceeded 65s".to_string()),
                     integrity_status: Some("corrupt".to_string()),
                     ..Default::default()
                 },
@@ -1136,6 +1154,7 @@ pub async fn regenerate_remote_token(
         cfg.remote_api_token = generate_hex_key(32);
         cfg.clone()
     };
+    st.media_tickets.invalidate_all();
     let cfg_to_save = updated.clone();
     tokio::task::spawn_blocking(move || save_config(&cfg_to_save))
         .await

@@ -200,9 +200,12 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
     let mut release_year = None;
     let mut release_date: Option<String> = None;
 
-    if let Ok(probe) = Probe::open(path) {
+    if let Ok(tagged) = crate::forensics::integrity::run_parser_guarded("lofty-scan", path, || {
+        let probe = Probe::open(path).map_err(anyhow::Error::from)?;
         let opts = ParseOptions::new().read_cover_art(false);
-        if let Ok(tagged) = probe.options(opts).read() {
+        probe.options(opts).read().map_err(anyhow::Error::from)
+    }) {
+        let _ = crate::forensics::integrity::run_parser_guarded("lofty-scan-tags", path, || {
             let props = tagged.properties();
             duration_ms = Some(props.duration().as_millis() as i64);
             sample_rate = props.sample_rate().map(|v| v as i64);
@@ -280,7 +283,8 @@ fn extract_track_readonly(root: &Path, path: &Path) -> Option<ExtractedTrack> {
                     }
                 }
             }
-        }
+            Ok(())
+        });
     }
 
     let (artist_folder, album_title) = resolve_loose_track_identity(
@@ -809,8 +813,12 @@ pub async fn upsert_single_local_file(
     let root = PathBuf::from(&cfg.library_path);
     let path_clone = dest_path.clone();
     let root_clone = root.clone();
-    let extracted = tokio::task::spawn_blocking(move || extract_track_readonly(&root_clone, &path_clone))
-        .await?;
+    let extracted = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::task::spawn_blocking(move || extract_track_readonly(&root_clone, &path_clone)),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("AUDIO_SCAN_TIMEOUT: single-file tag scan exceeded 15s"))??;
     let Some(tr) = extracted else {
         return Ok(None);
     };

@@ -2111,6 +2111,7 @@ async fn fetch_ytdlp_backdrop(
         "bv[ext=mp4][height<=720][filesize<=18M]/b[ext=mp4][height<=720]/b[ext=mp4]",
         "-o",
         &tmp_path.to_string_lossy(),
+        "--",
         &query,
     ])
     .stdout(std::process::Stdio::null())

@@ -2601,23 +2601,36 @@ pub async fn fix_album_cover(
 
 async fn extract_embedded_cover(track_path: &str) -> Option<(Vec<u8>, String)> {
     let p = track_path.to_string();
-    tokio::task::spawn_blocking(move || {
-        let tagged = Probe::open(&p).ok()?.read().ok()?;
-        let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-        let pic = tag.pictures().first()?;
-        let mime = pic
-            .mime_type()
-            .map(|m| {
-                sanitize_mime_header(m.as_str())
-                    .to_str()
-                    .unwrap_or("application/octet-stream")
-                    .to_string()
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || {
+            let path = std::path::Path::new(&p);
+            crate::forensics::integrity::run_parser_guarded("lofty-cover", path, || {
+                let tagged = Probe::open(path)?.read()?;
+                let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+                    return Ok(None);
+                };
+                let Some(pic) = tag.pictures().first() else {
+                    return Ok(None);
+                };
+                let mime = pic
+                    .mime_type()
+                    .map(|m| {
+                        sanitize_mime_header(m.as_str())
+                            .to_str()
+                            .unwrap_or("application/octet-stream")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "image/jpeg".to_string());
+                Ok(Some((pic.data().to_vec(), mime)))
             })
-            .unwrap_or_else(|| "image/jpeg".to_string());
-        Some((pic.data().to_vec(), mime))
-    })
+            .ok()
+            .flatten()
+        }),
+    )
     .await
     .ok()
+    .and_then(|res| res.ok())
     .flatten()
 }
 
@@ -2840,11 +2853,14 @@ pub async fn start_duplicates_scan(
                     .unwrap_or(false)
                 {
                     let path_clone = file_path.clone();
-                    let decoded = tokio::task::spawn_blocking(move || {
-                        compute_audio_file_fingerprint(&path_clone)
-                    })
+                    let decoded = tokio::time::timeout(
+                        std::time::Duration::from_secs(20),
+                        tokio::task::spawn_blocking(move || {
+                            compute_audio_file_fingerprint(&path_clone)
+                        }),
+                    )
                     .await;
-                    if let Ok(Ok((raw_fp, simhash, est_dur))) = decoded {
+                    if let Ok(Ok(Ok((raw_fp, simhash, est_dur)))) = decoded {
                         if !raw_fp.is_empty() {
                             let fp_for_db = raw_fp.clone();
                             let dur = duration_ms.or(est_dur);

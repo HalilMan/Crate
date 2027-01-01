@@ -343,16 +343,32 @@ pub fn save_config_to_path(cfg: &AppConfig, path: &Path) -> Result<()> {
     let content = toml::to_string_pretty(cfg)?;
     let tmp_path = parent.join(format!(".config.{}.tmp", uuid::Uuid::new_v4()));
     let write_res = (|| -> Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts
             .open(&tmp_path)
             .context("create temp config.toml")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
+                .context("chmod 600 temp config.toml")?;
+        }
         f.write_all(content.as_bytes()).context("write temp config.toml")?;
         f.flush().context("flush temp config.toml")?;
         f.sync_all().context("sync temp config.toml")?;
         drop(f);
         fs::rename(&tmp_path, path).context("atomically replace config.toml")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     })();
     if let Err(e) = write_res {

@@ -1,4 +1,5 @@
-use std::path::Path;
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
 
 const WINDOWS_RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -16,27 +17,73 @@ pub fn sanitize_windows_component(input: &str) -> String {
         out.push(mapped);
     }
 
-    let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = collapsed.trim_end_matches(|c| c == '.' || c == ' ').to_string();
-    let safe = if trimmed.is_empty() {
-        "Unknown".to_string()
-    } else {
-        trimmed
-    };
+    // Neutralize any path-traversal dot sequences ("..") and dot-only segments.
+    while out.contains("..") {
+        out = out.replace("..", ".");
+    }
+    let collapsed = out
+        .split_whitespace()
+        .filter(|tok| !tok.chars().all(|c| c == '.'))
+        .collect::<Vec<_>>()
+        .join(" ");
 
-    let upper = safe.to_ascii_uppercase();
-    let stem = upper.split('.').next().unwrap_or("");
-    if WINDOWS_RESERVED.contains(&stem) {
-        format!("_{}", safe)
-    } else if safe.len() > 120 {
-        safe.chars()
+    let mut safe = collapsed
+        .trim_matches(|c| c == '.' || c == ' ')
+        .to_string();
+
+    if safe.chars().count() > 120 {
+        safe = safe
+            .chars()
             .take(120)
             .collect::<String>()
-            .trim_end_matches(['.', ' '])
-            .to_string()
+            .trim_matches(|c| c == '.' || c == ' ')
+            .to_string();
+    }
+
+    if safe.is_empty() {
+        return "Unknown".to_string();
+    }
+
+    let upper = safe.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or("").trim();
+    if WINDOWS_RESERVED.contains(&stem) {
+        format!("_{}", safe)
     } else {
         safe
     }
+}
+
+/// Strictly sanitizes a file extension to lowercase ASCII alphanumeric characters (1..=10 chars).
+pub fn sanitize_audio_extension(raw_ext: &str) -> String {
+    let cleaned: String = raw_ext
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .take(10)
+        .collect();
+    if cleaned.is_empty() {
+        "flac".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Verifies that `candidate` resolves canonically inside `root` (preventing symlink or traversal escapes).
+pub fn verify_canonical_containment(root: &Path, candidate: &Path) -> Result<PathBuf> {
+    let canon_root = std::fs::canonicalize(root)
+        .with_context(|| format!("canonicalize library root {:?}", root))?;
+    let canon_candidate = std::fs::canonicalize(candidate)
+        .with_context(|| format!("canonicalize target path {:?}", candidate))?;
+    if !canon_candidate.starts_with(&canon_root) {
+        anyhow::bail!(
+            "Path escapes library root: {:?} is outside {:?}",
+            canon_candidate,
+            canon_root
+        );
+    }
+    Ok(canon_candidate)
 }
 
 pub(crate) fn canonical_folder_key(s: &str) -> String {
@@ -118,6 +165,42 @@ mod tests {
         assert_eq!(sanitize_windows_component("Mr. Morale... "), "Mr. Morale");
         assert_eq!(sanitize_windows_component("Pz'"), "Pz'");
         assert_eq!(sanitize_windows_component("CON"), "_CON");
+    }
+
+    #[test]
+    fn neutralizes_ntfs_reserved_ads_traversal_unc_and_trailing_dots() {
+        assert_eq!(sanitize_windows_component("CON.flac"), "_CON.flac");
+        assert_eq!(sanitize_windows_component("aux"), "_aux");
+        assert_eq!(sanitize_windows_component("LPT9.mp3"), "_LPT9.mp3");
+        assert_eq!(sanitize_windows_component("COM1 .flac"), "_COM1 .flac");
+
+        let ads = sanitize_windows_component("evil.flac:ads");
+        assert!(!ads.contains(':'), "ADS colon must be removed: {}", ads);
+
+        let trav = sanitize_windows_component(r"..\..\escape.flac");
+        assert!(!trav.contains(".."), "traversal dots must be removed: {}", trav);
+        assert!(!trav.contains('\\'), "backslashes must be removed: {}", trav);
+        assert_eq!(trav, "escape.flac");
+
+        let unc = sanitize_windows_component(r"\\server\share");
+        assert!(!unc.starts_with('\\'), "UNC prefix must be removed: {}", unc);
+        assert!(!unc.contains('\\'), "UNC slashes must be removed: {}", unc);
+        assert_eq!(unc, "server share");
+
+        let dots = sanitize_windows_component("track.name...  ");
+        assert!(!dots.ends_with('.'), "trailing dots must be stripped: {}", dots);
+        assert_eq!(dots, "track.name");
+
+        assert_eq!(sanitize_windows_component("..."), "Unknown");
+        assert_eq!(sanitize_audio_extension("flac:ads"), "flac");
+        assert_eq!(sanitize_audio_extension("..mp3"), "mp3");
+
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let inside = root.path().join("Artist").join("Album");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert!(verify_canonical_containment(root.path(), &inside).is_ok());
+        assert!(verify_canonical_containment(root.path(), outside.path()).is_err());
     }
 
     #[test]

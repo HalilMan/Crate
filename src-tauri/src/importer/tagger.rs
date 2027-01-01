@@ -3,7 +3,7 @@ use crate::db::{Database, DownloadJob};
 use crate::forensics::ForensicsReport;
 use crate::library::sanitizer::{
     canonical_folder_key, resolve_existing_album_dir, resolve_existing_artist_dir,
-    sanitize_windows_component,
+    sanitize_audio_extension, sanitize_windows_component, verify_canonical_containment,
 };
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -1014,7 +1014,14 @@ pub async fn tag_and_import_file_with_trash_dir(
     let tier = report.recommended_quality_tier().to_string();
 
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut tagged = Probe::open(&staging_clone)?.read()?;
+        let mut tagged = crate::forensics::integrity::run_parser_guarded(
+            "lofty-import-tag",
+            &staging_clone,
+            || {
+                let probe = Probe::open(&staging_clone).map_err(anyhow::Error::from)?;
+                probe.read().map_err(anyhow::Error::from)
+            },
+        )?;
         let existing_tag_types: Vec<_> = tagged.tags().iter().map(|t| t.tag_type()).collect();
         for tt in existing_tag_types {
             if let Some(extra_tag) = tagged.tag_mut(tt) {
@@ -1114,6 +1121,9 @@ pub async fn tag_and_import_file_with_trash_dir(
     let ext_move = ext.clone();
 
     let dest_file = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+        let safe_artist_dir = sanitize_windows_component(&artist_dir_move);
+        let safe_album_dir = sanitize_windows_component(&album_dir_move);
+        let safe_ext = sanitize_audio_extension(&ext_move);
         let file_stem = render_filename_stem(
             &tpl_move,
             &artist_stem_move,
@@ -1123,10 +1133,18 @@ pub async fn tag_and_import_file_with_trash_dir(
             dn_move,
         );
 
-        let dest_dir = lib_root_move.join(artist_dir_move).join(album_dir_move);
+        std::fs::create_dir_all(&lib_root_move).context("ensure library root exists")?;
+        let dest_dir = lib_root_move.join(&safe_artist_dir).join(&safe_album_dir);
         std::fs::create_dir_all(&dest_dir).context("create destination album directory")?;
-        let dest_file = unique_dest_path(&dest_dir, &file_stem, &ext_move);
+        let _canon_dest_dir = verify_canonical_containment(&lib_root_move, &dest_dir)
+            .context("verify destination album directory inside library root")?;
+        let dest_file = unique_dest_path(&dest_dir, &file_stem, &safe_ext);
+        if dest_file.parent() != Some(dest_dir.as_path()) {
+            anyhow::bail!("Refusing import path escaping canonical album directory");
+        }
         move_file_atomic(&staging_move, &dest_file).context("move staging file to library")?;
+        let _ = verify_canonical_containment(&lib_root_move, &dest_file)
+            .context("verify imported file inside library root")?;
         Ok(dest_file)
     })
     .await

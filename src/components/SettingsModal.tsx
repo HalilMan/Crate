@@ -559,7 +559,7 @@ export function SettingsModal({
   const [liveMediaYtdlp, setLiveMediaYtdlp] = useState(false);
 
   const [showToken, setShowToken] = useState(false);
-  const [qrSvg, setQrSvg] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [stagingNotice, setStagingNotice] = useState<string | null>(null);
   const [mediaCacheNotice, setMediaCacheNotice] = useState<string | null>(null);
@@ -649,20 +649,20 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!pairingPayload) {
-      setQrSvg('');
+      setQrDataUrl('');
       return;
     }
     let alive = true;
-    QRCode.toString(pairingPayload, {
-      type: 'svg',
+    QRCode.toDataURL(pairingPayload, {
       margin: 1,
+      width: 512,
       color: { dark: '#0e0d0c', light: '#ffffff' },
     })
-      .then((svg) => {
-        if (alive) setQrSvg(svg);
+      .then((url) => {
+        if (alive) setQrDataUrl(url);
       })
       .catch(() => {
-        if (alive) setQrSvg('');
+        if (alive) setQrDataUrl('');
       });
     return () => {
       alive = false;
@@ -2695,9 +2695,16 @@ export function SettingsModal({
                 <div className="flex flex-col items-start gap-5 pt-2 md:flex-row md:items-center">
                   <div
                     style={{ borderRadius: 'var(--r-lg)' }}
-                    className="aspect-square w-[220px] shrink-0 overflow-hidden bg-white p-3 md:w-[276px] [&>svg]:block [&>svg]:h-full [&>svg]:w-full"
-                    dangerouslySetInnerHTML={{ __html: qrSvg }}
-                  />
+                    className="aspect-square w-[220px] shrink-0 overflow-hidden bg-white p-3 md:w-[276px]"
+                  >
+                    {qrDataUrl && (
+                      <img
+                        src={qrDataUrl}
+                        alt="Remote pairing QR code"
+                        className="block h-full w-full"
+                      />
+                    )}
+                  </div>
                   <div className="min-w-0 flex-1 space-y-4">
                     <div>
                       <p className="pd-caption text-[var(--pd-ink-2)]">Pairing URL</p>

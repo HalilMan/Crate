@@ -29,7 +29,7 @@ import {
 } from '../state/downloadsUi';
 import { useOfflineQueueStore } from '../state/offlineQueue';
 import { useUiPrefsStore } from '../state/uiPrefs';
-import { useUpdaterStore } from '../state/updater';
+import { isSafeExternalHref, useUpdaterStore } from '../state/updater';
 import { Badge, Button, Card, CoverImage, Icon, IconButton, OwnedCoverBadge, Segmented, Skeleton } from '../ui';
 import { hapticMedium, hapticTap, notifyMobile } from './mobileNative';
 import type { MobileCertPayload } from './MobileSheets';
@@ -650,20 +650,22 @@ export function MobileDeskTab({
               New Crate Android APK ready
             </p>
           </div>
-          <a
-            href={androidUpdate.apkUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              height: 'var(--pd-h-lg)',
-              borderRadius: 'var(--r-pill)',
-              backgroundColor: 'var(--pd-accent)',
-              color: 'var(--pd-accent-ink)',
-            }}
-            className="pd-press pd-body-sm inline-flex shrink-0 items-center gap-1.5 px-4 font-medium"
-          >
-            <Icon name="download" size={18} /> Install
-          </a>
+          {isSafeExternalHref(androidUpdate.apkUrl) && (
+            <a
+              href={androidUpdate.apkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                height: 'var(--pd-h-lg)',
+                borderRadius: 'var(--r-pill)',
+                backgroundColor: 'var(--pd-accent)',
+                color: 'var(--pd-accent-ink)',
+              }}
+              className="pd-press pd-body-sm inline-flex shrink-0 items-center gap-1.5 px-4 font-medium"
+            >
+              <Icon name="download" size={18} /> Install
+            </a>
+          )}
         </Card>
       )}
 

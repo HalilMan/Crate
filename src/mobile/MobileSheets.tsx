@@ -29,7 +29,7 @@ import {
   type NotificationLevel,
   type PdDynamicColorMode,
 } from '../state/uiPrefs';
-import { APP_VERSION, useUpdaterStore } from '../state/updater';
+import { APP_VERSION, isSafeExternalHref, useUpdaterStore } from '../state/updater';
 import {
   Badge,
   Button,
@@ -1761,7 +1761,7 @@ export function MobileSettingsPage({
           />
         </div>
 
-        {androidUpdate && (
+        {androidUpdate && isSafeExternalHref(androidUpdate.apkUrl) && (
           <a
             href={androidUpdate.apkUrl}
             target="_blank"

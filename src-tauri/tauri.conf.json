@@ -14,7 +14,7 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' tauri: asset: http://asset.localhost https://asset.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:48120 https://*.mzstatic.com https://*.dzcdn.net https://*.deezer.com https://*.scdn.co https://*.spotifycdn.com https://assets.fanart.tv https://*.fanart.tv https://coverartarchive.org https://*.coverartarchive.org https://*.archive.org; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:48120 https://*.dzcdn.net https://*.mzstatic.com https://*.apple.com; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:48120 ws://127.0.0.1:48120; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "plugins": {

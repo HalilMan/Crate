@@ -164,19 +164,111 @@ pub fn probe_slskd_http(port: u16, api_key: &str) -> ProbeOutcome {
     }
 }
 
-fn slskd_release_asset_suffix() -> Result<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Ok("win-x64.zip"),
-        ("windows", "aarch64") => Ok("win-arm64.zip"),
-        ("linux", "x86_64") => Ok("linux-x64.zip"),
-        ("linux", "aarch64") => Ok("linux-arm64.zip"),
-        ("macos", "x86_64") => Ok("osx-x64.zip"),
-        ("macos", "aarch64") => Ok("osx-arm64.zip"),
-        (os, arch) => anyhow::bail!("Unsupported platform for slskd auto-download: {}-{}", os, arch),
+pub const PINNED_SLSKD_VERSION: &str = "0.26.2";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PinnedSlskdAsset {
+    pub filename: &'static str,
+    pub sha256_hex: &'static str,
+}
+
+impl PinnedSlskdAsset {
+    pub fn download_url(&self) -> String {
+        format!(
+            "https://github.com/slskd/slskd/releases/download/{}/{}",
+            PINNED_SLSKD_VERSION, self.filename
+        )
     }
 }
 
+pub fn pinned_slskd_asset_for(os: &str, arch: &str) -> Result<PinnedSlskdAsset> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-win-x64.zip",
+            sha256_hex: "ffe186ecbedce15bf19b6a690c6213c669f34acc793ef53aa92390a5cd9c48f0",
+        }),
+        ("windows", "aarch64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-win-arm64.zip",
+            sha256_hex: "9ec6903048fa6484cbda1a428302b326be163a0d901eed17988507e53a39e9cc",
+        }),
+        ("linux", "x86_64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-linux-x64.zip",
+            sha256_hex: "53102e91e0123f62d17627d5e02a24d9dcd08a165e75182c0f1d76d087510f37",
+        }),
+        ("linux", "aarch64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-linux-arm64.zip",
+            sha256_hex: "b8acb302df08f7751f2068c779380dec136882adb5af82a081cd0ead8f028a51",
+        }),
+        ("macos", "x86_64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-osx-x64.zip",
+            sha256_hex: "1df5c0cbe3b44dd6fae78f2461b5dd3353930a3c5b4128a8309d63b6bd435d95",
+        }),
+        ("macos", "aarch64") => Ok(PinnedSlskdAsset {
+            filename: "slskd-0.26.2-osx-arm64.zip",
+            sha256_hex: "18d3ebf7760cd93296b61f640c87b383b41a142cd445a04a633d3b596313ef85",
+        }),
+        (o, a) => anyhow::bail!("Unsupported platform for slskd auto-download: {}-{}", o, a),
+    }
+}
+
+fn slskd_release_asset_suffix() -> Result<&'static str> {
+    let asset = pinned_slskd_asset_for(std::env::consts::OS, std::env::consts::ARCH)?;
+    Ok(asset.filename)
+}
+
+/// Stream-hashes `archive_path` with SHA-256 and compares against `expected_hex` in constant time.
+/// On mismatch or I/O error, deletes `archive_path` immediately and returns an error.
+pub fn verify_archive_sha256_or_delete(archive_path: &Path, expected_hex: &str) -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let hash_res = (|| -> Result<String> {
+        let mut file = std::fs::File::open(archive_path)
+            .with_context(|| format!("open downloaded archive {:?}", archive_path))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf).context("read slskd archive chunk")?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let digest = hasher.finalize();
+        Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
+    })();
+
+    let actual_hex = match hash_res {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_file(archive_path);
+            return Err(e);
+        }
+    };
+
+    let expected_lower = expected_hex.trim().to_ascii_lowercase();
+    let equal = actual_hex.len() == expected_lower.len()
+        && actual_hex
+            .as_bytes()
+            .iter()
+            .zip(expected_lower.as_bytes().iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+
+    if !equal {
+        let _ = std::fs::remove_file(archive_path);
+        anyhow::bail!(
+            "slskd archive SHA-256 mismatch (expected {}, got {}); unverified archive deleted",
+            expected_lower,
+            actual_hex
+        );
+    }
+
+    Ok(())
+}
+
 pub async fn download_slskd_binary() -> Result<PathBuf> {
+    use futures_util::StreamExt;
+
     let bin_path = slskd_bin_path();
     let wwwroot_exists = bin_path
         .parent()
@@ -190,49 +282,52 @@ pub async fn download_slskd_binary() -> Result<PathBuf> {
         return Ok(bin_path);
     }
 
-    let suffix = slskd_release_asset_suffix()?;
+    let asset = pinned_slskd_asset_for(std::env::consts::OS, std::env::consts::ARCH)?;
+    let download_url = asset.download_url();
     let client = reqwest::Client::builder()
         .user_agent("Crate-Music-Manager")
         .timeout(Duration::from_secs(120))
         .build()
         .context("build HTTP client for slskd download")?;
 
-    let release: serde_json::Value = client
-        .get("https://api.github.com/repos/slskd/slskd/releases/latest")
-        .send()
+    let bin_parent = bin_path
+        .parent()
+        .context("slskd bin path has no parent directory")?
+        .to_path_buf();
+    tokio::fs::create_dir_all(&bin_parent)
         .await
-        .context("fetch latest slskd GitHub release")?
-        .error_for_status()
-        .context("slskd GitHub release API returned error")?
-        .json()
-        .await
-        .context("parse slskd GitHub release JSON")?;
+        .context("create slskd bin dir")?;
+    let archive_path = bin_parent.join(format!(".{}.{}.part", asset.filename, uuid::Uuid::new_v4()));
 
-    let download_url = release["assets"]
-        .as_array()
-        .and_then(|assets| {
-            assets.iter().find_map(|a| {
-                let name = a["name"].as_str()?;
-                if name.ends_with(suffix) {
-                    a["browser_download_url"].as_str().map(String::from)
-                } else {
-                    None
-                }
-            })
-        })
-        .with_context(|| format!("No slskd release asset matching *{}", suffix))?;
-
-    tracing::info!("Downloading slskd from {}", download_url);
-    let bytes = client
+    tracing::info!("Downloading pinned slskd {} from {}", PINNED_SLSKD_VERSION, download_url);
+    let resp = client
         .get(&download_url)
         .send()
         .await
         .context("download slskd release archive")?
         .error_for_status()
-        .context("slskd archive download failed")?
-        .bytes()
-        .await
-        .context("read slskd archive bytes")?;
+        .context("slskd archive download failed")?;
+
+    let mut stream = resp.bytes_stream();
+    let write_res: Result<()> = async {
+        let mut out = tokio::fs::File::create(&archive_path)
+            .await
+            .context("create temporary slskd archive")?;
+        use tokio::io::AsyncWriteExt;
+        while let Some(chunk) = stream.next().await {
+            let data = chunk.context("read slskd archive stream chunk")?;
+            out.write_all(&data)
+                .await
+                .context("write slskd archive chunk")?;
+        }
+        out.flush().await.context("flush slskd archive")?;
+        Ok(())
+    }
+    .await;
+    if let Err(e) = write_res {
+        let _ = tokio::fs::remove_file(&archive_path).await;
+        return Err(e);
+    }
 
     let target_name = bin_path
         .file_name()
@@ -240,13 +335,18 @@ pub async fn download_slskd_binary() -> Result<PathBuf> {
         .unwrap_or("slskd")
         .to_string();
     let bin_path_clone = bin_path.clone();
+    let archive_path_clone = archive_path.clone();
+    let expected_sha = asset.sha256_hex;
 
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    let extract_res = tokio::task::spawn_blocking(move || -> Result<()> {
+        verify_archive_sha256_or_delete(&archive_path_clone, expected_sha)?;
+
         if let Some(parent) = bin_path_clone.parent() {
             std::fs::create_dir_all(parent).context("create slskd bin dir")?;
         }
-        let cursor = std::io::Cursor::new(bytes);
-        let mut archive = zip::ZipArchive::new(cursor).context("open slskd zip archive")?;
+        let archive_file = std::fs::File::open(&archive_path_clone)
+            .context("open verified slskd zip archive")?;
+        let mut archive = zip::ZipArchive::new(archive_file).context("open slskd zip archive")?;
         let mut extracted = false;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).context("read zip entry")?;
@@ -306,9 +406,16 @@ pub async fn download_slskd_binary() -> Result<PathBuf> {
         Ok(())
     })
     .await
-    .context("slskd extraction task panicked")??;
+    .context("slskd extraction task panicked")?;
 
-    tracing::info!("Installed slskd binary at {}", bin_path.display());
+    let _ = tokio::fs::remove_file(&archive_path).await;
+    extract_res?;
+
+    tracing::info!(
+        "Installed verified slskd {} binary at {}",
+        PINNED_SLSKD_VERSION,
+        bin_path.display()
+    );
     Ok(bin_path)
 }
 
@@ -637,7 +744,34 @@ impl SlskdManager {
         let yaml = render_slskd_yml(cfg, &dl_dir, &inc_dir);
 
         let yml_path = cfg_dir.join("slskd.yml");
-        std::fs::write(&yml_path, yaml).context("write slskd.yml")?;
+        let tmp_path = cfg_dir.join(format!(".slskd.{}.tmp", uuid::Uuid::new_v4()));
+        let write_res = (|| -> Result<()> {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = opts.open(&tmp_path).context("create temp slskd.yml")?;
+            #[cfg(unix)]
+            std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
+                .context("chmod 600 temp slskd.yml")?;
+            f.write_all(yaml.as_bytes()).context("write temp slskd.yml")?;
+            f.flush().context("flush temp slskd.yml")?;
+            f.sync_all().ok();
+            drop(f);
+            std::fs::rename(&tmp_path, &yml_path).context("atomically replace slskd.yml")?;
+            #[cfg(unix)]
+            {
+                let _ = std::fs::set_permissions(&yml_path, std::fs::Permissions::from_mode(0o600));
+            }
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
         Ok(yml_path)
     }
 
@@ -972,6 +1106,49 @@ mod tests {
     fn slskd_release_asset_suffix_resolves_for_current_platform() {
         let suffix = slskd_release_asset_suffix().unwrap();
         assert!(suffix.ends_with(".zip"));
+        for (os, arch) in [
+            ("windows", "x86_64"),
+            ("windows", "aarch64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("macos", "x86_64"),
+            ("macos", "aarch64"),
+        ] {
+            let asset = pinned_slskd_asset_for(os, arch).unwrap();
+            assert_eq!(asset.sha256_hex.len(), 64);
+            assert!(asset.sha256_hex.chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(asset.download_url().contains(PINNED_SLSKD_VERSION));
+        }
+    }
+
+    #[test]
+    fn slskd_sha256_verification_aborts_and_deletes_mismatched_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok_archive = dir.path().join("slskd-ok.zip");
+        std::fs::write(&ok_archive, b"crate-verified-payload").unwrap();
+        // SHA-256 of "crate-verified-payload"
+        use sha2::{Digest, Sha256};
+        let expected: String = Sha256::digest(b"crate-verified-payload")
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        verify_archive_sha256_or_delete(&ok_archive, &expected).unwrap();
+        assert!(ok_archive.exists(), "verified archive should remain intact");
+
+        let bad_archive = dir.path().join("slskd-tampered.zip");
+        std::fs::write(&bad_archive, b"tampered-bytes").unwrap();
+        assert!(bad_archive.exists());
+        let err = verify_archive_sha256_or_delete(&bad_archive, &expected)
+            .expect_err("mismatched SHA-256 must fail");
+        assert!(
+            err.to_string().contains("SHA-256 mismatch"),
+            "unexpected error: {}",
+            err
+        );
+        assert!(
+            !bad_archive.exists(),
+            "mismatched archive must be deleted immediately"
+        );
     }
 
     #[test]

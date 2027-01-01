@@ -8,6 +8,32 @@ export const APP_VERSION = pkg.version;
 export const GITHUB_REPO = 'HalilMan/crate';
 export const LAST_SEEN_VERSION_KEY = 'crate.last_seen_version';
 
+export function isSafeExternalHref(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeGithubApkUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host.endsWith('.github.com') ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function getAppVersion(): Promise<string> {
   try {
     const invoke = (
@@ -171,9 +197,13 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         (a) =>
           typeof a?.name === 'string' &&
           a.name.toLowerCase().endsWith('.apk') &&
-          typeof a?.browser_download_url === 'string',
+          typeof a?.browser_download_url === 'string' &&
+          isSafeGithubApkUrl(a.browser_download_url),
       );
       if (apkAsset && isNewerVersion(tagVersion, APP_VERSION)) {
+        const safeReleaseUrl = isSafeExternalHref(rel.html_url)
+          ? rel.html_url
+          : `https://github.com/${GITHUB_REPO}/releases/latest`;
         set({
           androidChecking: false,
           androidCheckedOnce: true,
@@ -181,7 +211,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
             version: tagVersion,
             notes: typeof rel.body === 'string' ? rel.body : '',
             apkUrl: apkAsset.browser_download_url,
-            releaseUrl: rel.html_url || `https://github.com/${GITHUB_REPO}/releases/latest`,
+            releaseUrl: safeReleaseUrl,
           },
         });
       } else {

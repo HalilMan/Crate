@@ -269,55 +269,100 @@ fn sync_windows_icon_files() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
+fn encode_utf16le_base64(script: &str) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3) + 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+        out.push(ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(ALPHABET[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(ALPHABET[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+#[cfg(windows)]
 fn update_windows_shortcuts_and_refresh(variant: &str) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    // Strictly validate against the static icon enum before resolving paths.
+    let safe_variant = config::normalize_app_icon(variant);
     let Some(dir) = sync_windows_icon_files() else {
         return;
     };
-    let target_loc = format_windows_icon_location(&dir, variant).replace('\'', "''");
+    let target_loc = format_windows_icon_location(&dir, safe_variant);
 
-    let ps_script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
-$targetLoc = [System.Environment]::ExpandEnvironmentVariables('{target_loc}')
+    // Static PowerShell script with zero string interpolation: reads the target path
+    // strictly from the CRATE_ICON_LOC environment variable as inert string data.
+    const STATIC_PS_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
+$rawLoc = $env:CRATE_ICON_LOC
+if ([string]::IsNullOrWhiteSpace($rawLoc)) { exit 0 }
+$targetLoc = [System.Environment]::ExpandEnvironmentVariables($rawLoc)
 $roots = @(
-    @{{ Path = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'; Recurse = $true }},
-    @{{ Path = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'; Recurse = $false }},
-    @{{ Path = Join-Path $env:USERPROFILE 'Desktop'; Recurse = $false }}
+    @{ Path = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'; Recurse = $true },
+    @{ Path = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'; Recurse = $false },
+    @{ Path = Join-Path $env:USERPROFILE 'Desktop'; Recurse = $false }
 )
 $shell = New-Object -ComObject WScript.Shell
 $changed = $false
-foreach ($r in $roots) {{
-    if (Test-Path -LiteralPath $r.Path) {{
-        $items = if ($r.Recurse) {{
+foreach ($r in $roots) {
+    if (Test-Path -LiteralPath $r.Path) {
+        $items = if ($r.Recurse) {
             Get-ChildItem -LiteralPath $r.Path -Filter 'Crate*.lnk' -Recurse -File
-        }} else {{
+        } else {
             Get-ChildItem -LiteralPath $r.Path -Filter 'Crate*.lnk' -File
-        }}
-        foreach ($f in $items) {{
-            try {{
+        }
+        foreach ($f in $items) {
+            try {
                 $sc = $shell.CreateShortcut($f.FullName)
-                if ($sc.IconLocation -ne $targetLoc) {{
+                if ($sc.IconLocation -ne $targetLoc) {
                     $sc.IconLocation = $targetLoc
                     $sc.Save()
                     $changed = $true
-                }}
-            }} catch {{}}
-        }}
-    }}
-}}
-if ($changed) {{
+                }
+            } catch {}
+        }
+    }
+}
+if ($changed) {
     Add-Type -Namespace CrateShell -Name Native -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);'
     [CrateShell.Native]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
-    if (Get-Command 'ie4uinit.exe' -ErrorAction SilentlyContinue) {{
+    if (Get-Command 'ie4uinit.exe' -ErrorAction SilentlyContinue) {
         Start-Process -FilePath 'ie4uinit.exe' -ArgumentList '-show' -WindowStyle Hidden
-    }}
-}}"#
-    );
+    }
+}"#;
 
+    let encoded = encode_utf16le_base64(STATIC_PS_SCRIPT);
     let _ = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-EncodedCommand",
+            &encoded,
+        ])
+        .env("CRATE_ICON_LOC", &target_loc)
         .creation_flags(CREATE_NO_WINDOW)
         .status();
 }
@@ -405,6 +450,8 @@ fn main() {
         library_watcher_tx,
         integrity_sweep: Arc::new(crate::server::state::IntegritySweepState::default()),
         duplicate_scan: Arc::new(crate::server::state::DuplicateScanState::default()),
+        auth_throttle: Arc::new(crate::server::state::AuthThrottle::new()),
+        media_tickets: Arc::new(crate::server::state::MediaTicketStore::new()),
     };
 
     if is_headless {

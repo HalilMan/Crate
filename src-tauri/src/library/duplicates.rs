@@ -149,6 +149,12 @@ pub fn compute_pcm_fingerprint(
 /// Decodes up to `MAX_FINGERPRINT_SECS` of an audio file via `symphonia` and computes
 /// its pure-Rust Chromaprint fingerprint + SimHash + decoded duration estimate.
 pub fn compute_audio_file_fingerprint(path: &Path) -> Result<(Vec<u32>, u32, Option<i64>)> {
+    crate::forensics::integrity::run_parser_guarded("symphonia-fingerprint", path, || {
+        compute_audio_file_fingerprint_inner(path)
+    })
+}
+
+fn compute_audio_file_fingerprint_inner(path: &Path) -> Result<(Vec<u32>, u32, Option<i64>)> {
     let file = File::open(path).with_context(|| format!("open audio file {:?}", path))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 

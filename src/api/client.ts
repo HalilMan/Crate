@@ -79,6 +79,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...getAuthHeaders(),
+      'X-Crate-Client': '1',
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
     },
@@ -124,6 +125,7 @@ export async function testRemoteConnection(
     const authRes = await fetch(`${base}/api/v1/settings`, {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-Crate-Client': '1',
         'Content-Type': 'application/json',
       },
       signal: ctrl.signal,
@@ -908,7 +910,10 @@ export const api = {
   exportSystemBackup: async (): Promise<{ blob: Blob; filename: string }> => {
     const res = await fetch(apiUrl('/api/v1/system/backup/export'), {
       method: 'POST',
-      headers: { ...getAuthHeaders() },
+      headers: {
+        ...getAuthHeaders(),
+        'X-Crate-Client': '1',
+      },
     });
     if (res.status === 401) {
       useConnectionStore.getState().setAuthError(true);
@@ -928,6 +933,7 @@ export const api = {
       method: 'POST',
       headers: {
         ...getAuthHeaders(),
+        'X-Crate-Client': '1',
         'Content-Type': 'application/octet-stream',
       },
       body: archive,

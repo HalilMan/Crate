@@ -316,10 +316,44 @@ fn read_flac_streaminfo_md5(path: &Path) -> Option<[u8; 16]> {
     }
 }
 
+/// Executes an untrusted audio parser closure (`lofty` / `symphonia`) inside
+/// `std::panic::catch_unwind` so crafted P2P files log cleanly and fail gracefully
+/// instead of crashing Crate (CVE-2026-15276 panic containment).
+pub fn run_parser_guarded<T, F>(label: &str, path: &Path, f: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(res) => res,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic payload".to_string()
+            };
+            tracing::warn!(
+                "Contained audio parser panic ({}) on {:?}: {}",
+                label,
+                path,
+                msg
+            );
+            Err(anyhow::anyhow!("AUDIO_PARSER_PANIC ({}): {}", label, msg))
+        }
+    }
+}
+
 /// Decodes the audio file completely via Symphonia, checking frame CRC/integrity,
 /// FLAC STREAMINFO MD5 checksum, >=24-bit zero-padding statistics, and streaming
 /// EBU R128 LUFS / True Peak / LRA / DR14 loudness analysis.
 pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
+    run_parser_guarded("symphonia-integrity", path, || {
+        decode_and_verify_integrity_inner(path)
+    })
+}
+
+fn decode_and_verify_integrity_inner(path: &Path) -> Result<DecodedAudio> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -391,7 +425,9 @@ pub fn decode_and_verify_integrity(path: &Path) -> Result<DecodedAudio> {
     let mut decode_err: Option<(String, String)> = None; // (integrity_status, message)
 
     const MAX_RESETS: u32 = 16;
-    let decode_deadline = Duration::from_secs(20).max(Duration::from_secs(file_size_mb / 4));
+    let decode_deadline = Duration::from_secs(20)
+        .max(Duration::from_secs(file_size_mb / 4))
+        .min(Duration::from_secs(60));
     let decode_started = Instant::now();
     let mut reset_count: u32 = 0;
 
@@ -688,5 +724,21 @@ mod tests {
             mid.len()
         );
         assert_eq!(mid.len(), (sr as usize) * 2);
+    }
+
+    #[test]
+    fn parser_panic_wrapper_catches_panic_without_crashing_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_path = dir.path().join("malformed.flac");
+        let res: Result<()> = run_parser_guarded("test-parser", &fake_path, || {
+            panic!("simulated malformed frame panic");
+        });
+        let err = res.expect_err("panic must be converted into an Err");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("AUDIO_PARSER_PANIC") && msg.contains("simulated malformed frame panic"),
+            "unexpected panic wrapper error: {}",
+            msg
+        );
     }
 }

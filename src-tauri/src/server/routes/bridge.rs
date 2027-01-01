@@ -1203,6 +1203,8 @@ mod tests {
             library_watcher_tx,
             integrity_sweep: Arc::new(crate::server::state::IntegritySweepState::default()),
             duplicate_scan: Arc::new(crate::server::state::DuplicateScanState::default()),
+            auth_throttle: Arc::new(crate::server::state::AuthThrottle::new()),
+            media_tickets: Arc::new(crate::server::state::MediaTicketStore::new()),
         }
     }
 

@@ -1055,8 +1055,11 @@ pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err("URL must be between 1 and 2048 characters");
     }
-    if trimmed.chars().any(|c| c.is_control()) {
-        return Err("URL contains invalid control characters");
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '`'))
+    {
+        return Err("URL contains invalid whitespace, quotes, or control characters");
     }
     let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Malformed URL")?;
     if !matches!(parsed.scheme(), "https" | "http") {
@@ -1065,7 +1068,59 @@ pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
     if parsed.host_str().map(|h| h.is_empty()).unwrap_or(true) {
         return Err("URL must include a valid host");
     }
-    Ok(parsed.to_string())
+    let normalized = parsed.to_string();
+    if normalized
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '`'))
+    {
+        return Err("Normalized URL contains invalid characters");
+    }
+    Ok(normalized)
+}
+
+#[cfg(target_os = "windows")]
+fn open_url_windows(url: &str) -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    const SW_SHOWNORMAL: i32 = 1;
+    let op: Vec<u16> = OsStr::new("open")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let file: Vec<u16> = OsStr::new(url)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let rc = unsafe {
+        ShellExecuteW(
+            0,
+            op.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if rc <= 32 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("ShellExecuteW failed with status code {}", rc),
+        ));
+    }
+    Ok(())
 }
 
 /// POST /api/v1/system/open-url
@@ -1092,27 +1147,31 @@ pub async fn open_external_url(
     };
 
     #[cfg(target_os = "windows")]
-    let launch_res = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", &safe_url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+    let launch_res: std::io::Result<()> = {
+        let url_owned = safe_url.clone();
+        match tokio::task::spawn_blocking(move || open_url_windows(&url_owned)).await {
+            Ok(res) => res,
+            Err(e) => Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("ShellExecuteW task failed: {}", e),
+            )),
+        }
     };
 
     #[cfg(target_os = "linux")]
     let launch_res = std::process::Command::new("xdg-open")
         .arg(&safe_url)
-        .spawn();
+        .spawn()
+        .map(|_| ());
 
     #[cfg(target_os = "macos")]
     let launch_res = std::process::Command::new("open")
         .arg(&safe_url)
-        .spawn();
+        .spawn()
+        .map(|_| ());
 
     match launch_res {
-        Ok(_) => Json(serde_json::json!({ "ok": true, "url": safe_url })).into_response(),
+        Ok(()) => Json(serde_json::json!({ "ok": true, "url": safe_url })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({
@@ -1575,6 +1634,8 @@ mod tests {
             library_watcher_tx,
             integrity_sweep: Arc::new(crate::server::state::IntegritySweepState::default()),
             duplicate_scan: Arc::new(crate::server::state::DuplicateScanState::default()),
+            auth_throttle: Arc::new(crate::server::state::AuthThrottle::new()),
+            media_tickets: Arc::new(crate::server::state::MediaTicketStore::new()),
         };
         let app = build_router(st);
         let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51234);
@@ -1586,6 +1647,7 @@ mod tests {
                 .header("host", "127.0.0.1:48120")
                 .header("x-forwarded-for", "203.0.113.10")
                 .header("authorization", "Bearer 0123456789abcdef0123456789abcdef")
+                .header("x-crate-client", "1")
                 .body(Body::empty())
                 .unwrap();
             req.extensions_mut().insert(ConnectInfo(lo));
@@ -1616,5 +1678,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res_diag.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn validate_external_url_rejects_unsafe_schemes_whitespace_and_quotes() {
+        assert!(validate_external_url("https://github.com/HalilMan/crate").is_ok());
+        assert!(validate_external_url("http://example.com/docs").is_ok());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/calc.exe").is_err());
+        assert!(validate_external_url("https://example.com/a b").is_err());
+        assert!(validate_external_url("https://example.com/\"evil\"").is_err());
+        assert!(validate_external_url("https://example.com/\ncalc").is_err());
     }
 }

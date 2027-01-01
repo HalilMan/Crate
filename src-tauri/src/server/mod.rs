@@ -22,6 +22,7 @@ struct FrontendAssets;
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
     State(st): State<AppState>,
 ) -> impl IntoResponse {
@@ -29,7 +30,26 @@ async fn ws_handler(
         .get("device")
         .map(|d| d.eq_ignore_ascii_case("mobile"))
         .unwrap_or(false);
+    let ws = if has_ws_crate_auth_protocol(&headers) {
+        ws.protocols(["crate-auth"])
+    } else {
+        ws
+    };
     ws.on_upgrade(move |socket| handle_ws(socket, st, is_mobile))
+}
+
+async fn mint_media_ticket(State(st): State<AppState>) -> impl IntoResponse {
+    let ticket = st.media_tickets.mint(std::time::Instant::now());
+    let mut res = Json(serde_json::json!({
+        "ticket": ticket,
+        "expires_in_secs": state::MEDIA_TICKET_TTL.as_secs(),
+    }))
+    .into_response();
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    res
 }
 
 async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
@@ -129,39 +149,224 @@ async fn static_handler(uri: Uri) -> impl IntoResponse {
     StatusCode::NOT_FOUND.into_response()
 }
 
+const PROXY_HEADERS: [&str; 7] = [
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "forwarded",
+    "x-real-ip",
+    "cf-connecting-ip",
+    "via",
+];
+
+fn has_proxy_headers(headers: &HeaderMap) -> bool {
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
+}
+
+fn parse_valid_host_header(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::HOST)?.to_str().ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 255 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@' | '?' | '#'))
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix('[') {
+        let (addr, after) = rest.split_once(']')?;
+        if addr.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        if !after.is_empty() {
+            let port_str = after.strip_prefix(':')?;
+            if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+                return None;
+            }
+        }
+        return Some(lower);
+    }
+    let (host_part, port_opt) = match lower.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (lower.as_str(), None),
+    };
+    if host_part.is_empty()
+        || host_part.starts_with('.')
+        || host_part.ends_with('.')
+        || host_part.contains("..")
+        || !host_part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return None;
+    }
+    if let Some(p) = port_opt {
+        if p.is_empty() || p.parse::<u16>().is_err() {
+            return None;
+        }
+    }
+    Some(lower)
+}
+
+fn is_exact_loopback_host(host_lower: &str, server_port: u16) -> bool {
+    let expected_v4 = format!("127.0.0.1:{}", server_port);
+    let expected_lh = format!("localhost:{}", server_port);
+    let expected_v6 = format!("[::1]:{}", server_port);
+    host_lower == expected_v4 || host_lower == expected_lh || host_lower == expected_v6
+}
+
 pub fn is_direct_local_request(
     peer: Option<SocketAddr>,
     headers: &HeaderMap,
     server_port: u16,
 ) -> bool {
-    const PROXY_HEADERS: [&str; 7] = [
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-proto",
-        "forwarded",
-        "x-real-ip",
-        "cf-connecting-ip",
-        "via",
-    ];
-    for name in PROXY_HEADERS {
-        if headers.contains_key(name) {
-            return false;
-        }
+    if has_proxy_headers(headers) {
+        return false;
     }
     if !matches!(peer, Some(addr) if addr.ip().is_loopback()) {
         return false;
     }
-    let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_ascii_lowercase())
-    else {
+    let Some(host) = parse_valid_host_header(headers) else {
         return false;
     };
-    let expected_v4 = format!("127.0.0.1:{}", server_port);
-    let expected_lh = format!("localhost:{}", server_port);
-    let expected_v6 = format!("[::1]:{}", server_port);
-    host == expected_v4 || host == expected_lh || host == expected_v6
+    is_exact_loopback_host(&host, server_port)
+}
+
+fn has_csrf_defense_header(headers: &HeaderMap) -> bool {
+    let has_crate_client = headers
+        .get("x-crate-client")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false);
+    if has_crate_client {
+        return true;
+    }
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(|mt| mt.trim().eq_ignore_ascii_case("application/json"))
+        .unwrap_or(false)
+}
+
+fn extract_remote_client_ip(peer: Option<SocketAddr>, headers: &HeaderMap) -> String {
+    let peer_is_loopback = matches!(peer, Some(addr) if addr.ip().is_loopback());
+    if peer_is_loopback && has_proxy_headers(headers) {
+        if let Some(cf) = headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return cf.to_string();
+        }
+        if let Some(real) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return real.to_string();
+        }
+        if let Some(xff) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return xff.to_string();
+        }
+        if let Some(fwd) = headers.get("forwarded").and_then(|v| v.to_str().ok()) {
+            for part in fwd.split([',', ';']) {
+                let p = part.trim();
+                if let Some(rest) = p
+                    .strip_prefix("for=")
+                    .or_else(|| p.strip_prefix("FOR="))
+                    .or_else(|| p.strip_prefix("For="))
+                {
+                    let cleaned = rest.trim().trim_matches('"');
+                    if !cleaned.is_empty() {
+                        return cleaned.to_string();
+                    }
+                }
+            }
+        }
+        return "proxied-unknown".to_string();
+    }
+    peer.map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn ws_protocol_tokens(headers: &HeaderMap) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for val in headers.get_all(header::SEC_WEBSOCKET_PROTOCOL) {
+        if let Ok(s) = val.to_str() {
+            for item in s.split(',') {
+                let trimmed = item.trim();
+                if !trimmed.is_empty() {
+                    tokens.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    tokens
+}
+
+fn has_ws_crate_auth_protocol(headers: &HeaderMap) -> bool {
+    ws_protocol_tokens(headers)
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case("crate-auth"))
+}
+
+fn extract_ws_subprotocol_token(headers: &HeaderMap) -> Option<String> {
+    let tokens = ws_protocol_tokens(headers);
+    let idx = tokens
+        .iter()
+        .position(|t| t.eq_ignore_ascii_case("crate-auth"))?;
+    tokens
+        .get(idx + 1)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_query_param(uri: &Uri, key: &str) -> Option<String> {
+    let q = uri.query()?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key && !v.is_empty() {
+                if let Ok(decoded) = urlencoding::decode(v) {
+                    return Some(decoded.into_owned());
+                }
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_media_ticket_allowed_route(method: &Method, path: &str) -> bool {
+    if *method != Method::GET {
+        return false;
+    }
+    if path.starts_with("/api/v1/stream/")
+        || (path.starts_with("/api/v1/library/tracks/") && path.ends_with("/stream"))
+        || path.starts_with("/api/v1/artwork/")
+        || path.starts_with("/api/v1/media/local-album/")
+        || path.starts_with("/api/v1/media/local-artist/")
+    {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/media/cache/") {
+        if rest == "stats" || rest == "clear" {
+            return false;
+        }
+        return crate::media_cache::is_valid_cache_filename(rest) && rest.contains('.');
+    }
+    false
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -190,44 +395,42 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-fn extract_query_token(uri: &Uri) -> Option<String> {
-    let q = uri.query()?;
-    for pair in q.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == "token" && !v.is_empty() {
-                if let Ok(decoded) = urlencoding::decode(v) {
-                    return Some(decoded.into_owned());
-                }
-                return Some(v.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn is_query_token_allowed_route(method: &Method, path: &str) -> bool {
-    if *method != Method::GET {
-        return false;
-    }
-    if path == "/ws"
-        || path.starts_with("/ws/")
-        || path.starts_with("/api/v1/stream/")
-        || path.starts_with("/api/v1/artwork/")
-        || path.starts_with("/api/v1/media/local-album/")
-        || path.starts_with("/api/v1/media/local-artist/")
-    {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/v1/media/cache/") {
-        if rest == "stats" || rest == "clear" {
-            return false;
-        }
-        return crate::media_cache::is_valid_cache_filename(rest) && rest.contains('.');
-    }
-    false
-}
-
 async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let (cfg_snapshot, server_port, enabled, expected) = {
+        let cfg = st.cfg.read().unwrap();
+        (
+            cfg.clone(),
+            cfg.server_port,
+            cfg.remote_access_enabled,
+            cfg.remote_api_token.clone(),
+        )
+    };
+
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0);
+
+    // DNS Rebinding Host enforcement across all requests:
+    // reject missing/malformed Host headers, and require direct loopback peers
+    // to present exact 127.0.0.1:<port>, localhost:<port>, or [::1]:<port>.
+    let Some(valid_host) = parse_valid_host_header(req.headers()) else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "invalid_host" })),
+        )
+            .into_response();
+    };
+    let is_direct_loopback_peer =
+        matches!(peer, Some(addr) if addr.ip().is_loopback()) && !has_proxy_headers(req.headers());
+    if is_direct_loopback_peer && !is_exact_loopback_host(&valid_host, server_port) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "invalid_host" })),
+        )
+            .into_response();
+    }
+
     if req.method() == Method::OPTIONS {
         return next.run(req).await;
     }
@@ -241,16 +444,6 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
     if !needs_protection {
         return next.run(req).await;
     }
-
-    let (cfg_snapshot, server_port, enabled, expected) = {
-        let cfg = st.cfg.read().unwrap();
-        (
-            cfg.clone(),
-            cfg.server_port,
-            cfg.remote_access_enabled,
-            cfg.remote_api_token.clone(),
-        )
-    };
 
     // Enforce Origin validation on WebSocket upgrades and all state-changing HTTP methods
     // to prevent local-browser CSRF and Cross-Site WebSocket Hijacking (CSWSH).
@@ -271,10 +464,16 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         }
     }
 
-    let peer = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0);
+    // Simple-request CSRF defense: require either Content-Type: application/json
+    // or custom header X-Crate-Client: 1 on all mutating HTTP methods.
+    if is_state_changing && !has_csrf_defense_header(req.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "csrf_header_required" })),
+        )
+            .into_response();
+    }
+
     if is_direct_local_request(peer, req.headers(), server_port) {
         return next.run(req).await;
     }
@@ -309,23 +508,57 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
             .into_response();
     }
 
-    let allow_query_token = is_query_token_allowed_route(req.method(), &path);
-    let bearer = extract_bearer_token(req.headers());
-    let query_token = if bearer.is_none() && allow_query_token {
-        extract_query_token(req.uri())
+    let now = std::time::Instant::now();
+    let client_ip = extract_remote_client_ip(peer, req.headers());
+    if let Some(retry_after) = st.auth_throttle.check_limited(&client_ip, now) {
+        let mut res = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "error": "too_many_requests",
+                "retry_after": retry_after,
+            })),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&retry_after.to_string()) {
+            res.headers_mut().insert(header::RETRY_AFTER, val);
+        }
+        return res;
+    }
+
+    let mut used_media_ticket = false;
+    let authorized = if is_ws {
+        // Master ?token= query param is strictly rejected on /ws;
+        // authenticate via Sec-WebSocket-Protocol: crate-auth, <token> (or Authorization Bearer).
+        if extract_query_param(req.uri(), "token").is_some() {
+            false
+        } else {
+            let supplied = extract_bearer_token(req.headers())
+                .or_else(|| extract_ws_subprotocol_token(req.headers()));
+            supplied
+                .as_deref()
+                .map(|tok| !expected.is_empty() && constant_time_eq(tok, &expected))
+                .unwrap_or(false)
+        }
+    } else if let Some(bearer) = extract_bearer_token(req.headers()) {
+        !expected.is_empty() && constant_time_eq(&bearer, &expected)
+    } else if is_media_ticket_allowed_route(req.method(), &path) {
+        if let Some(ticket) = extract_query_param(req.uri(), "ticket") {
+            let ok = st.media_tickets.validate_and_slide(&ticket, now);
+            if ok {
+                used_media_ticket = true;
+            }
+            ok
+        } else {
+            false
+        }
     } else {
-        None
+        false
     };
-    let used_query_token = query_token.is_some();
-    let supplied = bearer.or(query_token);
-    let authorized = supplied
-        .as_deref()
-        .map(|tok| !expected.is_empty() && constant_time_eq(tok, &expected))
-        .unwrap_or(false);
 
     if authorized {
+        st.auth_throttle.record_success(&client_ip);
         let mut res = next.run(req).await;
-        if used_query_token {
+        if used_media_ticket {
             res.headers_mut().insert(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("private"),
@@ -337,6 +570,7 @@ async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -
         }
         res
     } else {
+        st.auth_throttle.record_failure(&client_ip, now);
         (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "unauthorized" })),
@@ -427,6 +661,7 @@ pub fn build_router(state: AppState) -> Router {
             header::CONTENT_TYPE,
             header::ACCEPT,
             header::RANGE,
+            header::HeaderName::from_static("x-crate-client"),
         ]))
         .expose_headers(ExposeHeaders::list([
             header::CONTENT_TYPE,
@@ -437,8 +672,9 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/ws", get(ws_handler))
-        // Health & Remote Pairing
+        // Health, Auth Tickets & Remote Pairing
         .route("/api/v1/health", get(routes::audit::get_health))
+        .route("/api/v1/auth/media-ticket", post(mint_media_ticket))
         .route("/api/v1/remote/pairing", get(routes::audit::get_remote_pairing))
         .route(
             "/api/v1/remote/regenerate-token",
@@ -771,6 +1007,8 @@ mod tests {
             library_watcher_tx,
             integrity_sweep: Arc::new(state::IntegritySweepState::default()),
             duplicate_scan: Arc::new(state::DuplicateScanState::default()),
+            auth_throttle: Arc::new(state::AuthThrottle::new()),
+            media_tickets: Arc::new(state::MediaTicketStore::new()),
         }
     }
 
@@ -877,7 +1115,7 @@ mod tests {
             .unwrap();
         assert_eq!(res_query_api.status(), StatusCode::UNAUTHORIZED);
 
-        // Query token is allowed on GET artwork routes and sets private/no-referrer headers
+        // Master query ?token= is now strictly rejected on GET artwork routes too
         let res_query_media = app
             .clone()
             .oneshot(req_with_peer(
@@ -888,21 +1126,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_ne!(res_query_media.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(
-            res_query_media
-                .headers()
-                .get(header::CACHE_CONTROL)
-                .and_then(|v| v.to_str().ok()),
-            Some("private")
-        );
-        assert_eq!(
-            res_query_media
-                .headers()
-                .get(header::REFERRER_POLICY)
-                .and_then(|v| v.to_str().ok()),
-            Some("no-referrer")
-        );
+        assert_eq!(res_query_media.status(), StatusCode::UNAUTHORIZED);
 
         // Query token is rejected on media cache stats & clear routes
         let res_cache_stats = app
@@ -923,7 +1147,10 @@ mod tests {
                 Method::POST,
                 "/api/v1/media/cache/clear?token=0123456789abcdef0123456789abcdef",
                 lo,
-                vec![("x-forwarded-for", "203.0.113.5")],
+                vec![
+                    ("x-forwarded-for", "203.0.113.5"),
+                    ("x-crate-client", "1"),
+                ],
             ))
             .await
             .unwrap();
@@ -1421,5 +1648,397 @@ mod tests {
             first.artists.iter().any(|a| a.name == "Kanye West"),
             "expected FTS5+Levenshtein local typo match for 'kanyw'"
         );
+    }
+
+    #[tokio::test]
+    async fn csrf_simple_request_rejected_and_json_bridge_allowed() {
+        let app = build_router(test_state(true));
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51100);
+
+        // 1. Plain form POST without application/json or X-Crate-Client: 1 -> 403
+        let mut form_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/player/remote/command")
+            .header("host", "127.0.0.1:48120")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from("command=play"))
+            .unwrap();
+        form_req.extensions_mut().insert(ConnectInfo(lo));
+        let form_res = app.clone().oneshot(form_req).await.unwrap();
+        assert_eq!(form_res.status(), StatusCode::FORBIDDEN);
+
+        // 2. Plain POST with no content-type and no X-Crate-Client -> 403
+        let bare_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::POST,
+                "/api/v1/downloads/clear-completed",
+                lo,
+                vec![],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bare_res.status(), StatusCode::FORBIDDEN);
+
+        // 3. application/octet-stream without X-Crate-Client: 1 -> 403
+        let mut oct_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/system/backup/restore")
+            .header("host", "127.0.0.1:48120")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(vec![1u8, 2, 3]))
+            .unwrap();
+        oct_req.extensions_mut().insert(ConnectInfo(lo));
+        let oct_res = app.clone().oneshot(oct_req).await.unwrap();
+        assert_eq!(oct_res.status(), StatusCode::FORBIDDEN);
+
+        // 4. Noctis.Plugins.Crate JSON POST on /api/v1/bridge/* without X-Crate-Client -> allowed
+        let mut bridge_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/bridge/scrobble")
+            .header("host", "127.0.0.1:48120")
+            .header("content-type", "application/json; charset=utf-8")
+            .body(Body::from(
+                r#"{"artist":"Daft Punk","title":"One More Time","played_ms":120000,"duration_ms":320000}"#,
+            ))
+            .unwrap();
+        bridge_req.extensions_mut().insert(ConnectInfo(lo));
+        let bridge_res = app.clone().oneshot(bridge_req).await.unwrap();
+        assert_eq!(bridge_res.status(), StatusCode::OK);
+
+        // 5. Custom X-Crate-Client: 1 header allows mutating request without JSON content-type
+        let client_hdr_res = app
+            .oneshot(req_with_peer(
+                Method::POST,
+                "/api/v1/downloads/clear-completed",
+                lo,
+                vec![("x-crate-client", "1")],
+            ))
+            .await
+            .unwrap();
+        assert_ne!(client_hdr_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn dns_rebinding_bad_or_missing_host_header_returns_403() {
+        let app = build_router(test_state(true));
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51101);
+
+        // Direct loopback peer with attacker Host (DNS rebinding) -> 403 on API and health
+        for uri in ["/api/v1/settings", "/api/v1/health"] {
+            let rebind_res = app
+                .clone()
+                .oneshot(req_with_peer(
+                    Method::GET,
+                    uri,
+                    lo,
+                    vec![("host", "rebind.attacker.example:48120")],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                rebind_res.status(),
+                StatusCode::FORBIDDEN,
+                "DNS rebinding Host must be rejected on {}",
+                uri
+            );
+        }
+
+        // Missing Host header -> 403
+        let mut missing_host = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/settings")
+            .body(Body::empty())
+            .unwrap();
+        missing_host.extensions_mut().insert(ConnectInfo(lo));
+        let missing_res = app.clone().oneshot(missing_host).await.unwrap();
+        assert_eq!(missing_res.status(), StatusCode::FORBIDDEN);
+
+        // Malformed Host header -> 403
+        let bad_res = app
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/settings",
+                lo,
+                vec![("host", "127.0.0.1:notaport")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn auth_throttle_returns_429_after_bad_remote_tokens_while_loopback_unaffected() {
+        let app = build_router(test_state(true));
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51102);
+
+        for attempt in 0..state::AUTH_THROTTLE_MAX_FAILURES {
+            let res = app
+                .clone()
+                .oneshot(req_with_peer(
+                    Method::GET,
+                    "/api/v1/settings",
+                    lo,
+                    vec![
+                        ("host", "crate.example.com"),
+                        ("x-forwarded-for", "198.51.100.77"),
+                        ("authorization", "Bearer wrong-token"),
+                    ],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "attempt {} should return 401",
+                attempt + 1
+            );
+        }
+
+        // Next request from same IP must return 429 Too Many Requests with Retry-After
+        let throttled = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/settings",
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "198.51.100.77"),
+                    ("authorization", "Bearer 0123456789abcdef0123456789abcdef"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(throttled.headers().contains_key(header::RETRY_AFTER));
+
+        // Direct loopback remains completely unaffected
+        let local_res = app
+            .clone()
+            .oneshot(req_with_peer(Method::GET, "/api/v1/settings", lo, vec![]))
+            .await
+            .unwrap();
+        assert_eq!(local_res.status(), StatusCode::OK);
+
+        // A different remote IP with valid token is unaffected
+        let other_ip = app
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/api/v1/settings",
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "198.51.100.88"),
+                    ("authorization", "Bearer 0123456789abcdef0123456789abcdef"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(other_ip.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn ws_subprotocol_auth_accepts_and_echoes_crate_auth_and_rejects_query_token() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let st = test_state(true);
+        let app = build_router(st);
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51103);
+
+        // 1. Master ?token= query param is rejected on /ws for remote clients
+        let query_ws_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                "/ws?device=mobile&token=0123456789abcdef0123456789abcdef",
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.44"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(query_ws_res.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Real TCP handshake verifying Sec-WebSocket-Protocol: crate-auth, <token>
+        //    is accepted (101 Switching Protocols) AND echoes Sec-WebSocket-Protocol: crate-auth
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req_raw = concat!(
+            "GET /ws?device=mobile HTTP/1.1\r\n",
+            "Host: crate.example.com\r\n",
+            "X-Forwarded-For: 203.0.113.45\r\n",
+            "Upgrade: websocket\r\n",
+            "Connection: Upgrade\r\n",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+            "Sec-WebSocket-Version: 13\r\n",
+            "Sec-WebSocket-Protocol: crate-auth, 0123456789abcdef0123456789abcdef\r\n",
+            "\r\n"
+        );
+        stream.write_all(req_raw.as_bytes()).await.unwrap();
+
+        let mut buf = [0u8; 1024];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(3), stream.read(&mut buf))
+            .await
+            .expect("ws handshake timeout")
+            .unwrap();
+        let resp_text = String::from_utf8_lossy(&buf[..n]);
+        assert!(
+            resp_text.starts_with("HTTP/1.1 101"),
+            "expected 101 Switching Protocols, got:\n{}",
+            resp_text
+        );
+        let lower_resp = resp_text.to_ascii_lowercase();
+        assert!(
+            lower_resp.contains("sec-websocket-protocol: crate-auth"),
+            "expected echoed Sec-WebSocket-Protocol: crate-auth header, got:\n{}",
+            resp_text
+        );
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn ephemeral_media_ticket_scoped_to_get_media_routes_and_expires() {
+        let st = test_state(true);
+        let app = build_router(st.clone());
+        let lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51104);
+
+        // 1. Mint ticket via POST /api/v1/auth/media-ticket with remote Bearer
+        let mint_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::POST,
+                "/api/v1/auth/media-ticket",
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.55"),
+                    ("authorization", "Bearer 0123456789abcdef0123456789abcdef"),
+                    ("x-crate-client", "1"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(mint_res.status(), StatusCode::OK);
+        assert_eq!(
+            mint_res
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let mint_bytes = axum::body::to_bytes(mint_res.into_body(), 1024 * 16)
+            .await
+            .unwrap();
+        let mint_json: serde_json::Value = serde_json::from_slice(&mint_bytes).unwrap();
+        let ticket = mint_json["ticket"].as_str().expect("ticket string");
+        assert_eq!(ticket.len(), 43, "32 random bytes base64url no-pad should be 43 chars");
+
+        // 2. Ticket is accepted on GET artwork & stream routes with private/no-referrer headers
+        let art_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                &format!("/api/v1/artwork/album/999999?ticket={}", ticket),
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.55"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_ne!(art_res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            art_res
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private")
+        );
+        assert_eq!(
+            art_res
+                .headers()
+                .get(header::REFERRER_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-referrer")
+        );
+
+        let stream_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                &format!("/api/v1/stream/local/999999?ticket={}", ticket),
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.55"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_ne!(stream_res.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Ticket is strictly rejected on JSON API routes (/api/v1/settings, /api/v1/media/cache/stats)
+        let settings_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                &format!("/api/v1/settings?ticket={}", ticket),
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.55"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(settings_res.status(), StatusCode::UNAUTHORIZED);
+
+        let stats_res = app
+            .clone()
+            .oneshot(req_with_peer(
+                Method::GET,
+                &format!("/api/v1/media/cache/stats?ticket={}", ticket),
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.55"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stats_res.status(), StatusCode::UNAUTHORIZED);
+
+        // 4. Expired ticket is rejected on media routes
+        let expired_ticket = st
+            .media_tickets
+            .mint_with_ttl(std::time::Instant::now(), std::time::Duration::from_millis(1));
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        let expired_res = app
+            .oneshot(req_with_peer(
+                Method::GET,
+                &format!("/api/v1/artwork/album/999999?ticket={}", expired_ticket),
+                lo,
+                vec![
+                    ("host", "crate.example.com"),
+                    ("x-forwarded-for", "203.0.113.56"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(expired_res.status(), StatusCode::UNAUTHORIZED);
     }
 }

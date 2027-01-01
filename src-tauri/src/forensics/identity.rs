@@ -24,11 +24,16 @@ pub enum IdentityVerdict {
 }
 
 pub fn read_embedded_identity(path: &Path) -> EmbeddedIdentity {
-    let Ok(probe) = Probe::open(path) else {
-        return EmbeddedIdentity::default();
-    };
-    let Ok(tagged) = probe.read() else {
-        return EmbeddedIdentity::default();
+    let tagged = match crate::forensics::integrity::run_parser_guarded(
+        "lofty-identity",
+        path,
+        || {
+            let probe = Probe::open(path).map_err(anyhow::Error::from)?;
+            probe.read().map_err(anyhow::Error::from)
+        },
+    ) {
+        Ok(t) => t,
+        Err(_) => return EmbeddedIdentity::default(),
     };
 
     let mut out = EmbeddedIdentity::default();

@@ -102,6 +102,8 @@ interface ConnectionState {
   hydrated: boolean;
   serverBaseUrl: string;
   authToken: string | null;
+  mediaTicket: string | null;
+  mediaTicketExpiresAt: number | null;
   pcStatus: PcStatus;
   lastOnlineAt: number | null;
   authError: boolean;
@@ -109,6 +111,7 @@ interface ConnectionState {
   hydrate: () => Promise<void>;
   setConnection: (url: string, token: string | null) => Promise<void>;
   clearConnection: () => Promise<void>;
+  refreshMediaTicket: () => Promise<string | null>;
   setAuthError: (v: boolean) => void;
   setPcStatus: (status: PcStatus, appVersion?: string | null) => void;
   checkHealth: () => Promise<boolean>;
@@ -116,6 +119,7 @@ interface ConnectionState {
 
 const initialLocal = readLocalStorageConnection();
 const desktopInitial = isLocalDesktopHost();
+let inflightMediaTicket: Promise<string | null> | null = null;
 
 export const useConnectionStore = create<ConnectionState>((set, get) => ({
   hydrated: !isNativeMobile(),
@@ -123,6 +127,8 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
     ? ''
     : initialLocal.serverBaseUrl || (typeof window !== 'undefined' ? window.location.origin : ''),
   authToken: desktopInitial ? null : initialLocal.authToken,
+  mediaTicket: null,
+  mediaTicketExpiresAt: null,
   pcStatus: desktopInitial ? 'online' : 'unknown',
   lastOnlineAt: null,
   authError: false,
@@ -141,6 +147,8 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
             hydrated: true,
             serverBaseUrl: url,
             authToken: tok,
+            mediaTicket: null,
+            mediaTicketExpiresAt: null,
           });
           return;
         }
@@ -156,6 +164,8 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
           ? ''
           : ls.serverBaseUrl || (!isNativeMobile() && typeof window !== 'undefined' ? window.location.origin : ''),
       authToken: desktopInitial ? null : ls.authToken,
+      mediaTicket: null,
+      mediaTicketExpiresAt: null,
     });
   },
 
@@ -167,9 +177,14 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
       hydrated: true,
       serverBaseUrl,
       authToken,
+      mediaTicket: null,
+      mediaTicketExpiresAt: null,
       authError: false,
       pcStatus: 'unknown',
     });
+    if (authToken) {
+      void get().refreshMediaTicket();
+    }
   },
 
   clearConnection: async () => {
@@ -178,10 +193,72 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
       hydrated: true,
       serverBaseUrl: '',
       authToken: null,
+      mediaTicket: null,
+      mediaTicketExpiresAt: null,
       authError: false,
       pcStatus: 'unknown',
       lastOnlineAt: null,
     });
+  },
+
+  refreshMediaTicket: async () => {
+    const { serverBaseUrl, authToken } = get();
+    if (!authToken) {
+      if (get().mediaTicket !== null) {
+        set({ mediaTicket: null, mediaTicketExpiresAt: null });
+      }
+      return null;
+    }
+    if (inflightMediaTicket) {
+      return inflightMediaTicket;
+    }
+    const task = (async () => {
+      const target = serverBaseUrl
+        ? `${serverBaseUrl}/api/v1/auth/media-ticket`
+        : '/api/v1/auth/media-ticket';
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+            'X-Crate-Client': '1',
+            'Content-Type': 'application/json',
+          },
+          signal: ctrl.signal,
+          cache: 'no-store',
+        });
+        if (res.status === 401) {
+          set({ authError: true, mediaTicket: null, mediaTicketExpiresAt: null });
+          return null;
+        }
+        if (!res.ok) {
+          return get().mediaTicket;
+        }
+        const data = (await res.json().catch(() => null)) as {
+          ticket?: string;
+          expires_in_secs?: number;
+        } | null;
+        const ticket = typeof data?.ticket === 'string' && data.ticket.trim() ? data.ticket.trim() : null;
+        if (!ticket) return get().mediaTicket;
+        const ttlMs = Math.max(60, Number(data?.expires_in_secs) || 900) * 1000;
+        // Ignore stale response if authToken changed mid-flight
+        if (get().authToken !== authToken) return null;
+        set({
+          mediaTicket: ticket,
+          mediaTicketExpiresAt: Date.now() + ttlMs,
+        });
+        return ticket;
+      } catch {
+        return get().mediaTicket;
+      } finally {
+        window.clearTimeout(timer);
+        inflightMediaTicket = null;
+      }
+    })();
+    inflightMediaTicket = task;
+    return task;
   },
 
   setAuthError: (authError) => set({ authError }),
@@ -194,7 +271,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
     })),
 
   checkHealth: async () => {
-    const { serverBaseUrl } = get();
+    const { serverBaseUrl, authToken, mediaTicket, mediaTicketExpiresAt } = get();
     if (isNativeMobile() && !serverBaseUrl) {
       set({ pcStatus: 'offline' });
       return false;
@@ -214,6 +291,12 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
       }
       const data = (await res.json().catch(() => null)) as { ok?: boolean; version?: string } | null;
       if (data?.ok) {
+        if (
+          authToken &&
+          (!mediaTicket || !mediaTicketExpiresAt || mediaTicketExpiresAt - Date.now() < 5 * 60 * 1000)
+        ) {
+          await get().refreshMediaTicket();
+        }
         set({
           pcStatus: 'online',
           lastOnlineAt: Date.now(),
@@ -250,7 +333,7 @@ export function mediaUrl(path: string | null | undefined): string | null {
   ) {
     return path;
   }
-  const { serverBaseUrl, authToken } = useConnectionStore.getState();
+  const { serverBaseUrl, authToken, mediaTicket } = useConnectionStore.getState();
   let normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const albumMatch = normalizedPath.match(/^\/api\/v1\/artwork\/album\/(\d+)(?:[?#]|$)/);
   if (albumMatch && !/[?&]v=/.test(normalizedPath)) {
@@ -263,12 +346,16 @@ export function mediaUrl(path: string | null | undefined): string | null {
   }
   const full = serverBaseUrl ? `${serverBaseUrl}${normalizedPath}` : normalizedPath;
   if (!authToken) return full;
+  if (!mediaTicket) {
+    void useConnectionStore.getState().refreshMediaTicket();
+    return full;
+  }
   const sep = full.includes('?') ? '&' : '?';
-  return `${full}${sep}token=${encodeURIComponent(authToken)}`;
+  return `${full}${sep}ticket=${encodeURIComponent(mediaTicket)}`;
 }
 
 export function wsUrl(): string | null {
-  const { serverBaseUrl, authToken } = useConnectionStore.getState();
+  const { serverBaseUrl } = useConnectionStore.getState();
   if (isNativeMobile() && !serverBaseUrl) return null;
 
   let base: string;
@@ -287,10 +374,14 @@ export function wsUrl(): string | null {
 
   const params = new URLSearchParams();
   params.set('device', isNativeMobile() ? 'mobile' : 'desktop');
-  if (authToken) {
-    params.set('token', authToken);
-  }
   return `${base}?${params.toString()}`;
+}
+
+export function wsProtocols(): string[] | undefined {
+  const { authToken } = useConnectionStore.getState();
+  const trimmed = authToken?.trim();
+  if (!trimmed) return undefined;
+  return ['crate-auth', trimmed];
 }
 
 export function getAuthHeaders(): Record<string, string> {

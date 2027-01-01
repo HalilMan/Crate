@@ -3,7 +3,12 @@ import { create } from 'zustand';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { clearStreamSearchCache } from '../lib/useStreamingCatalogSearch';
-import { isNativeMobile, useConnectionStore, wsUrl } from '../state/connection';
+import {
+  isNativeMobile,
+  useConnectionStore,
+  wsProtocols,
+  wsUrl,
+} from '../state/connection';
 import { useDownloadsUiStore } from '../state/downloadsUi';
 import { useRemotePlayerStore } from '../state/remotePlayer';
 import { useUiPrefsStore } from '../state/uiPrefs';
@@ -63,6 +68,23 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
   const authError = useConnectionStore((s) => s.authError);
 
   useEffect(() => {
+    if (!enabled || !authToken || authError) return;
+    const ensureTicket = () => {
+      void useConnectionStore.getState().refreshMediaTicket();
+    };
+    const st = useConnectionStore.getState();
+    if (
+      !st.mediaTicket ||
+      !st.mediaTicketExpiresAt ||
+      st.mediaTicketExpiresAt - Date.now() < 5 * 60 * 1000
+    ) {
+      ensureTicket();
+    }
+    const timer = window.setInterval(ensureTicket, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [enabled, serverBaseUrl, authToken, authError]);
+
+  useEffect(() => {
     const { setConnected, setScanning, setLastEvent } = useRealtimeStore.getState();
     const isDesignSystemRoute =
       typeof window !== 'undefined' && window.location.hash.startsWith('#design-system');
@@ -79,7 +101,8 @@ export function useBackendWebSocket(opts?: { enabled?: boolean }) {
 
     const connect = () => {
       if (!alive || useConnectionStore.getState().authError) return;
-      const ws = new WebSocket(url);
+      const protocols = wsProtocols();
+      const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
       currentWs = ws;
 
       ws.onopen = () => {
