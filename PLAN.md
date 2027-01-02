@@ -2,7 +2,7 @@
 
 > Repository: `C:\Users\roblo\Documents\PROJEKT CODE\Crate` (`https://github.com/HalilMan/crate`)
 > Design System Spec: `DESIGN_SYSTEM.md` (**Platter 1 Dynamic / P1D**)
-> Shipped Baseline: **`v2.5.2`** (`v2.5.3` Release CI & Row Presets ready on branch `fix/v2.5.3-row-presets-and-release-ci`)
+> Shipped Baseline: **`v2.5.3`** (`v2.5.4` Architecture, Locks & Multi-Disc Filenames ready on branch `fix/v2.5.4-multidisc-and-release`)
 
 ---
 
@@ -135,10 +135,12 @@
 
 ---
 
-## Milestone `v2.5.4` - Phase 2 Architecture & Polish (Next)
-- [ ] **`parking_lot` Lock Migration:** Replace standard `std::sync::Mutex`/`RwLock` hotspots across backend state and DB/cache guards with `parking_lot` for poison-free, lower-overhead locking.
-- [ ] **Backend & Frontend Monolith Splits:** Split oversized modules (`orchestrator.rs`, `routes/library.rs`, `routes/stats.rs`, `SettingsModal.tsx`, `ShelfPage.tsx`, `DigPage.tsx`, `MobileDetailViews.tsx`) into focused, maintainable submodules.
-- [ ] **Material Symbols Icon Strategy Review:** Evaluate bundling/subsetting and icon styling refinements across Desktop and Mobile.
+## Milestone `v2.5.4` - Phase 2 Architecture, Poison-Free Locks & Multi-Disc Filenames ✅ READY
+- [x] **`parking_lot` Lock Migration:** Replaced all `std::sync::Mutex` and `RwLock` usages across the entire Rust backend (`0` `std::sync` locks remaining) with non-poisoning, lower-overhead `parking_lot` locks.
+- [x] **Backend & Frontend Monolith Decomposition:** Split oversized modules across Rust (`catalog`, `soulseek`, `library`, `stats`, `media_cache`, `audit`/`settings`) and React (`SettingsModal`, `ShelfPage`, `MiniPlayerBar`, `MobileDetailViews`) into focused submodules.
+- [x] **Multi-Disc `1-01` Filename Prefixing:** Automatically formats multi-disc releases as `1-01 - Title.flac`, `2-01 - Title.flac`, `3-01 - Title.flac` inside a single album folder while preserving single-disc `01 - Title.flac` naming, respecting custom `{disc}` templates, and resolving `disc_total` accurately from catalog cache and album metadata.
+- [x] **Version Bump & Docs Sync:** Bumped version to `2.5.4` (`versionCode 20109`) across `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `android/app/build.gradle`, `scripts/showcase-mock.mjs`, `README.md`, and `src/data/changelog.ts`.
+- [ ] **Material Symbols Icon Strategy (Parked):** Intentionally parked while icon bundling and styling options remain undecided; `v2.6.0` and `Noctis.Plugins.Crate v1.1` are up next.
 
 ---
 

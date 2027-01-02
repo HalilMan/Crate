@@ -426,14 +426,26 @@ pub fn render_filename_stem(
     title: &str,
     track_number: Option<u32>,
     disc_number: Option<u32>,
+    disc_total: Option<u32>,
 ) -> String {
     let tpl = if template.trim().is_empty() {
         "{track} - {title}"
     } else {
         template.trim()
     };
-    let track_str = track_number.map(|n| format!("{:02}", n)).unwrap_or_default();
-    let disc_str = disc_number.map(|n| format!("{}", n)).unwrap_or_default();
+    let is_multi_disc = disc_total.unwrap_or(0) > 1 || disc_number.unwrap_or(0) > 1;
+    let template_has_disc = tpl.contains("{disc");
+    let effective_disc = disc_number.filter(|&d| d > 0).unwrap_or(1);
+
+    let track_str = match track_number.filter(|&n| n > 0) {
+        Some(n) if is_multi_disc && !template_has_disc => format!("{}-{:02}", effective_disc, n),
+        Some(n) => format!("{:02}", n),
+        None => String::new(),
+    };
+    let disc_str = disc_number
+        .filter(|&d| d > 0)
+        .map(|n| format!("{}", n))
+        .unwrap_or_default();
 
     let mut rendered = tpl
         .replace("{track}", &track_str)
@@ -507,21 +519,25 @@ pub async fn resolve_catalog_album_import_hints(
         if let Some(ref cid) = cat_album_id {
             let trimmed = cid.trim();
             if !trimmed.is_empty() {
-                let pattern = format!("album:%:{}", trimmed);
+                let lower = trimmed.to_ascii_lowercase();
+                let detail_pattern = format!("album_detail:%:{}", lower);
+                let legacy_pattern = format!("album:%:{}", trimmed);
                 let payload_opt: Option<String> = conn
                     .query_row(
                         "SELECT payload_json FROM catalog_cache
-                         WHERE cache_key = ?1 OR cache_key LIKE ?2
+                         WHERE cache_key = ?1 OR cache_key LIKE ?2 OR cache_key LIKE ?3
                          ORDER BY expires_at DESC
                          LIMIT 1",
-                        params![trimmed, pattern],
+                        params![trimmed, detail_pattern, legacy_pattern],
                         |r| r.get(0),
                     )
                     .ok();
                 if let Some(payload) = payload_opt {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&payload) {
-                        if let Some(art) = val
-                            .get("artist_name")
+                        let album_obj = val.get("album");
+                        if let Some(art) = album_obj
+                            .and_then(|a| a.get("artist_name"))
+                            .or_else(|| val.get("artist_name"))
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
@@ -548,8 +564,9 @@ pub async fn resolve_catalog_album_import_hints(
                                 hints.disc_total = Some(max_disc);
                             }
                         }
-                        if let Some(rd) = val
-                            .get("release_date")
+                        if let Some(rd) = album_obj
+                            .and_then(|a| a.get("release_date"))
+                            .or_else(|| val.get("release_date"))
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                         {
@@ -563,12 +580,26 @@ pub async fn resolve_catalog_album_import_hints(
                         }
                     }
                 }
+                if hints.disc_total.is_none() {
+                    if let Ok(Some(max_job_disc)) = conn.query_row(
+                        "SELECT MAX(target_disc_number) FROM download_jobs WHERE catalog_album_id = ?1",
+                        params![trimmed],
+                        |r| r.get::<_, Option<i64>>(0),
+                    ) {
+                        if let Ok(dt) = u32::try_from(max_job_disc) {
+                            if dt > 0 {
+                                hints.disc_total = Some(dt);
+                            }
+                        }
+                    }
+                }
             }
         }
 
         if let Some(tid) = replace_id {
-            if let Ok((aa, exp, yr)) = conn.query_row(
-                "SELECT COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name),
+            if let Ok((alb_id, aa, exp, yr)) = conn.query_row(
+                "SELECT al.id,
+                        COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name),
                         al.expected_tracks, al.release_year
                  FROM local_tracks t
                  JOIN local_albums al ON al.id = t.album_id
@@ -577,9 +608,10 @@ pub async fn resolve_catalog_album_import_hints(
                 params![tid],
                 |r| {
                     Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
                         r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
                     ))
                 },
             ) {
@@ -594,16 +626,29 @@ pub async fn resolve_catalog_album_import_hints(
                         .and_then(|n| u32::try_from(n).ok())
                         .filter(|y| (1000..=9999).contains(y));
                 }
+                if hints.disc_total.is_none() {
+                    if let Ok(Some(max_disc)) = conn.query_row(
+                        "SELECT MAX(disc_number) FROM local_tracks WHERE album_id = ?1",
+                        params![alb_id],
+                        |r| r.get::<_, Option<i64>>(0),
+                    ) {
+                        hints.disc_total = u32::try_from(max_disc).ok().filter(|&n| n > 0);
+                    }
+                }
             }
         }
 
-        if (hints.album_artist.is_none() || hints.release_year.is_none() || hints.track_total.is_none())
+        if (hints.album_artist.is_none()
+            || hints.release_year.is_none()
+            || hints.track_total.is_none()
+            || hints.disc_total.is_none())
             && !target_album.trim().is_empty()
         {
             let target_alb_key = canonical_folder_key(&target_album);
             let target_art_key = canonical_folder_key(&primary_artist);
             if let Ok(mut stmt) = conn.prepare(
-                "SELECT al.title,
+                "SELECT al.id,
+                        al.title,
                         COALESCE(NULLIF(TRIM(al.album_artist), ''), ar.display_name),
                         al.expected_tracks,
                         al.release_year
@@ -612,13 +657,14 @@ pub async fn resolve_catalog_album_import_hints(
             ) {
                 if let Ok(rows) = stmt.query_map([], |r| {
                     Ok((
-                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
-                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, String>(2)?,
                         r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
                     ))
                 }) {
-                    for (alb_title, alb_artist, exp, yr) in rows.flatten() {
+                    for (alb_id, alb_title, alb_artist, exp, yr) in rows.flatten() {
                         if canonical_folder_key(&alb_title) == target_alb_key
                             && canonical_folder_key(&alb_artist) == target_art_key
                         {
@@ -633,6 +679,16 @@ pub async fn resolve_catalog_album_import_hints(
                                 hints.release_year = yr
                                     .and_then(|n| u32::try_from(n).ok())
                                     .filter(|y| (1000..=9999).contains(y));
+                            }
+                            if hints.disc_total.is_none() {
+                                if let Ok(Some(max_disc)) = conn.query_row(
+                                    "SELECT MAX(disc_number) FROM local_tracks WHERE album_id = ?1",
+                                    params![alb_id],
+                                    |r| r.get::<_, Option<i64>>(0),
+                                ) {
+                                    hints.disc_total =
+                                        u32::try_from(max_disc).ok().filter(|&n| n > 0);
+                                }
                             }
                             break;
                         }
@@ -1013,98 +1069,96 @@ pub async fn tag_and_import_file_with_trash_dir(
     let isrc_c = meta.isrc.clone();
     let tier = report.recommended_quality_tier().to_string();
 
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut tagged = crate::forensics::integrity::run_parser_guarded(
-            "lofty-import-tag",
-            &staging_clone,
-            || {
-                let probe = Probe::open(&staging_clone).map_err(anyhow::Error::from)?;
-                probe.read().map_err(anyhow::Error::from)
-            },
-        )?;
-        let existing_tag_types: Vec<_> = tagged.tags().iter().map(|t| t.tag_type()).collect();
-        for tt in existing_tag_types {
-            if let Some(extra_tag) = tagged.tag_mut(tt) {
-                strip_spammy_tags(extra_tag);
-            }
-        }
-        let tag_type = tagged.primary_tag_type();
-        if tagged.primary_tag().is_none() {
-            tagged.insert_tag(Tag::new(tag_type));
-        }
-        if let Some(tag) = tagged.primary_tag_mut() {
-            strip_spammy_tags(tag);
-            tag.set_title(title_c);
-            tag.set_artist(track_artist_c);
-            tag.insert_text(ItemKey::AlbumArtist, album_artist_c);
-            tag.set_album(album_c);
-
-            if let Some(tn) = track_no
-                .filter(|&n| n > 0)
-                .or_else(|| tag.track().filter(|&n| n > 0))
-            {
-                tag.set_track(tn);
-            }
-            if let Some(tt) = track_total
-                .filter(|&n| n > 0)
-                .or_else(|| tag.track_total().filter(|&n| n > 0))
-            {
-                tag.set_track_total(tt);
-            }
-            if let Some(dn) = disc_no
-                .filter(|&n| n > 0)
-                .or_else(|| tag.disk().filter(|&n| n > 0))
-            {
-                tag.set_disk(dn);
-            }
-            if let Some(dt) = disc_total
-                .filter(|&n| n > 0)
-                .or_else(|| tag.disk_total().filter(|&n| n > 0))
-            {
-                tag.set_disk_total(dt);
-            }
-            if let Some(yr) = release_year
-                .filter(|y| (1000..=9999).contains(y))
-                .or_else(|| tag.year().filter(|y| (1000..=9999).contains(y)))
-            {
-                tag.set_year(yr);
-            }
-            if let Some(code) = isrc_c {
-                tag.insert_text(ItemKey::Isrc, code);
-            }
-            tag.insert_text(
-                ItemKey::Unknown("MUSICMANAGER_QUALITY".to_string()),
-                tier,
-            );
-            if let Some((bytes, mime)) = cover_data {
-                tag.remove_picture_type(PictureType::CoverFront);
-                let pic = Picture::new_unchecked(
-                    PictureType::CoverFront,
-                    Some(mime),
-                    None,
-                    bytes,
-                );
-                tag.push_picture(pic);
-            } else {
-                // Keep single-CoverFront protection intact even when retaining embedded art
-                let front_pics: Vec<Picture> = tag
-                    .pictures()
-                    .iter()
-                    .filter(|p| p.pic_type() == PictureType::CoverFront)
-                    .cloned()
-                    .collect();
-                if front_pics.len() > 1 {
-                    tag.remove_picture_type(PictureType::CoverFront);
-                    if let Some(first) = front_pics.into_iter().next() {
-                        tag.push_picture(first);
-                    }
+    let (effective_track_no, effective_disc_no, effective_disc_total) =
+        tokio::task::spawn_blocking(move || -> Result<(Option<u32>, Option<u32>, Option<u32>)> {
+            let mut tagged = crate::forensics::integrity::run_parser_guarded(
+                "lofty-import-tag",
+                &staging_clone,
+                || {
+                    let probe = Probe::open(&staging_clone).map_err(anyhow::Error::from)?;
+                    probe.read().map_err(anyhow::Error::from)
+                },
+            )?;
+            let existing_tag_types: Vec<_> = tagged.tags().iter().map(|t| t.tag_type()).collect();
+            for tt in existing_tag_types {
+                if let Some(extra_tag) = tagged.tag_mut(tt) {
+                    strip_spammy_tags(extra_tag);
                 }
             }
-            tag.save_to_path(&staging_clone, WriteOptions::default())?;
-        }
-        Ok(())
-    })
-    .await??;
+            let tag_type = tagged.primary_tag_type();
+            if tagged.primary_tag().is_none() {
+                tagged.insert_tag(Tag::new(tag_type));
+            }
+            let mut eff_tn = track_no.filter(|&n| n > 0);
+            let mut eff_dn = disc_no.filter(|&n| n > 0);
+            let mut eff_dt = disc_total.filter(|&n| n > 0);
+            if let Some(tag) = tagged.primary_tag_mut() {
+                strip_spammy_tags(tag);
+                tag.set_title(title_c);
+                tag.set_artist(track_artist_c);
+                tag.insert_text(ItemKey::AlbumArtist, album_artist_c);
+                tag.set_album(album_c);
+
+                if let Some(tn) = eff_tn.or_else(|| tag.track().filter(|&n| n > 0)) {
+                    tag.set_track(tn);
+                    eff_tn = Some(tn);
+                }
+                if let Some(tt) = track_total
+                    .filter(|&n| n > 0)
+                    .or_else(|| tag.track_total().filter(|&n| n > 0))
+                {
+                    tag.set_track_total(tt);
+                }
+                if let Some(dn) = eff_dn.or_else(|| tag.disk().filter(|&n| n > 0)) {
+                    tag.set_disk(dn);
+                    eff_dn = Some(dn);
+                }
+                if let Some(dt) = eff_dt.or_else(|| tag.disk_total().filter(|&n| n > 0)) {
+                    tag.set_disk_total(dt);
+                    eff_dt = Some(dt);
+                }
+                if let Some(yr) = release_year
+                    .filter(|y| (1000..=9999).contains(y))
+                    .or_else(|| tag.year().filter(|y| (1000..=9999).contains(y)))
+                {
+                    tag.set_year(yr);
+                }
+                if let Some(code) = isrc_c {
+                    tag.insert_text(ItemKey::Isrc, code);
+                }
+                tag.insert_text(
+                    ItemKey::Unknown("MUSICMANAGER_QUALITY".to_string()),
+                    tier,
+                );
+                if let Some((bytes, mime)) = cover_data {
+                    tag.remove_picture_type(PictureType::CoverFront);
+                    let pic = Picture::new_unchecked(
+                        PictureType::CoverFront,
+                        Some(mime),
+                        None,
+                        bytes,
+                    );
+                    tag.push_picture(pic);
+                } else {
+                    // Keep single-CoverFront protection intact even when retaining embedded art
+                    let front_pics: Vec<Picture> = tag
+                        .pictures()
+                        .iter()
+                        .filter(|p| p.pic_type() == PictureType::CoverFront)
+                        .cloned()
+                        .collect();
+                    if front_pics.len() > 1 {
+                        tag.remove_picture_type(PictureType::CoverFront);
+                        if let Some(first) = front_pics.into_iter().next() {
+                            tag.push_picture(first);
+                        }
+                    }
+                }
+                tag.save_to_path(&staging_clone, WriteOptions::default())?;
+            }
+            Ok((eff_tn, eff_dn, eff_dt))
+        })
+        .await??;
 
     // 2. Build clean Noctis-compatible path anchored on canonical ALBUMARTIST + locked sibling album folder
     let _suppress = crate::library::watcher::begin_library_op_suppression();
@@ -1116,8 +1170,9 @@ pub async fn tag_and_import_file_with_trash_dir(
     let album_stem_move = resolved.album_tag.clone();
     let title_move = meta.title.clone();
     let tpl_move = cfg.filename_template.clone();
-    let tn_move = meta.track_number;
-    let dn_move = meta.disc_number;
+    let tn_move = effective_track_no;
+    let dn_move = effective_disc_no;
+    let dt_move = effective_disc_total;
     let ext_move = ext.clone();
 
     let dest_file = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
@@ -1131,6 +1186,7 @@ pub async fn tag_and_import_file_with_trash_dir(
             &title_move,
             tn_move,
             dn_move,
+            dt_move,
         );
 
         std::fs::create_dir_all(&lib_root_move).context("ensure library root exists")?;
@@ -1539,21 +1595,290 @@ mod tests {
     #[test]
     fn render_filename_stem_supports_templates_and_missing_track_num() {
         assert_eq!(
-            render_filename_stem("{track} - {title}", "Artist", "Album", "Song", Some(4), Some(1)),
+            render_filename_stem("{track} - {title}", "Artist", "Album", "Song", Some(4), Some(1), Some(1)),
             "04 - Song"
         );
         assert_eq!(
-            render_filename_stem("{track} - {title}", "Artist", "Album", "Song", None, None),
+            render_filename_stem("{track} - {title}", "Artist", "Album", "Song", None, None, None),
             "Song"
         );
         assert_eq!(
-            render_filename_stem("{artist} - {title}", "Pz'", "Album", "First Date", Some(2), None),
+            render_filename_stem("{artist} - {title}", "Pz'", "Album", "First Date", Some(2), None, None),
             "Pz' - First Date"
         );
         assert_eq!(
-            render_filename_stem("{title}", "Artist", "Album", "Solo: Cut?", Some(2), None),
+            render_filename_stem("{title}", "Artist", "Album", "Solo: Cut?", Some(2), None, None),
             "Solo Cut"
         );
+    }
+
+    #[tokio::test]
+    async fn single_disc_import_uses_standard_track_prefix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let report = mk_pass_wav_report();
+        let cfg = AppConfig {
+            library_path: root.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+
+        let single_src = staging.join("single.wav");
+        write_minimal_wav(&single_src);
+        let single_dest = tag_and_import_file_with_trash_dir(
+            &cfg,
+            &db,
+            &single_src,
+            ImportMetadata {
+                artist: "PinkPantheress".to_string(),
+                album_artist: Some("PinkPantheress".to_string()),
+                album: "Heaven knows".to_string(),
+                title: "Title".to_string(),
+                track_number: Some(1),
+                track_total: Some(13),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                release_year: Some(2023),
+                isrc: None,
+                cover_url: None,
+                replace_local_track_id: None,
+            },
+            &report,
+            &trash,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            single_dest.file_name().and_then(|n| n.to_str()),
+            Some("01 - Title.wav")
+        );
+    }
+
+    #[tokio::test]
+    async fn multidisc_import_prefixes_disc_and_track_in_single_album_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let report = mk_pass_wav_report();
+        let cfg = AppConfig {
+            library_path: root.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+
+        let expected_album_dir = root.join("PinkPantheress").join("Fancy Some More");
+        for disc in 1u32..=3 {
+            let src = staging.join(format!("disc_{}.wav", disc));
+            write_minimal_wav(&src);
+            let dest = tag_and_import_file_with_trash_dir(
+                &cfg,
+                &db,
+                &src,
+                ImportMetadata {
+                    artist: "PinkPantheress".to_string(),
+                    album_artist: Some("PinkPantheress".to_string()),
+                    album: "Fancy Some More".to_string(),
+                    title: "Title".to_string(),
+                    track_number: Some(1),
+                    track_total: Some(9),
+                    disc_number: Some(disc),
+                    disc_total: Some(3),
+                    release_year: Some(2025),
+                    isrc: None,
+                    cover_url: None,
+                    replace_local_track_id: None,
+                },
+                &report,
+                &trash,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                dest.parent(),
+                Some(expected_album_dir.as_path()),
+                "All discs must stay inside a single album folder without Disc subfolders"
+            );
+            assert_eq!(
+                dest.file_name().and_then(|n| n.to_str()),
+                Some(format!("{}-01 - Title.wav", disc)).as_deref()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn multidisc_fallback_prefixes_when_disc_number_gt_one_without_disc_total() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let report = mk_pass_wav_report();
+        let cfg = AppConfig {
+            library_path: root.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+
+        let fallback_src = staging.join("fallback_d2.wav");
+        write_minimal_wav(&fallback_src);
+        let fallback_dest = tag_and_import_file_with_trash_dir(
+            &cfg,
+            &db,
+            &fallback_src,
+            ImportMetadata {
+                artist: "Artist".to_string(),
+                album_artist: Some("Artist".to_string()),
+                album: "Fallback Anthology".to_string(),
+                title: "Title".to_string(),
+                track_number: Some(1),
+                track_total: None,
+                disc_number: Some(2),
+                disc_total: None,
+                release_year: None,
+                isrc: None,
+                cover_url: None,
+                replace_local_track_id: None,
+            },
+            &report,
+            &trash,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fallback_dest.file_name().and_then(|n| n.to_str()),
+            Some("2-01 - Title.wav")
+        );
+    }
+
+    #[tokio::test]
+    async fn multidisc_custom_template_with_disc_token_avoids_double_prefix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("music");
+        let app_data = tmp.path().join("appdata");
+        let staging = crate::config::staging_dir_in(&app_data);
+        let trash = crate::config::trash_dir_in(&app_data);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let report = mk_pass_wav_report();
+        let cfg = AppConfig {
+            library_path: root.to_string_lossy().to_string(),
+            filename_template: "{disc}-{track} - {title}".to_string(),
+            ..Default::default()
+        };
+
+        let custom_src = staging.join("custom_tpl.wav");
+        write_minimal_wav(&custom_src);
+        let custom_dest = tag_and_import_file_with_trash_dir(
+            &cfg,
+            &db,
+            &custom_src,
+            ImportMetadata {
+                artist: "Artist".to_string(),
+                album_artist: Some("Artist".to_string()),
+                album: "Custom Template Album".to_string(),
+                title: "Title".to_string(),
+                track_number: Some(1),
+                track_total: Some(10),
+                disc_number: Some(2),
+                disc_total: Some(3),
+                release_year: None,
+                isrc: None,
+                cover_url: None,
+                replace_local_track_id: None,
+            },
+            &report,
+            &trash,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            custom_dest.file_name().and_then(|n| n.to_str()),
+            Some("2-01 - Title.wav")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_catalog_album_import_hints_reads_disc_total_from_album_detail_cache() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        let payload = serde_json::json!({
+            "album": {
+                "provider": "deezer",
+                "id": "999888",
+                "title": "Fancy Some More?",
+                "artist_id": "123",
+                "artist_name": "PinkPantheress",
+                "release_date": "2025-10-10"
+            },
+            "tracks": [
+                { "track_number": 1, "disc_number": 1, "title": "Illegal" },
+                { "track_number": 1, "disc_number": 2, "title": "Illegal (Remix)" },
+                { "track_number": 1, "disc_number": 3, "title": "Illegal (Instrumental)" }
+            ]
+        })
+        .to_string();
+
+        db.run(move |conn| {
+            conn.execute(
+                "INSERT INTO catalog_cache (cache_key, provider, payload_json, expires_at)
+                 VALUES ('album_detail:deezer:999888', 'deezer', ?1, ?2)",
+                params![payload, now + 3600],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let job = DownloadJob {
+            id: "job-1".to_string(),
+            target_artist: "PinkPantheress".to_string(),
+            target_album: "Fancy Some More?".to_string(),
+            target_track: "Illegal".to_string(),
+            target_track_number: Some(1),
+            target_disc_number: Some(1),
+            target_duration_ms: None,
+            target_isrc: None,
+            catalog_album_id: Some("999888".to_string()),
+            catalog_track_id: None,
+            cover_url: None,
+            replace_local_track_id: None,
+            status: "queued".to_string(),
+            chosen_peer: None,
+            chosen_remote_path: None,
+            staging_path: None,
+            imported_path: None,
+            forensics_json: None,
+            quality_ceiling_json: None,
+            candidates_json: None,
+            explicit_pick: false,
+            error_msg: None,
+            progress: 0.0,
+            speed_bps: 0,
+            attempts: 0,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let hints = resolve_catalog_album_import_hints(&db, &job).await;
+        assert_eq!(hints.album_artist.as_deref(), Some("PinkPantheress"));
+        assert_eq!(hints.disc_total, Some(3));
+        assert_eq!(hints.release_year, Some(2025));
     }
 
     #[test]

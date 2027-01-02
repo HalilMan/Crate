@@ -21,6 +21,54 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: '2.5.4',
+    date: 'January 2027',
+    headline: 'Multi-Disc 1-01 Filenames, Poison-Free Locks & Full Architecture Split',
+    summary:
+      'Fixes colliding track prefixes on multi-disc albums with automatic 1-01, 2-01, 3-01 naming inside a single album folder, migrates every Rust backend lock to non-poisoning parking_lot primitives, and decomposes the largest Rust and React monoliths into focused submodules.',
+    highlights: [
+      {
+        icon: 'album',
+        tone: 'accent',
+        title: 'Multi-Disc 1-01 Filename Prefixing',
+        description:
+          'Multi-disc releases automatically write 1-01, 2-01, and 3-01 track prefixes inside one album folder while keeping single-disc 01 naming and custom {disc} templates untouched.',
+      },
+      {
+        icon: 'lock_open',
+        tone: 'ok',
+        title: 'Poison-Free parking_lot Locks',
+        description:
+          'Migrated every backend Mutex and RwLock to parking_lot with 0 std::sync locks remaining, eliminating lock poisoning panics and cutting contention overhead.',
+      },
+      {
+        icon: 'account_tree',
+        tone: 'hires',
+        title: 'Rust & Frontend Architecture Split',
+        description:
+          'Decomposed catalog, soulseek, library, stats, media_cache, audit/settings, SettingsModal, ShelfPage, MiniPlayerBar, and MobileDetailViews into focused modules.',
+      },
+    ],
+    sections: [
+      {
+        category: 'Fixes',
+        items: [
+          'Automatically prefix multi-disc filenames as {disc}-{track:02} (for example 1-01 - Title.flac, 2-01 - Title.flac) inside a single album folder whenever disc_total > 1 or disc_number > 1',
+          'Keep single-disc releases on the exact 01 - Title.flac format and respect custom filename templates that already include {disc} without double-prefixing',
+          'Fixed catalog album cache lookup in resolve_catalog_album_import_hints so disc_total, album artist, and release year hydrate reliably from album_detail cache entries, sibling download jobs, and existing local album tracks',
+        ],
+      },
+      {
+        category: 'Speed & Engine',
+        items: [
+          'Completed full backend migration from std::sync::Mutex and RwLock to non-poisoning parking_lot locks (0 std::sync locks remaining across src-tauri/)',
+          'Decomposed oversized Rust modules across catalog, soulseek, library, stats, media_cache, and audit/settings into smaller cohesive submodules',
+          'Decomposed oversized React views across SettingsModal, ShelfPage, MiniPlayerBar, and MobileDetailViews for faster navigation and cleaner maintenance',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.5.3',
     date: 'January 2027',
     headline: 'Canonical Row Presets App-Wide, Search Clear Fix & Release CI Guardrails',
