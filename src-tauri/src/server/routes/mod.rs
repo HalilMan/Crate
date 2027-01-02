@@ -6,6 +6,7 @@ pub mod library;
 pub mod media;
 pub mod missing;
 pub mod player;
+pub mod settings;
 pub mod stats;
 pub mod system;
 pub mod telemetry;

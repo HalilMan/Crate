@@ -5,7 +5,7 @@ use crate::db::LocalTrack;
 use crate::forensics::{ForensicsReport, VerdictKind};
 use crate::missing::diff::normalize_title;
 use crate::server::is_direct_local_request;
-use crate::server::routes::audit::OptionalPeerAddr;
+use crate::server::routes::settings::OptionalPeerAddr;
 use crate::server::routes::telemetry::note_new_play_and_maybe_refresh;
 use crate::server::state::{ApiError, AppState};
 use axum::extract::{Query, State};

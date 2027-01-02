@@ -6,7 +6,7 @@ use crate::config::{app_data_dir, config_path, db_path, save_config, save_config
 use crate::db::Database;
 use crate::library::scanner::AUDIO_EXTS;
 use crate::server::is_direct_local_request;
-use crate::server::routes::audit::OptionalPeerAddr;
+use crate::server::routes::settings::OptionalPeerAddr;
 use crate::server::routes::downloads::build_share_health;
 use crate::server::state::{ApiError, AppState};
 use axum::body::Bytes;

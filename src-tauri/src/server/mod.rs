@@ -667,12 +667,12 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
         // Health, Auth Tickets & Remote Pairing
-        .route("/api/v1/health", get(routes::audit::get_health))
+        .route("/api/v1/health", get(routes::settings::get_health))
         .route("/api/v1/auth/media-ticket", post(mint_media_ticket))
-        .route("/api/v1/remote/pairing", get(routes::audit::get_remote_pairing))
+        .route("/api/v1/remote/pairing", get(routes::settings::get_remote_pairing))
         .route(
             "/api/v1/remote/regenerate-token",
-            post(routes::audit::regenerate_remote_token),
+            post(routes::settings::regenerate_remote_token),
         )
         // Library
         .route("/api/v1/library/stats", get(routes::library::get_stats))
@@ -908,11 +908,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/audit/integrity-sweep/cancel",
             post(routes::audit::cancel_integrity_sweep),
         )
-        .route("/api/v1/settings", get(routes::audit::get_settings))
-        .route("/api/v1/settings", patch(routes::audit::update_settings))
-        .route("/api/v1/system/pick-folder", post(routes::audit::pick_library_folder))
+        .route("/api/v1/settings", get(routes::settings::get_settings))
+        .route("/api/v1/settings", patch(routes::settings::update_settings))
+        .route("/api/v1/system/pick-folder", post(routes::settings::pick_library_folder))
         .route("/api/v1/system/open-url", post(routes::system::open_external_url))
-        .route("/api/v1/system/cleanup-staging", post(routes::audit::cleanup_staging))
+        .route("/api/v1/system/cleanup-staging", post(routes::settings::cleanup_staging))
         .route(
             "/api/v1/system/trash-stats",
             get(routes::system::get_trash_stats),
@@ -951,11 +951,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/integrations/byok/{provider}/test",
             post(routes::system::test_byok_provider),
         )
-        .route("/api/v1/ui/zoom", post(routes::audit::set_ui_zoom))
-        .route("/api/v1/ui/window/state", get(routes::audit::get_window_state))
-        .route("/api/v1/ui/window/action", post(routes::audit::window_action))
-        .route("/api/v1/updater/check", get(routes::audit::check_desktop_update))
-        .route("/api/v1/updater/install", post(routes::audit::install_desktop_update))
+        .route("/api/v1/ui/zoom", post(routes::settings::set_ui_zoom))
+        .route("/api/v1/ui/window/state", get(routes::settings::get_window_state))
+        .route("/api/v1/ui/window/action", post(routes::settings::window_action))
+        .route("/api/v1/updater/check", get(routes::settings::check_desktop_update))
+        .route("/api/v1/updater/install", post(routes::settings::install_desktop_update))
         .fallback(static_handler)
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .layer(cors)
