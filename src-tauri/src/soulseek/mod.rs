@@ -1,5 +1,10 @@
+pub mod album_pack;
 pub mod client;
+pub mod concurrency;
 pub mod daemon;
 pub mod orchestrator;
 pub mod query;
 pub mod ranker;
+pub mod swap_matrix;
+pub mod timeouts;
+pub mod transfer;

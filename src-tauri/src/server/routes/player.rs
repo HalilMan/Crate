@@ -136,11 +136,7 @@ fn clamp_queue_index(idx: i32, queue_len: usize) -> i32 {
 }
 
 pub async fn get_remote_player(State(st): State<AppState>) -> Json<RemotePlayerState> {
-    let mut snapshot = st
-        .remote_player
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let mut snapshot = st.remote_player.read().clone();
     snapshot.server_now_ms = Utc::now().timestamp_millis();
     snapshot.mobile_connected = st.mobile_ws_count.load(Ordering::SeqCst) > 0;
     Json(snapshot)
@@ -161,10 +157,7 @@ pub async fn report_remote_player(
     let now_ms = Utc::now().timestamp_millis();
     let mut changed = false;
     let snapshot = {
-        let mut guard = st
-            .remote_player
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = st.remote_player.write();
         let is_current_owner = guard.active_device.as_deref() == Some(body.device.as_str());
         let has_no_owner = guard.active_device.is_none();
 
@@ -244,10 +237,7 @@ pub async fn send_remote_command(
     let now_ms = Utc::now().timestamp_millis();
 
     let snapshot = {
-        let mut guard = st
-            .remote_player
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = st.remote_player.write();
 
         match body.command.as_str() {
             "handoff_to_desktop" | "handoff_to_mobile" => {

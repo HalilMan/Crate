@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use parking_lot::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
 
@@ -36,7 +37,7 @@ impl AuthThrottle {
     }
 
     pub fn check_limited(&self, ip: &str, now: Instant) -> Option<u64> {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         let rec = map.get(ip)?;
         let elapsed = now.saturating_duration_since(rec.window_start);
         if elapsed >= AUTH_THROTTLE_WINDOW {
@@ -51,7 +52,7 @@ impl AuthThrottle {
     }
 
     pub fn record_failure(&self, ip: &str, now: Instant) {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         if let Some(rec) = map.get_mut(ip) {
             if now.saturating_duration_since(rec.window_start) >= AUTH_THROTTLE_WINDOW {
                 rec.window_start = now;
@@ -85,7 +86,7 @@ impl AuthThrottle {
     }
 
     pub fn record_success(&self, ip: &str) {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         map.remove(ip);
     }
 }
@@ -135,7 +136,7 @@ impl MediaTicketStore {
         let mut raw = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut raw);
         let ticket = encode_base64url_no_pad(&raw);
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         map.retain(|_, exp| *exp > now);
         if map.len() >= MAX_MEDIA_TICKETS {
             if let Some(soonest) = map
@@ -154,7 +155,7 @@ impl MediaTicketStore {
         if ticket.is_empty() || ticket.len() > 128 {
             return false;
         }
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         match map.get_mut(ticket) {
             Some(exp) if *exp > now => {
                 *exp = now + MEDIA_TICKET_TTL;
@@ -169,7 +170,7 @@ impl MediaTicketStore {
     }
 
     pub fn invalidate_all(&self) {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.inner.lock();
         map.clear();
     }
 }

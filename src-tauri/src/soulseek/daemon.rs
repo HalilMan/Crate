@@ -9,8 +9,9 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -631,13 +632,13 @@ impl SlskdManager {
     }
 
     pub fn upnp_status(&self) -> (bool, Option<String>) {
-        let g = self.upnp_state.lock().unwrap();
+        let g = self.upnp_state.lock();
         (g.mapped, g.error.clone())
     }
 
     fn clear_upnp_mapping(&self) {
         let (gw, port) = {
-            let mut st = self.upnp_state.lock().unwrap();
+            let mut st = self.upnp_state.lock();
             st.active_gen = st.active_gen.wrapping_add(1);
             st.mapped = false;
             st.error = None;
@@ -660,7 +661,7 @@ impl SlskdManager {
         let port = cfg.listen_port;
         let state_arc = self.upnp_state.clone();
         let my_gen = {
-            let mut st = state_arc.lock().unwrap();
+            let mut st = state_arc.lock();
             if st.mapped && st.mapped_port == Some(port) {
                 return;
             }
@@ -685,7 +686,7 @@ impl SlskdManager {
                 Ok(gw) => {
                     tracing::info!("UPnP mapped TCP port {} on gateway {}", port, gw.addr);
                     {
-                        let mut st = state_arc.lock().unwrap();
+                        let mut st = state_arc.lock();
                         if st.active_gen != my_gen {
                             let _ = gw.remove_port(PortMappingProtocol::TCP, port);
                             return;
@@ -699,14 +700,14 @@ impl SlskdManager {
                     loop {
                         std::thread::sleep(Duration::from_secs(25 * 60));
                         let still_mine = {
-                            let st = state_arc.lock().unwrap();
+                            let st = state_arc.lock();
                             st.active_gen == my_gen
                         };
                         if !still_mine {
                             break;
                         }
                         if let Ok(renewed_gw) = try_map_upnp_port(port) {
-                            let mut st = state_arc.lock().unwrap();
+                            let mut st = state_arc.lock();
                             if st.active_gen != my_gen {
                                 let _ = renewed_gw.remove_port(PortMappingProtocol::TCP, port);
                                 break;
@@ -719,7 +720,7 @@ impl SlskdManager {
                 }
                 Err(e) => {
                     tracing::warn!("UPnP mapping failed for port {}: {}", port, e);
-                    let mut st = state_arc.lock().unwrap();
+                    let mut st = state_arc.lock();
                     if st.active_gen == my_gen {
                         st.mapped = false;
                         st.error = Some(e.to_string());
@@ -730,7 +731,7 @@ impl SlskdManager {
     }
 
     pub fn is_paused(&self) -> bool {
-        *self.paused_by_user.lock().unwrap()
+        *self.paused_by_user.lock()
     }
 
     pub fn write_slskd_yml(&self, cfg: &AppConfig) -> Result<PathBuf> {
@@ -790,7 +791,7 @@ impl SlskdManager {
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                *self.last_error.lock().unwrap() =
+                *self.last_error.lock() =
                     Some("Downloading Soulseek engine (slskd)...".to_string());
                 let mgr = Arc::clone(self);
                 let cfg_clone = cfg.clone();
@@ -800,7 +801,7 @@ impl SlskdManager {
                         mgr.downloading.store(false, Ordering::SeqCst);
                         match res {
                             Ok(_) => {
-                                *mgr.last_error.lock().unwrap() = None;
+                                *mgr.last_error.lock() = None;
                                 let _ = tokio::task::spawn_blocking(move || {
                                     let _ = mgr.start_if_ready(&cfg_clone);
                                 })
@@ -808,14 +809,14 @@ impl SlskdManager {
                             }
                             Err(e) => {
                                 tracing::warn!("Failed to download slskd: {}", e);
-                                *mgr.last_error.lock().unwrap() =
+                                *mgr.last_error.lock() =
                                     Some(format!("Failed to download slskd: {}", e));
                             }
                         }
                     });
                 } else {
                     self.downloading.store(false, Ordering::SeqCst);
-                    *self.last_error.lock().unwrap() = Some(format!(
+                    *self.last_error.lock() = Some(format!(
                         "slskd binary not found at {}",
                         bin.to_string_lossy()
                     ));
@@ -828,14 +829,14 @@ impl SlskdManager {
             let _ = std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755));
         }
         if cfg.soulseek_username.trim().is_empty() || cfg.soulseek_password.is_empty() {
-            *self.last_error.lock().unwrap() =
+            *self.last_error.lock() =
                 Some("Add Soulseek username & password in Settings to go online".to_string());
             return Ok(());
         }
 
         // Check if already running without holding `self.child` across blocking probes/sleeps
         {
-            let mut guard = self.child.lock().unwrap();
+            let mut guard = self.child.lock();
             if let Some(ch) = guard.as_mut() {
                 if ch.try_wait().ok().flatten().is_none() {
                     drop(guard);
@@ -853,8 +854,8 @@ impl SlskdManager {
 
         match probe_slskd_http(cfg.slskd_port, &cfg.slskd_api_key) {
             ProbeOutcome::Healthy if existing_yml_matches_staging => {
-                *self.adopted_external.lock().unwrap() = true;
-                *self.last_error.lock().unwrap() = None;
+                *self.adopted_external.lock() = true;
+                *self.last_error.lock() = None;
                 self.ensure_upnp_mapping(cfg);
                 tracing::info!("Adopted existing healthy slskd instance on port {}", cfg.slskd_port);
                 return Ok(());
@@ -949,8 +950,8 @@ impl SlskdManager {
                             }
                             tail.push(trimmed.to_string());
                         }
-                        if !tail.is_empty() && !*paused.lock().unwrap() {
-                            let mut err_guard = last_error.lock().unwrap();
+                        if !tail.is_empty() && !*paused.lock() {
+                            let mut err_guard = last_error.lock();
                             if err_guard.is_none() || saw_config_error {
                                 let msg = if saw_config_error {
                                     format!("slskd config error: {}", tail.join(" | "))
@@ -981,13 +982,13 @@ impl SlskdManager {
                                 tail.push(trimmed.to_string());
                             }
                         }
-                        if tail.is_empty() || *paused.lock().unwrap() {
+                        if tail.is_empty() || *paused.lock() {
                             return;
                         }
                         // Only set last_error from stderr if our child actually exited non-zero.
                         let mut exited_nonzero = false;
                         for _ in 0..10 {
-                            let mut g = child_slot.lock().unwrap();
+                            let mut g = child_slot.lock();
                             match g.as_mut() {
                                 Some(ch) if ch.id() == spawned_pid => {
                                     match ch.try_wait() {
@@ -1008,13 +1009,13 @@ impl SlskdManager {
                                 }
                             }
                         }
-                        if exited_nonzero && !*paused.lock().unwrap() {
-                            *last_error.lock().unwrap() =
+                        if exited_nonzero && !*paused.lock() {
+                            *last_error.lock() =
                                 Some(format!("slskd stderr: {}", tail.join(" | ")));
                         }
                     });
                 }
-                let mut guard = self.child.lock().unwrap();
+                let mut guard = self.child.lock();
                 if let Some(existing) = guard.as_mut() {
                     if existing.try_wait().ok().flatten().is_none() {
                         // Another concurrent start beat us; terminate duplicate child cleanly.
@@ -1024,11 +1025,11 @@ impl SlskdManager {
                     }
                 }
                 *guard = Some(child);
-                *self.adopted_external.lock().unwrap() = false;
-                *self.last_error.lock().unwrap() = None;
+                *self.adopted_external.lock() = false;
+                *self.last_error.lock() = None;
             }
             Err(e) => {
-                *self.last_error.lock().unwrap() = Some(format!("Failed to start slskd: {}", e));
+                *self.last_error.lock() = Some(format!("Failed to start slskd: {}", e));
             }
         }
         Ok(())
@@ -1036,14 +1037,14 @@ impl SlskdManager {
 
     pub fn stop(&self) {
         self.clear_upnp_mapping();
-        let child_opt = { self.child.lock().unwrap().take() };
+        let child_opt = { self.child.lock().take() };
         if let Some(mut ch) = child_opt {
             let _ = ch.kill();
             let _ = ch.wait();
             clear_managed_slskd_pid();
         }
         let was_adopted = {
-            let mut adopted = self.adopted_external.lock().unwrap();
+            let mut adopted = self.adopted_external.lock();
             let prev = *adopted;
             *adopted = false;
             prev
@@ -1054,12 +1055,12 @@ impl SlskdManager {
     }
 
     pub fn pause(&self) {
-        *self.paused_by_user.lock().unwrap() = true;
+        *self.paused_by_user.lock() = true;
         self.stop();
     }
 
     pub fn resume(self: &Arc<Self>, cfg: &AppConfig) -> Result<()> {
-        *self.paused_by_user.lock().unwrap() = false;
+        *self.paused_by_user.lock() = false;
         self.start_if_ready(cfg)
     }
 
@@ -1069,16 +1070,16 @@ impl SlskdManager {
     }
 
     pub fn is_process_running(&self) -> bool {
-        let mut guard = self.child.lock().unwrap();
+        let mut guard = self.child.lock();
         if let Some(ch) = guard.as_mut() {
             ch.try_wait().ok().flatten().is_none()
         } else {
-            *self.adopted_external.lock().unwrap()
+            *self.adopted_external.lock()
         }
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().unwrap().clone()
+        self.last_error.lock().clone()
     }
 }
 

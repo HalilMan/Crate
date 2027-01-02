@@ -1,7 +1,5 @@
-use crate::catalog::{
-    classify_release_type, is_valid_artist_portrait_url, CatalogAlbumResult, CatalogArtistResult,
-    CatalogTrackResult,
-};
+use crate::catalog::normalize::{classify_release_type, is_valid_artist_portrait_url};
+use crate::catalog::types::{CatalogAlbumResult, CatalogArtistResult, CatalogTrackResult};
 use crate::missing::diff::transliterate_latin;
 use anyhow::Result;
 use rusqlite::{params, Connection};

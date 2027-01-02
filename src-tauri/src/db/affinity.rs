@@ -1,4 +1,4 @@
-use crate::catalog::{CatalogSearchResponse, CatalogTrackResult};
+use crate::catalog::types::{CatalogSearchResponse, CatalogTrackResult};
 use crate::db::local_search::score_local_match;
 use crate::db::telemetry::{is_preview_source, normalize_affinity_key};
 use crate::db::Database;
@@ -7,8 +7,9 @@ use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use parking_lot::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 pub const MIN_AFFINITY_LISTEN_MS: i64 = 30_000;
 pub const MAX_AFFINITY_SKIP_RATIO: f64 = 0.7;
@@ -153,10 +154,7 @@ impl ListeningAffinityIndex {
     }
 
     pub fn snapshot(&self) -> Arc<ListeningAffinityMap> {
-        self.cache
-            .read()
-            .map(|g| Arc::clone(&*g))
-            .unwrap_or_else(|_| Arc::new(ListeningAffinityMap::default()))
+        Arc::clone(&self.cache.read())
     }
 
     /// Commits a computed affinity map ONLY if `generation` has not advanced since `sampled_gen`,
@@ -164,9 +162,7 @@ impl ListeningAffinityIndex {
     pub(crate) fn commit_if_current(&self, sampled_gen: u64, map: ListeningAffinityMap) -> (Arc<ListeningAffinityMap>, bool) {
         let arc = Arc::new(map);
         if self.generation.load(Ordering::Acquire) == sampled_gen {
-            if let Ok(mut guard) = self.cache.write() {
-                *guard = Arc::clone(&arc);
-            }
+            *self.cache.write() = Arc::clone(&arc);
             self.loaded_gen.store(sampled_gen, Ordering::Release);
             (arc, true)
         } else {
@@ -763,7 +759,7 @@ pub fn apply_affinity_tiebreaker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{CatalogArtistResult, CatalogSearchResponse};
+    use crate::catalog::types::{CatalogArtistResult, CatalogSearchResponse};
     use crate::db::telemetry::{record_play_event, PlayEventInput};
     use rusqlite::params;
     use tempfile::tempdir;

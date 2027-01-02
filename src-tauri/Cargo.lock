@@ -2881,6 +2881,7 @@ dependencies = [
  "mime_guess",
  "notify",
  "nucleo-matcher",
+ "parking_lot",
  "rand 0.8.8",
  "rayon",
  "regex",

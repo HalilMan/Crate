@@ -133,7 +133,7 @@ pub async fn resolve_live_media(
         return Json(ResolvedLiveMedia::none());
     }
 
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let mut artist_name = q.artist.clone().unwrap_or_default();
     let mut album_or_title = q
         .album
@@ -354,7 +354,7 @@ pub async fn stream_local_album_media(
     AxumPath(album_id): AxumPath<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let library_path = st.cfg.read().unwrap().library_path.clone();
+    let library_path = st.cfg.read().library_path.clone();
     let Some((folder, _, _)) = lookup_album_folder(&st, album_id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -386,7 +386,7 @@ pub async fn stream_local_artist_media(
     AxumPath(artist_id): AxumPath<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let library_path = st.cfg.read().unwrap().library_path.clone();
+    let library_path = st.cfg.read().library_path.clone();
     let Some((folder, _)) = lookup_artist_folder(&st, artist_id, library_path.clone()).await else {
         return StatusCode::NOT_FOUND.into_response();
     };

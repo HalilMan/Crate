@@ -7,7 +7,8 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const NEGATIVE_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
@@ -1658,9 +1659,7 @@ fn mem_webplaykid_cache() -> &'static Mutex<Option<(String, i64)>> {
 }
 
 async fn invalidate_webplaykid_jwt(db: Option<&Database>) {
-    if let Ok(mut guard) = mem_webplaykid_cache().lock() {
-        *guard = None;
-    }
+    *mem_webplaykid_cache().lock() = None;
     if let Some(db) = db {
         let _ = db
             .run(|conn| {
@@ -1678,7 +1677,8 @@ async fn load_or_fetch_webplaykid_jwt(db: Option<&Database>) -> Option<String> {
     let now = Utc::now().timestamp();
 
     // 1. Sub-microsecond in-memory cache
-    if let Ok(guard) = mem_webplaykid_cache().lock() {
+    {
+        let guard = mem_webplaykid_cache().lock();
         if let Some((ref jwt, exp)) = *guard {
             if exp > now && is_jwt_fresh(jwt, now) {
                 return Some(jwt.clone());
@@ -1703,9 +1703,7 @@ async fn load_or_fetch_webplaykid_jwt(db: Option<&Database>) -> Option<String> {
 
         if let Some((jwt, exp)) = db_hit {
             if is_jwt_fresh(&jwt, now) {
-                if let Ok(mut guard) = mem_webplaykid_cache().lock() {
-                    *guard = Some((jwt.clone(), exp));
-                }
+                *mem_webplaykid_cache().lock() = Some((jwt.clone(), exp));
                 return Some(jwt);
             }
         }
@@ -1761,9 +1759,7 @@ async fn load_or_fetch_webplaykid_jwt(db: Option<&Database>) -> Option<String> {
         .unwrap_or(now + APPLE_WEBPLAYKID_DEFAULT_TTL_SECS)
         .max(now + 600);
 
-    if let Ok(mut guard) = mem_webplaykid_cache().lock() {
-        *guard = Some((jwt.clone(), exp));
-    }
+    *mem_webplaykid_cache().lock() = Some((jwt.clone(), exp));
     if let Some(db) = db {
         let jwt_save = jwt.clone();
         let _ = db

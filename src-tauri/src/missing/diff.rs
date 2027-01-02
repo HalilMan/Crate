@@ -1,4 +1,7 @@
-use crate::catalog::{is_extra_release_title, CatalogAlbumDetail, CatalogService, LocalTrackLookup};
+use crate::catalog::local_match::LocalTrackLookup;
+use crate::catalog::normalize::is_extra_release_title;
+use crate::catalog::types::CatalogAlbumDetail;
+use crate::catalog::CatalogService;
 use crate::library::pairs::{load_all_album_pairs, strip_edition_suffix};
 use anyhow::Result;
 use futures_util::future::join_all;
@@ -897,7 +900,7 @@ pub async fn remove_imported_track_from_missing_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{CatalogAlbumResult, CatalogTrackResult};
+    use crate::catalog::types::{CatalogAlbumResult, CatalogTrackResult};
 
     fn mk_local(id: i64, title: &str, tn: i64, dur_ms: i64) -> LocalTrackLookup {
         LocalTrackLookup {

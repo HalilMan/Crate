@@ -40,7 +40,7 @@ fn ensure_local_only(
     peer: Option<SocketAddr>,
     feature: &str,
 ) -> Option<Response> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if is_direct_local_request(peer, headers, server_port) {
         None
     } else {
@@ -74,7 +74,7 @@ pub async fn list_byok_providers(
     if let Some(denied) = ensure_local_only(&st, &headers, peer, "BYOK integrations") {
         return denied;
     }
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let providers = tokio::task::spawn_blocking(move || list_all_provider_statuses(&cfg))
         .await
         .unwrap_or_default();
@@ -115,7 +115,7 @@ pub async fn update_byok_provider(
     }
 
     let (cfg_snapshot, should_save) = {
-        let mut cfg = st.cfg.write().unwrap();
+        let mut cfg = st.cfg.write();
         let mut changed = false;
         if let Some(enabled) = body.enabled {
             cfg.byok.set_enabled(provider.as_str(), enabled);
@@ -159,7 +159,7 @@ pub async fn delete_byok_provider(
         .map_err(|e| anyhow::anyhow!("keychain delete task panicked: {}", e))??;
 
     let cfg_snapshot = {
-        let mut cfg = st.cfg.write().unwrap();
+        let mut cfg = st.cfg.write();
         cfg.byok.set_enabled(provider.as_str(), false);
         cfg.clone()
     };
@@ -511,7 +511,7 @@ pub async fn build_diagnostic_report(
 pub async fn get_system_diagnostics(
     State(st): State<AppState>,
 ) -> Result<Json<DiagnosticReportResponse>, ApiError> {
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let running = st.slskd.is_process_running() && !st.slskd.is_paused();
     let (upnp_mapped, upnp_error) = st.slskd.upnp_status();
     let data_dir = app_data_dir();
@@ -811,7 +811,7 @@ pub async fn export_system_backup(
     if let Some(denied) = ensure_local_only(&st, &headers, peer, "Backup export") {
         return Ok(denied);
     }
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let archive_bytes = create_backup_archive_bytes(&st.db, &cfg).await?;
     let filename = format!("crate-backup-{}.cratebak", Utc::now().format("%Y%m%d-%H%M%S"));
     let disposition = format!("attachment; filename=\"{}\"", filename);
@@ -839,7 +839,7 @@ pub async fn restore_system_backup(
         return denied;
     }
 
-    let current_cfg = st.cfg.read().unwrap().clone();
+    let current_cfg = st.cfg.read().clone();
     let target_db = st.db.path().map(Path::to_path_buf).unwrap_or_else(db_path);
     let target_cfg = config_path();
 
@@ -847,9 +847,7 @@ pub async fn restore_system_backup(
         Ok((resp, merged_cfg)) => {
             if let Some(updated_cfg) = merged_cfg {
                 let next_lib = PathBuf::from(&updated_cfg.library_path);
-                if let Ok(mut guard) = st.cfg.write() {
-                    *guard = updated_cfg;
-                }
+                *st.cfg.write() = updated_cfg;
                 let _ = st.library_watcher_tx.send(next_lib);
             }
             st.catalog.invalidate_local_lookup();
@@ -1006,7 +1004,7 @@ pub async fn get_onboarding_detect(
         return denied;
     }
 
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let slskd_running = st.slskd.is_process_running() && !st.slskd.is_paused();
     let (upnp_mapped, _) = st.slskd.upnp_status();
     let upnp_ok = slskd_running && cfg.upnp_enabled && upnp_mapped;
@@ -1202,7 +1200,7 @@ pub struct EmptyTrashBody {
 /// Returns Crate AppData trash stats, legacy `<library_path>/.trash` stats, and retention setting.
 pub async fn get_trash_stats(State(st): State<AppState>) -> Response {
     let (lib_path, retention_days) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (PathBuf::from(&cfg.library_path), cfg.trash_retention_days)
     };
     let app_trash = crate::config::crate_trash_dir();
@@ -1240,7 +1238,7 @@ pub async fn empty_trash(
     }
 
     let include_legacy = body.map(|b| b.0.include_legacy).unwrap_or(false);
-    let lib_path = PathBuf::from(&st.cfg.read().unwrap().library_path);
+    let lib_path = PathBuf::from(&st.cfg.read().library_path);
     let app_trash = crate::config::crate_trash_dir();
     let legacy_trash = crate::config::legacy_trash_dir(&lib_path);
 
@@ -1367,8 +1365,9 @@ mod tests {
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request};
     use rusqlite::params;
+    use parking_lot::RwLock;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
     use tokio::sync::broadcast;
     use tower::ServiceExt;
 

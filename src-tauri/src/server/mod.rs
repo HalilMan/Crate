@@ -57,10 +57,7 @@ async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
         let prev = st.mobile_ws_count.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             let snapshot = {
-                let mut guard = st
-                    .remote_player
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut guard = st.remote_player.write();
                 guard.mobile_connected = true;
                 guard.server_now_ms = Utc::now().timestamp_millis();
                 guard.clone()
@@ -107,10 +104,7 @@ async fn handle_ws(mut socket: WebSocket, st: AppState, is_mobile: bool) {
         let prev = st.mobile_ws_count.fetch_sub(1, Ordering::SeqCst);
         if prev <= 1 {
             let snapshot = {
-                let mut guard = st
-                    .remote_player
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut guard = st.remote_player.write();
                 guard.mobile_connected = false;
                 guard.server_now_ms = Utc::now().timestamp_millis();
                 guard.clone()
@@ -397,7 +391,7 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
 
 async fn auth_middleware(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let (cfg_snapshot, server_port, enabled, expected) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (
             cfg.clone(),
             cfg.server_port,
@@ -645,7 +639,7 @@ pub fn build_router(state: AppState) -> Router {
     let cfg_for_cors = state.cfg.clone();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(move |origin, _parts| {
-            let cfg = cfg_for_cors.read().unwrap();
+            let cfg = cfg_for_cors.read();
             is_allowed_origin(origin, &cfg)
         }))
         .allow_methods(AllowMethods::list([
@@ -977,8 +971,9 @@ mod tests {
     use crate::soulseek::client::new_search_limiter;
     use crate::soulseek::daemon::SlskdManager;
     use axum::body::Body;
+    use parking_lot::RwLock;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
     use tokio::sync::broadcast;
     use tower::ServiceExt;
 
@@ -1545,9 +1540,9 @@ mod tests {
         let reported: routes::player::RemotePlayerState = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(reported.queue_index, 1, "report_remote_player must clamp out-of-range queue_index");
 
-        // 2. Even if state somehow holds an out-of-range queue_index directly, "prev" must NOT panic or poison lock
+        // 2. Even if state somehow holds an out-of-range queue_index directly, "prev" must NOT panic
         {
-            let mut guard = st.remote_player.write().unwrap();
+            let mut guard = st.remote_player.write();
             guard.queue_index = 42;
             guard.position_ms = 500;
         }
@@ -1562,8 +1557,7 @@ mod tests {
         prev_req.extensions_mut().insert(ConnectInfo(lo));
         let prev_res = app.clone().oneshot(prev_req).await.unwrap();
         assert_eq!(prev_res.status(), StatusCode::OK);
-        assert!(!st.remote_player.is_poisoned(), "remote_player RwLock must remain unpoisoned");
-        let after = st.remote_player.read().unwrap().clone();
+        let after = st.remote_player.read().clone();
         assert!(after.queue_index >= 0 && (after.queue_index as usize) < after.queue.len());
     }
 

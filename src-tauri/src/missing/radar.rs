@@ -1,4 +1,6 @@
-use crate::catalog::{canonical_album_key, CatalogAlbumResult, CatalogService};
+use crate::catalog::explore::canonical_album_key;
+use crate::catalog::types::CatalogAlbumResult;
+use crate::catalog::CatalogService;
 use crate::db::Database;
 use crate::missing::diff::normalize_title;
 use anyhow::Result;
@@ -322,7 +324,7 @@ pub async fn compute_new_drops(catalog: &CatalogService, force_refresh: bool) ->
                 {
                     Ok(Ok(raw)) => raw
                         .into_iter()
-                        .filter(|a| !crate::catalog::is_extra_release_title(&a.title))
+                        .filter(|a| !crate::catalog::normalize::is_extra_release_title(&a.title))
                         .map(|alb| {
                             let rt = match alb.record_type.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
                                 Some("ep") => "ep",

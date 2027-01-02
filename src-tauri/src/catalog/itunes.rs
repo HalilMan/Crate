@@ -3,7 +3,8 @@ use governor::{Quota, RateLimiter};
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex, OnceLock};
+use parking_lot::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 type SharedLimiter = Arc<
@@ -50,7 +51,7 @@ impl ItunesRateGuard {
     pub async fn acquire(&self) {
         loop {
             let wait_dur = {
-                let mut guard = self.window.lock().unwrap_or_else(|e| e.into_inner());
+                let mut guard = self.window.lock();
                 let now = Instant::now();
                 Self::prune_expired(&mut guard, now);
                 if guard.len() < ITUNES_MAX_REQ_PER_MIN {
@@ -81,7 +82,7 @@ impl ItunesRateGuard {
     /// Non-blocking peek that checks whether soft-enrichment budget is available
     /// without consuming a slot.
     pub fn has_soft_budget(&self) -> bool {
-        let mut guard = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.window.lock();
         let now = Instant::now();
         Self::prune_expired(&mut guard, now);
         guard.len() < ITUNES_MAX_REQ_PER_MIN.saturating_sub(ITUNES_SOFT_RESERVE_HEADROOM)
@@ -91,7 +92,7 @@ impl ItunesRateGuard {
     /// Returns `false` immediately when the rolling window is near capacity, leaving headroom
     /// for interactive artist/album lookups.
     pub fn try_acquire_soft(&self) -> bool {
-        let mut guard = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.window.lock();
         let now = Instant::now();
         Self::prune_expired(&mut guard, now);
         if guard.len() >= ITUNES_MAX_REQ_PER_MIN.saturating_sub(ITUNES_SOFT_RESERVE_HEADROOM) {

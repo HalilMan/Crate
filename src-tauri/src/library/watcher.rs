@@ -3,8 +3,9 @@ use crate::db::Database;
 use crate::library::scanner::{scan_library, AUDIO_EXTS};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Component, Path, PathBuf};
+use parking_lot::RwLock;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -370,7 +371,7 @@ pub fn spawn_library_watcher_with_options(
                     if suppressed {
                         continue;
                     }
-                    let snap = cfg.read().unwrap().clone();
+                    let snap = cfg.read().clone();
                     match scan_library(db.clone(), snap, events.clone()).await {
                         Ok(count) => {
                             let _ = events.send(serde_json::json!({

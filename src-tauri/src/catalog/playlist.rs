@@ -1,4 +1,5 @@
-use crate::catalog::{match_local_track, CatalogService};
+use crate::catalog::local_match::match_local_track;
+use crate::catalog::CatalogService;
 use crate::missing::diff::fuzzy_similarity;
 use anyhow::{Context, Result};
 use futures_util::future::join_all;

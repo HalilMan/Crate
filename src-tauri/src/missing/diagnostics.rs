@@ -1,4 +1,5 @@
-use crate::catalog::{CatalogService, LocalTrackLookup};
+use crate::catalog::local_match::LocalTrackLookup;
+use crate::catalog::CatalogService;
 use crate::library::pairs::load_all_album_pairs;
 use crate::missing::diff::{
     compute_missing_scan, fuzzy_similarity, has_mismatched_sequel_number,

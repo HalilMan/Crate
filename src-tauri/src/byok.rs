@@ -1,4 +1,4 @@
-use crate::catalog::is_valid_artist_portrait_url;
+use crate::catalog::normalize::is_valid_artist_portrait_url;
 use crate::config::AppConfig;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};

@@ -424,7 +424,7 @@ pub async fn ping(
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<Response, ApiError> {
     let (server_port, library_path) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, cfg.library_path.clone())
     };
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
@@ -486,7 +486,7 @@ pub async fn scrobble(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<BridgeScrobbleRequest>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -652,7 +652,7 @@ pub async fn noctis_sync(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<NoctisSyncRequest>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -926,7 +926,7 @@ pub async fn track_status(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Query(q): Query<TrackStatusQuery>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -1030,7 +1030,7 @@ pub async fn upgrade_track(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<UpgradeTrackRequest>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -1169,8 +1169,9 @@ mod tests {
     use axum::body::{to_bytes, Body};
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request};
+    use parking_lot::RwLock;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
     use tokio::sync::broadcast;
     use tower::ServiceExt;
 

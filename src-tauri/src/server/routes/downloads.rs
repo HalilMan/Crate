@@ -290,7 +290,7 @@ pub async fn delete_job(
             (job.chosen_peer.as_deref(), job.chosen_remote_path.as_deref())
         {
             if !st.slskd.is_paused() {
-                let cfg = st.cfg.read().unwrap().clone();
+                let cfg = st.cfg.read().clone();
                 let client = SlskdClient::with_limiter(
                     cfg.slskd_port,
                     cfg.slskd_api_key,
@@ -438,7 +438,7 @@ pub async fn get_job_candidates(
         }
     }
 
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     if !is_slskd_live(&st, &cfg).await {
         return Err(anyhow::anyhow!(
             "Soulseek engine (slskd) is not running or unreachable. Check Settings."
@@ -473,7 +473,7 @@ pub async fn select_job_candidate(
     Json(body): Json<SelectCandidateBody>,
 ) -> Result<axum::response::Response, ApiError> {
     let job = load_job_by_id(&st.db, &id).await?;
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
 
     // Cancel any active slskd transfer for the old peer/path
     if let (Some(old_peer), Some(old_path)) =
@@ -719,7 +719,7 @@ pub async fn approve_suspect_job(
     }
 
     let job = load_job_by_id(&st.db, &id).await?;
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let dest = match import_single_suspect_job(&st, &cfg, &job).await {
         Ok(dest) => dest,
         Err(e) => {
@@ -804,7 +804,7 @@ pub async fn approve_all_suspect_jobs(
         })
         .await?;
 
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let mut approved = 0usize;
     let mut errors: Vec<String> = Vec::new();
     let mut fallback_full_scan = false;
@@ -905,7 +905,7 @@ pub async fn trash_and_repick_job(
     Path(id): Path<String>,
 ) -> Result<axum::response::Response, ApiError> {
     let job = load_job_by_id(&st.db, &id).await?;
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
 
     let id_lookup = id.clone();
     let hist_entry: Option<(String, Option<String>, Option<String>)> = st
@@ -1069,7 +1069,7 @@ pub async fn direct_soulseek_search(
     State(st): State<AppState>,
     Query(query): Query<SlskSearchQ>,
 ) -> Result<Json<SoulseekSearchResponse>, ApiError> {
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     if !is_slskd_live(&st, &cfg).await {
         return Err(anyhow::anyhow!(
             "Soulseek engine (slskd) is not running or unreachable. Check Settings."
@@ -1144,7 +1144,7 @@ pub async fn direct_soulseek_search(
 }
 
 pub async fn get_slskd_status(State(st): State<AppState>) -> Json<SlskdStatus> {
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let installed = tokio::fs::try_exists(slskd_bin_path()).await.unwrap_or(false);
     let paused = st.slskd.is_paused();
     let mut running = st.slskd.is_process_running();
@@ -1201,7 +1201,7 @@ pub async fn pause_slskd(State(st): State<AppState>) -> Json<SlskdStatus> {
 }
 
 pub async fn resume_slskd(State(st): State<AppState>) -> Json<SlskdStatus> {
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let slskd = st.slskd.clone();
     let _ = tokio::task::spawn_blocking(move || {
         let _ = slskd.resume(&cfg);
@@ -1292,7 +1292,7 @@ pub fn build_share_health(
 }
 
 pub async fn get_soulseek_health(State(st): State<AppState>) -> Json<ShareHealthResponse> {
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let paused = st.slskd.is_paused();
     let mut running = st.slskd.is_process_running();
     let mut logged_in = false;

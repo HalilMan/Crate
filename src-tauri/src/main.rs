@@ -23,8 +23,9 @@ use soulseek::client::{new_search_limiter, SharedSearchLimiter};
 use soulseek::daemon::SlskdManager;
 use soulseek::orchestrator::spawn_download_orchestrator;
 use std::net::SocketAddr;
+use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -91,7 +92,7 @@ fn start_backend_services(
         // Lazy one-time Trash auto-purge ~60s after startup so boot stays instant
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         {
-            let retention_days = wal_cfg.read().map(|c| c.trash_retention_days).unwrap_or(14);
+            let retention_days = wal_cfg.read().trash_retention_days;
             if retention_days > 0 {
                 let tdir = config::crate_trash_dir();
                 if let Ok((removed, freed)) = tokio::task::spawn_blocking(move || {
@@ -116,13 +117,13 @@ fn start_backend_services(
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
         loop {
             interval.tick().await;
-            let sweep_running = wal_integrity.status.read().map(|s| s.running).unwrap_or(false);
-            let dup_running = wal_duplicates.status.read().map(|s| s.running).unwrap_or(false);
+            let sweep_running = wal_integrity.status.read().running;
+            let dup_running = wal_duplicates.status.read().running;
             if sweep_running || dup_running {
                 continue;
             }
             // Auto-purge expired files in Crate's AppData trash (when trash_retention_days > 0)
-            let retention_days = wal_cfg.read().map(|c| c.trash_retention_days).unwrap_or(14);
+            let retention_days = wal_cfg.read().trash_retention_days;
             if retention_days > 0 {
                 let tdir = config::crate_trash_dir();
                 if let Ok((removed, freed)) = tokio::task::spawn_blocking(move || {
@@ -492,7 +493,7 @@ fn main() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
-            *app_handle_slot.write().unwrap() = Some(app.handle().clone());
+            *app_handle_slot.write() = Some(app.handle().clone());
 
             // Sync Windows startup registration with config
             let autolaunch = app.autolaunch();
@@ -561,7 +562,7 @@ fn main() {
                         let cfg_bg = cfg_tray.clone();
                         std::thread::spawn(move || {
                             if slskd_bg.is_paused() {
-                                let snap = cfg_bg.read().unwrap().clone();
+                                let snap = cfg_bg.read().clone();
                                 let _ = slskd_bg.resume(&snap);
                             } else {
                                 slskd_bg.pause();
@@ -633,7 +634,7 @@ fn main() {
         })
         .on_window_event(move |window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
-                let minimize = cfg_close.read().unwrap().minimize_to_tray_on_close;
+                let minimize = cfg_close.read().minimize_to_tray_on_close;
                 if minimize {
                     api.prevent_close();
                     let _ = window.hide();

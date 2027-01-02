@@ -1,4 +1,4 @@
-use crate::catalog::is_extra_release_title;
+use crate::catalog::normalize::is_extra_release_title;
 use crate::missing::diff::normalize_title;
 use anyhow::Result;
 use chrono::Utc;

@@ -1,7 +1,8 @@
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use parking_lot::Mutex;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 type InflightReceiver<V> = watch::Receiver<Option<std::result::Result<V, String>>>;
@@ -48,9 +49,7 @@ impl<V> InflightCleanupGuard<V> {
     fn remove_now(&mut self) {
         if self.active {
             self.active = false;
-            if let Ok(mut map) = self.inflight.lock() {
-                map.remove(&self.key);
-            }
+            self.inflight.lock().remove(&self.key);
         }
     }
 }
@@ -72,10 +71,7 @@ impl<V: Clone + Send + Sync + 'static> Singleflight<V> {
     {
         loop {
             let role = {
-                let mut map = self
-                    .inflight
-                    .lock()
-                    .map_err(|_| anyhow!("singleflight mutex poisoned"))?;
+                let mut map = self.inflight.lock();
                 if let Some(rx) = map.get(key) {
                     Err(rx.clone())
                 } else {

@@ -462,7 +462,7 @@ pub struct IntegritySweepBody {
 pub async fn get_integrity_sweep_status(
     State(st): State<AppState>,
 ) -> Json<IntegritySweepStatus> {
-    let snap = st.integrity_sweep.status.read().unwrap().clone();
+    let snap = st.integrity_sweep.status.read().clone();
     Json(snap)
 }
 
@@ -470,7 +470,7 @@ pub async fn cancel_integrity_sweep(
     State(st): State<AppState>,
 ) -> Json<serde_json::Value> {
     st.integrity_sweep.cancel_requested.store(true, Ordering::SeqCst);
-    let snap = st.integrity_sweep.status.read().unwrap().clone();
+    let snap = st.integrity_sweep.status.read().clone();
     Json(serde_json::json!({ "cancelling": snap.running, "status": snap }))
 }
 
@@ -481,13 +481,12 @@ struct SweepRunningGuard {
 impl Drop for SweepRunningGuard {
     fn drop(&mut self) {
         self.sweep.running.store(false, Ordering::SeqCst);
-        if let Ok(mut s) = self.sweep.status.write() {
-            if s.running {
-                s.running = false;
-                s.current_file = None;
-                if s.finished_at.is_none() {
-                    s.finished_at = Some(Utc::now().timestamp());
-                }
+        let mut s = self.sweep.status.write();
+        if s.running {
+            s.running = false;
+            s.current_file = None;
+            if s.finished_at.is_none() {
+                s.finished_at = Some(Utc::now().timestamp());
             }
         }
     }
@@ -505,7 +504,7 @@ pub async fn start_integrity_sweep(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        let snap = st.integrity_sweep.status.read().unwrap().clone();
+        let snap = st.integrity_sweep.status.read().clone();
         return Ok(Json(serde_json::json!({
             "started": false,
             "already_running": true,
@@ -560,7 +559,7 @@ pub async fn start_integrity_sweep(
         finished_at: None,
     };
     {
-        let mut g = st.integrity_sweep.status.write().unwrap();
+        let mut g = st.integrity_sweep.status.write();
         *g = init_status.clone();
     }
     let _ = st.events.send(serde_json::json!({
@@ -622,7 +621,7 @@ pub async fn start_integrity_sweep(
                         _ => status.ok_count += 1,
                     }
                     if idx % 10 == 0 || status.processed == status.total {
-                        *sweep.status.write().unwrap() = status.clone();
+                        *sweep.status.write() = status.clone();
                         let _ = events.send(serde_json::json!({
                             "type": "integrity_sweep_progress",
                             "data": status,
@@ -675,7 +674,7 @@ pub async fn start_integrity_sweep(
                 .await;
 
             status.processed += 1;
-            *sweep.status.write().unwrap() = status.clone();
+            *sweep.status.write() = status.clone();
             let _ = events.send(serde_json::json!({
                 "type": "integrity_sweep_progress",
                 "data": status,
@@ -688,7 +687,7 @@ pub async fn start_integrity_sweep(
         status.running = false;
         status.current_file = None;
         status.finished_at = Some(Utc::now().timestamp());
-        *sweep.status.write().unwrap() = status.clone();
+        *sweep.status.write() = status.clone();
         drop(running_guard);
         let _ = events.send(serde_json::json!({
             "type": "integrity_sweep_progress",
@@ -704,7 +703,7 @@ pub async fn start_integrity_sweep(
 }
 
 pub async fn get_settings(State(st): State<AppState>) -> Json<PublicSettings> {
-    let cfg = st.cfg.read().unwrap();
+    let cfg = st.cfg.read();
     Json(PublicSettings::from(&*cfg))
 }
 
@@ -747,7 +746,7 @@ pub async fn update_settings(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<UpdateSettingsBody>,
 ) -> Result<axum::response::Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     let is_local = is_direct_local_request(peer, &headers, server_port);
 
     let touches_host_sensitive = body.library_path.is_some()
@@ -784,7 +783,7 @@ pub async fn update_settings(
     let mut app_icon_changed: Option<String> = None;
     let mut lib_path_changed = false;
     let updated = {
-        let mut cfg = st.cfg.write().unwrap();
+        let mut cfg = st.cfg.write();
         if let Some(lp) = body.library_path {
             let trimmed = lp.trim().to_string();
             if !trimmed.is_empty() && cfg.library_path != trimmed {
@@ -949,7 +948,7 @@ pub async fn update_settings(
 
     if let Some(enable) = launch_changed {
         use tauri_plugin_autostart::ManagerExt;
-        if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
+        if let Some(handle) = st.app_handle.read().as_ref() {
             let al = handle.autolaunch();
             let res = if enable { al.enable() } else { al.disable() };
             if let Err(err) = res {
@@ -960,7 +959,7 @@ pub async fn update_settings(
 
     if let Some(use_custom) = custom_titlebar_changed {
         use tauri::Manager;
-        if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
+        if let Some(handle) = st.app_handle.read().as_ref() {
             if let Some(win) = handle.get_webview_window("main") {
                 if let Err(err) = win.set_decorations(!use_custom) {
                     tracing::warn!("Failed to update window decorations: {}", err);
@@ -970,7 +969,7 @@ pub async fn update_settings(
     }
 
     if let Some(variant) = app_icon_changed {
-        if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
+        if let Some(handle) = st.app_handle.read().as_ref() {
             crate::apply_app_icon(handle, &variant);
         }
     }
@@ -999,7 +998,7 @@ pub async fn set_ui_zoom(
     Json(body): Json<UiZoomBody>,
 ) -> axum::response::Response {
     use tauri::Manager;
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1009,7 +1008,7 @@ pub async fn set_ui_zoom(
     }
     let clamped = body.zoom.clamp(0.8, 1.5);
     let mut applied_native = false;
-    if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
+    if let Some(handle) = st.app_handle.read().as_ref() {
         if let Some(win) = handle.get_webview_window("main") {
             if win.set_zoom(clamped).is_ok() {
                 applied_native = true;
@@ -1025,7 +1024,7 @@ pub async fn get_window_state(
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
     use tauri::Manager;
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1034,7 +1033,7 @@ pub async fn get_window_state(
             .into_response();
     }
     let mut maximized = false;
-    if let Some(handle) = st.app_handle.read().unwrap().as_ref() {
+    if let Some(handle) = st.app_handle.read().as_ref() {
         if let Some(win) = handle.get_webview_window("main") {
             maximized = win.is_maximized().unwrap_or(false);
         }
@@ -1054,7 +1053,7 @@ pub async fn window_action(
     Json(body): Json<WindowActionBody>,
 ) -> axum::response::Response {
     use tauri::Manager;
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1062,7 +1061,7 @@ pub async fn window_action(
         )
             .into_response();
     }
-    let Some(handle) = st.app_handle.read().unwrap().clone() else {
+    let Some(handle) = st.app_handle.read().clone() else {
         return Json(serde_json::json!({ "ok": false, "maximized": false })).into_response();
     };
     let Some(win) = handle.get_webview_window("main") else {
@@ -1118,7 +1117,7 @@ pub async fn get_remote_pairing(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1126,7 +1125,7 @@ pub async fn get_remote_pairing(
         )
             .into_response();
     }
-    let cfg = st.cfg.read().unwrap();
+    let cfg = st.cfg.read();
     Json(RemotePairingResponse {
         url: cfg.remote_public_url.clone(),
         token: cfg.remote_api_token.clone(),
@@ -1141,7 +1140,7 @@ pub async fn regenerate_remote_token(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<axum::response::Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -1150,7 +1149,7 @@ pub async fn regenerate_remote_token(
             .into_response());
     }
     let updated = {
-        let mut cfg = st.cfg.write().unwrap();
+        let mut cfg = st.cfg.write();
         cfg.remote_api_token = generate_hex_key(32);
         cfg.clone()
     };
@@ -1181,7 +1180,7 @@ pub struct UpdaterCheckResponse {
 pub async fn check_desktop_update(State(st): State<AppState>) -> Json<UpdaterCheckResponse> {
     use tauri_plugin_updater::UpdaterExt;
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let handle = st.app_handle.read().unwrap().clone();
+    let handle = st.app_handle.read().clone();
     let Some(handle) = handle else {
         return Json(UpdaterCheckResponse {
             current_version,
@@ -1244,7 +1243,7 @@ pub async fn install_desktop_update(
     use std::sync::Arc;
     use tauri_plugin_updater::UpdaterExt;
 
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1253,7 +1252,7 @@ pub async fn install_desktop_update(
             .into_response();
     }
 
-    let handle = st.app_handle.read().unwrap().clone();
+    let handle = st.app_handle.read().clone();
     let Some(handle) = handle else {
         return (
             StatusCode::BAD_REQUEST,
@@ -1356,7 +1355,7 @@ pub async fn pick_library_folder(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> axum::response::Response {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return (
             StatusCode::FORBIDDEN,
@@ -1364,7 +1363,7 @@ pub async fn pick_library_folder(
         )
             .into_response();
     }
-    let current = st.cfg.read().unwrap().library_path.clone();
+    let current = st.cfg.read().library_path.clone();
     let chosen = tokio::task::spawn_blocking(move || {
         let mut dlg = rfd::FileDialog::new().set_title("Select Music Library Folder");
         let cur_path = PathBuf::from(&current);
@@ -1388,7 +1387,7 @@ pub async fn cleanup_staging(
     headers: HeaderMap,
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<axum::response::Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -1427,7 +1426,7 @@ pub async fn cleanup_staging(
         .into_response());
     }
 
-    let lib_path = st.cfg.read().unwrap().library_path.clone();
+    let lib_path = st.cfg.read().library_path.clone();
     let dirs_to_clean = vec![
         crate_staging_dir(),
         slskd_staging_incomplete_dir(),

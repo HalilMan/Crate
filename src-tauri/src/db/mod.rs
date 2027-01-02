@@ -6,8 +6,9 @@ pub mod telemetry;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
@@ -530,10 +531,7 @@ impl Database {
     where
         F: FnOnce(&mut Connection) -> Result<T>,
     {
-        let mut guard = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("database mutex poisoned"))?;
+        let mut guard = self.conn.lock();
         f(&mut guard)
     }
 
@@ -541,10 +539,7 @@ impl Database {
     where
         F: FnOnce(&mut Connection) -> Result<T>,
     {
-        let mut guard = self
-            .read_conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("read database mutex poisoned"))?;
+        let mut guard = self.read_conn.lock();
         f(&mut guard)
     }
 

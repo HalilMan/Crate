@@ -83,7 +83,7 @@ pub fn enforce_thumb_cache_cap(cache_dir: &std::path::Path, max_bytes: u64) {
 }
 
 pub async fn get_stats(State(st): State<AppState>) -> Result<Json<LibraryStats>, ApiError> {
-    let lib_path = st.cfg.read().unwrap().library_path.clone();
+    let lib_path = st.cfg.read().library_path.clone();
     let stats = st
         .db
         .run_read(move |conn| {
@@ -166,7 +166,7 @@ pub async fn trigger_scan(
     State(st): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let db = st.db.clone();
-    let cfg = st.cfg.read().unwrap().clone();
+    let cfg = st.cfg.read().clone();
     let events = st.events.clone();
     let catalog = st.catalog.clone();
     tokio::spawn(async move {
@@ -2295,7 +2295,7 @@ pub async fn reveal_in_explorer(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<RevealBody>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if !is_direct_local_request(peer, &headers, server_port) {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -2304,7 +2304,7 @@ pub async fn reveal_in_explorer(
             .into_response());
     }
 
-    let lib_root = st.cfg.read().unwrap().library_path.clone();
+    let lib_root = st.cfg.read().library_path.clone();
     let resolved: Option<(String, Option<String>, bool)> = st
         .db
         .run_read(move |conn| {
@@ -2475,7 +2475,7 @@ pub async fn fix_album_cover(
     OptionalPeerAddr(peer): OptionalPeerAddr,
 ) -> Result<Response, ApiError> {
     let (server_port, lib_root) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, cfg.library_path.clone())
     };
     if !is_direct_local_request(peer, &headers, server_port) {
@@ -2771,13 +2771,12 @@ struct DuplicateScanRunningGuard {
 impl Drop for DuplicateScanRunningGuard {
     fn drop(&mut self) {
         self.state.running.store(false, Ordering::SeqCst);
-        if let Ok(mut status) = self.state.status.write() {
-            if status.running {
-                status.running = false;
-                status.current_file = None;
-                if status.finished_at.is_none() {
-                    status.finished_at = Some(Utc::now().timestamp());
-                }
+        let mut status = self.state.status.write();
+        if status.running {
+            status.running = false;
+            status.current_file = None;
+            if status.finished_at.is_none() {
+                status.finished_at = Some(Utc::now().timestamp());
             }
         }
     }
@@ -2792,7 +2791,7 @@ pub async fn start_duplicates_scan(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        let status = st.duplicate_scan.status.read().unwrap().clone();
+        let status = st.duplicate_scan.status.read().clone();
         return Ok(Json(serde_json::json!({
             "started": false,
             "already_running": true,
@@ -2808,7 +2807,7 @@ pub async fn start_duplicates_scan(
         started_at: Some(Utc::now().timestamp()),
         ..Default::default()
     };
-    *st.duplicate_scan.status.write().unwrap() = initial.clone();
+    *st.duplicate_scan.status.write() = initial.clone();
 
     let st_bg = st.clone();
     tokio::spawn(async move {
@@ -2820,12 +2819,12 @@ pub async fn start_duplicates_scan(
                 .await?;
             let total = candidates.len();
             {
-                let mut status = st_bg.duplicate_scan.status.write().unwrap();
+                let mut status = st_bg.duplicate_scan.status.write();
                 status.total = total;
             }
             let _ = st_bg.events.send(serde_json::json!({
                 "type": "duplicate_scan_progress",
-                "data": st_bg.duplicate_scan.status.read().unwrap().clone(),
+                "data": st_bg.duplicate_scan.status.read().clone(),
             }));
 
             let mut tracks_out = Vec::with_capacity(total);
@@ -2881,7 +2880,7 @@ pub async fn start_duplicates_scan(
                 let processed = idx + 1;
                 if processed % 10 == 0 || processed == total {
                     let snap = {
-                        let mut status = st_bg.duplicate_scan.status.write().unwrap();
+                        let mut status = st_bg.duplicate_scan.status.write();
                         status.processed = processed;
                         status.cached_hits = cached_hits;
                         status.fingerprinted = fingerprinted;
@@ -2905,10 +2904,10 @@ pub async fn start_duplicates_scan(
 
             let reclaimable: i64 = groups.iter().map(|g| g.reclaimable_bytes).sum();
             let group_count = groups.len();
-            *st_bg.duplicate_scan.groups.write().unwrap() = groups;
+            *st_bg.duplicate_scan.groups.write() = groups;
 
             let final_status = {
-                let mut status = st_bg.duplicate_scan.status.write().unwrap();
+                let mut status = st_bg.duplicate_scan.status.write();
                 status.running = false;
                 status.processed = total;
                 status.cached_hits = cached_hits;
@@ -2930,7 +2929,7 @@ pub async fn start_duplicates_scan(
         .await;
 
         if let Err(e) = scan_res {
-            let mut status = st_bg.duplicate_scan.status.write().unwrap();
+            let mut status = st_bg.duplicate_scan.status.write();
             status.running = false;
             status.finished_at = Some(Utc::now().timestamp());
             status.last_error = Some(e.to_string());
@@ -2956,8 +2955,8 @@ pub async fn get_duplicates(
         })
         .await?;
 
-    let mut status = st.duplicate_scan.status.read().unwrap().clone();
-    let cached_groups = st.duplicate_scan.groups.read().unwrap().clone();
+    let mut status = st.duplicate_scan.status.read().clone();
+    let cached_groups = st.duplicate_scan.groups.read().clone();
 
     let mut live_groups = Vec::new();
     for mut g in cached_groups {
@@ -3000,7 +2999,7 @@ pub async fn resolve_library_duplicates(
     Json(body): Json<ResolveDuplicatesBody>,
 ) -> Result<Response, ApiError> {
     let (server_port, lib_root) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, PathBuf::from(&cfg.library_path))
     };
     if !is_direct_local_request(peer, &headers, server_port) {
@@ -3034,7 +3033,7 @@ pub async fn undo_library_action(
     body: Option<Json<UndoBody>>,
 ) -> Result<Response, ApiError> {
     let (server_port, cfg_snap) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, cfg.clone())
     };
     if !is_direct_local_request(peer, &headers, server_port) {
@@ -3178,7 +3177,7 @@ pub async fn batch_trash_library(
     Json(body): Json<BatchTrashBody>,
 ) -> Result<Response, ApiError> {
     let (server_port, lib_root) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, PathBuf::from(&cfg.library_path))
     };
     if !is_direct_local_request(peer, &headers, server_port) {
@@ -3380,7 +3379,7 @@ pub async fn batch_edit_tags(
     Json(body): Json<BatchTagsBody>,
 ) -> Result<Response, ApiError> {
     let (server_port, lib_root) = {
-        let cfg = st.cfg.read().unwrap();
+        let cfg = st.cfg.read();
         (cfg.server_port, PathBuf::from(&cfg.library_path))
     };
     if !is_direct_local_request(peer, &headers, server_port) {

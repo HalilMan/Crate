@@ -2230,7 +2230,7 @@ pub async fn upsert_genre_alias(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Json(body): Json<GenreAliasEntry>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -2274,7 +2274,7 @@ pub async fn delete_genre_alias(
     OptionalPeerAddr(peer): OptionalPeerAddr,
     Path(raw): Path<String>,
 ) -> Result<Response, ApiError> {
-    let server_port = st.cfg.read().unwrap().server_port;
+    let server_port = st.cfg.read().server_port;
     if let Err(resp) = require_direct_local(peer, &headers, server_port) {
         return Ok(resp);
     }
@@ -2519,8 +2519,9 @@ mod tests {
     use axum::body::{to_bytes, Body};
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request};
+    use parking_lot::RwLock;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
     use tokio::sync::broadcast;
     use tower::ServiceExt;
 
